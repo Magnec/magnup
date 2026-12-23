@@ -90,7 +90,20 @@ pub fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             if call_key.is_some() {
                 out["call_mac"] = json!(true);
             }
+            // 4.2: can a call ring this phone while the app is closed (PROTOCOL §13)?
+            out["call_push"] = json!(call_push_status(app, kind));
             Ok(out)
+        }
+        // 4.2: the same answer without registering (the app's settings page asks).
+        "push.status" => {
+            let kind = c
+                .query_row_cached("SELECT kind FROM push_devices WHERE session_id = ?1", [conn.session.unwrap_or(-1)], |r| r.get::<_, String>(0))
+                .optional()?;
+            Ok(json!({
+                "registered": kind.is_some(),
+                "call_push": kind.as_deref().map(|k| call_push_status(app, k)).unwrap_or("none"),
+                "gateway": !app.settings().push_gateway.trim().is_empty(),
+            }))
         }
         "push.unregister" => {
             match p.get("device").and_then(Value::as_i64) {
@@ -270,6 +283,9 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
                     None => req.body("magnup").send().await,
                 }
             };
+            if let (Ok(r), true) = (&res, kind != "unifiedpush") {
+                note_wake(&gateway, &kind, r.status());
+            }
             match res {
                 // The address is gone (app removed, token expired): forget the phone.
                 Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND || r.status() == reqwest::StatusCode::GONE => {
@@ -438,6 +454,9 @@ fn send_call(app: &App, id: u64, body: Value, phones: &[Phone]) {
                     None => req.header("Content-Type", "application/json").body(plain).send().await,
                 }
             };
+            if let (Ok(r), true) = (&res, ph.kind != "unifiedpush") {
+                note_wake(&gateway, &ph.kind, r.status());
+            }
             match res {
                 Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND || r.status() == reqwest::StatusCode::GONE => GONE.lock().unwrap().push(ph.id),
                 Ok(r) if !r.status().is_success() => tracing::debug!("push call {}: {}", ph.id, r.status()),
@@ -472,6 +491,132 @@ fn plain(text: &str) -> String {
         }
     }
     out
+}
+
+// ------------------------------------------------------------------ the gateway's state (4.2)
+
+/// What the push gateway can deliver, as last seen: from its `/v1/status` (checked every
+/// ten minutes by the minute job) and from its answers to wake-ups. `None`: not known (an
+/// older gateway without `/v1/status`, or not asked yet).
+#[derive(Clone, Debug, Default)]
+struct GatewaySeen {
+    fcm: Option<bool>,
+    wns: Option<bool>,
+    reachable: Option<bool>,
+    checked: Option<std::time::Instant>,
+}
+
+/// By gateway address (one in practice; tests run several servers in one process).
+static GATEWAY: std::sync::Mutex<Option<std::collections::HashMap<String, GatewaySeen>>> = std::sync::Mutex::new(None);
+const GATEWAY_CHECK: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn gateway_seen(url: &str) -> GatewaySeen {
+    GATEWAY.lock().unwrap().as_ref().and_then(|m| m.get(url).cloned()).unwrap_or_default()
+}
+
+fn note_gateway(url: &str, f: impl FnOnce(&mut GatewaySeen)) {
+    let mut g = GATEWAY.lock().unwrap();
+    let m = g.get_or_insert_with(std::collections::HashMap::new);
+    if m.len() > 16 && !m.contains_key(url) {
+        m.clear();
+    }
+    f(m.entry(url.to_string()).or_default());
+}
+
+/// A wake-up's answer from the gateway says something about what it can deliver.
+fn note_wake(gateway: &str, kind: &str, status: reqwest::StatusCode) {
+    let ok = if status.is_success() || status == reqwest::StatusCode::GONE || status == reqwest::StatusCode::NOT_FOUND {
+        Some(true)
+    } else if status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        // 4.2 gateways: 503 = no Firebase key (fcm) or no WNS credentials (wns).
+        Some(false)
+    } else {
+        None
+    };
+    if let Some(ok) = ok {
+        note_gateway(gateway, |g| {
+            g.reachable = Some(true);
+            match kind {
+                "wns" => g.wns = Some(ok),
+                _ => g.fcm = Some(ok),
+            }
+        });
+    }
+}
+
+/// Whether a call can ring a phone of this kind while its app is closed: "ok", "no_gateway"
+/// (the server has no push gateway), "no_fcm" / "no_wns" (the gateway has no Firebase key
+/// / WNS credentials), "unreachable", or "unknown" (an older gateway, or not checked yet).
+/// UnifiedPush goes straight to the phone's distributor: "ok".
+pub fn call_push_status(app: &App, kind: &str) -> &'static str {
+    if kind == "unifiedpush" {
+        return "ok";
+    }
+    let url = app.settings().push_gateway.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        return "no_gateway";
+    }
+    let g = gateway_seen(&url);
+    if g.checked.is_none() {
+        spawn_gateway_check(url);
+    }
+    let can = if kind == "wns" { g.wns } else { g.fcm };
+    match (can, g.reachable) {
+        (Some(true), _) => "ok",
+        (Some(false), _) if kind == "wns" => "no_wns",
+        (Some(false), _) => "no_fcm",
+        (None, Some(false)) => "unreachable",
+        _ => "unknown",
+    }
+}
+
+/// Minute job: asks the gateway what it can deliver, at most every ten minutes.
+pub fn check_gateway(app: &App) {
+    let url = app.settings().push_gateway.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        return;
+    }
+    if gateway_seen(&url).checked.is_some_and(|t| t.elapsed() < GATEWAY_CHECK) {
+        return;
+    }
+    spawn_gateway_check(url);
+}
+
+fn spawn_gateway_check(url: String) {
+    let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+    // Marked at once: one check at a time.
+    note_gateway(&url, |g| g.checked = Some(std::time::Instant::now()));
+    rt.spawn(async move {
+        let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let r = client.get(format!("{url}/v1/status")).send().await;
+        let seen = match r {
+            Ok(r) if r.status().is_success() => {
+                let v: Value = r.json().await.unwrap_or(Value::Null);
+                (Some(true), v.get("fcm").and_then(Value::as_bool), v.get("wns").and_then(Value::as_bool))
+            }
+            // A gateway before 4.2: it answers, but does not say what it can deliver.
+            Ok(_) => (Some(true), None, None),
+            Err(e) => {
+                tracing::debug!("push ağ geçidi {url}: {e}");
+                (Some(false), None, None)
+            }
+        };
+        if seen.1 == Some(false) {
+            tracing::warn!("push ağ geçidi {url}: Firebase anahtarı yok; uygulaması kapalı Android telefonlarda arama çalamaz");
+        }
+        note_gateway(&url, |g| {
+            g.reachable = seen.0;
+            if seen.1.is_some() {
+                g.fcm = seen.1;
+            }
+            if seen.2.is_some() {
+                g.wns = seen.2;
+            }
+        });
+    });
 }
 
 /// Phones whose address stopped working; removed by the minute job.
@@ -534,11 +679,15 @@ pub async fn pending(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
         }
         let Ok(target) = target_for(&c, m.conv, user) else { continue };
         // In the account's language (docs/COK-DIL.md §4): server-written lines too.
-        let raw = crate::i18n::message_text(m.extra.as_ref()).map(|t| crate::i18n::render_text(&t, lang).into_owned()).unwrap_or_else(|| m.text.clone());
+        let raw = if db::is_encrypted(m.extra.as_ref()) {
+            String::new()
+        } else {
+            crate::i18n::message_text(m.extra.as_ref()).map(|t| crate::i18n::render_text(&t, lang).into_owned()).unwrap_or_else(|| m.text.clone())
+        };
         let mut text: String = plain(&raw).chars().take(300).collect();
         if text.trim().is_empty() {
             let key = match m.extra.as_ref() {
-                Some(e) if e.get("e2ee").is_some() => "push.encrypted",
+                Some(e) if e.get("e2ee").is_some() || e.get("e2ee_ch").is_some() => "push.encrypted",
                 Some(e) if e.get("ptt").is_some() => "push.ptt",
                 Some(e) if e.get("voice").is_some() => "push.voice",
                 Some(e) if e.get("poll").is_some() => "push.poll",

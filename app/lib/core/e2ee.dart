@@ -30,6 +30,8 @@ import 'secrets.dart';
 import 'plat/plat.dart' as plat;
 import '../l10n/l10n.dart';
 
+part 'e2ee_channels.dart';
+
 /// What one Magnup account's encryption looks like on this device.
 enum E2eeStatus {
   /// Not known yet (server not asked, or an old server without encryption).
@@ -159,6 +161,13 @@ enum E2eeFail {
 
   /// Broken, tampered with, or for another key.
   broken,
+
+  /// An encrypted channel's message whose sender key has not reached this device (yet).
+  waitingKey,
+
+  /// An encrypted channel's message sent before this member joined (or before this
+  /// device's copy of the sender key starts): it never opens here.
+  beforeJoined,
 }
 
 /// A message to `peer` was not encrypted: the conversation had forward secrecy (v2) and
@@ -281,6 +290,26 @@ class E2eeAccount {
   final List<int> repairTimes = [];
   final Set<String> answered = {};
   final List<int> answerTimes = [];
+  // ---- encrypted channels (4.2, e2ee_channels.dart)
+
+  /// My device's sender key per channel (by the channel's encryption id).
+  final Map<String, ChannelOwnKey> chOwn = {};
+
+  /// Other devices' sender keys: channel id → "user|device" → keys, newest first.
+  final Map<String, Map<String, List<SenderKey>>> chKeys = {};
+
+  /// Channels whose members changed: the next message goes under a new sender key.
+  final Set<String> chRekey = {};
+  Future<int>? chSync;
+
+  /// Channels this device has seen encrypted (kept apart from the state above, so that it
+  /// holds also while encryption is locked or set up again): a server that later leaves
+  /// `e2ee` out cannot make the app write plain text there.
+  final List<ChannelPin> chPins = [];
+  Future<void>? chPinsLoad;
+  bool chPinsLoaded = false;
+  Future<void> chPinsSave = Future.value();
+
   Timer? _backupTimer, _saveTimer;
   Future<void> _lock = Future.value();
 }
@@ -315,6 +344,9 @@ class E2ee {
 
   /// The history backup was restored: locked lines can be tried again.
   void Function(String accountId)? onRestored;
+
+  /// Sender keys of an encrypted channel arrived: its waiting lines can be tried again.
+  void Function(String accountId)? onChannelKeys;
 
   final Map<String, E2eeAccount> accounts = {};
   final _x = X25519();
@@ -456,6 +488,7 @@ class E2ee {
           a.backupQueue
             ..clear()
             ..addAll([for (final e in (j['queue'] as List<dynamic>? ?? const [])) (e as Map).cast<String, dynamic>()]);
+          _loadChannels(a, j);
         }
       } catch (_) {}
     }
@@ -493,6 +526,7 @@ class E2ee {
           'backup': a.historyBackup,
           'restored': a.restored,
           'queue': a.backupQueue,
+          ..._saveChannels(a),
         }));
     _trimCache(a);
     await storage.setBlob(accountId, 'cache', jsonEncode({'seedKey': a.myKey, 'm': a.cache}));
@@ -1068,28 +1102,37 @@ class E2ee {
     final mine = await devicesOf(accountId, me);
     if (theirs == null || mine == null || theirs.devices.isEmpty) return null;
     final targets = <DeviceBundle>[...theirs.devices.values, ...mine.devices.values.where((b) => b.id != d.id)];
-    // One-time prekeys for devices without a session.
-    final need = [for (final b in targets) if ((d.sessions[b.id] ?? const []).isEmpty) b.id];
-    if (need.isNotEmpty) {
-      final (ok, r) = await _request(accountId, 'e2ee.claim', {'devices': need});
-      final otks = ok ? ((r['otks'] as Map?) ?? const {}).cast<String, dynamic>() : const <String, dynamic>{};
-      for (final b in targets) {
-        if (!need.contains(b.id)) continue;
-        final o = (otks[b.id] as Map?)?.cast<String, dynamic>();
-        b
-          ..otkId = o == null ? null : (o['id'] as num).toInt()
-          ..otk = o == null ? null : unb64(o['pub'] as String);
-        d.sessions[b.id] = [await x3dhInitiate(myDevice: d.id, myIk: d.ik, b: b)];
-      }
-    }
     final (ck, nonce, body) = await sealBody(utf8.encode(jsonEncode(content.toJson())), bodyAad(d.id, me, peer));
-    final env = <String, dynamic>{};
-    for (final b in targets) {
-      env[b.id] = await d.sessions[b.id]!.first.encrypt(ck);
-    }
+    final env = await _sealFor(accountId, d, targets, ck);
     // The ratchet moved: on disk before the message leaves.
     await _save(accountId);
     return {'v': 2, 'd': d.id, 'n': b64(nonce), 'c': b64(body), 'e': env};
+  }
+
+  /// Seals `plain` in this device's Double Ratchet session with each of `targets` (verified
+  /// devices), starting sessions with X3DH where there are none. The caller saves the state
+  /// before the envelopes leave.
+  Future<Map<String, dynamic>> _sealFor(String accountId, DeviceState d, List<DeviceBundle> targets, List<int> plain) async {
+    // One-time prekeys for devices without a session, at most 20 per request.
+    final need = [for (final b in targets) if ((d.sessions[b.id] ?? const []).isEmpty) b.id];
+    final otks = <String, dynamic>{};
+    for (var i = 0; i < need.length; i += 20) {
+      final (ok, r) = await _request(accountId, 'e2ee.claim', {'devices': need.sublist(i, min(i + 20, need.length))});
+      if (ok) otks.addAll(((r['otks'] as Map?) ?? const {}).cast<String, dynamic>());
+    }
+    for (final b in targets) {
+      if (!need.contains(b.id)) continue;
+      final o = (otks[b.id] as Map?)?.cast<String, dynamic>();
+      b
+        ..otkId = o == null ? null : (o['id'] as num).toInt()
+        ..otk = o == null ? null : unb64(o['pub'] as String);
+      d.sessions[b.id] = [await x3dhInitiate(myDevice: d.id, myIk: d.ik, b: b)];
+    }
+    final env = <String, dynamic>{};
+    for (final b in targets) {
+      env[b.id] = await d.sessions[b.id]!.first.encrypt(plain);
+    }
+    return env;
   }
 
   static String _tag(Map<String, dynamic> p) {
@@ -1104,11 +1147,11 @@ class E2ee {
       'h': _tag(payload),
       'f': _me(accountId),
       'p': peer.toLowerCase(),
-      if (payload['v'] == 2 && payload['d'] is String) 'd': payload['d'],
+      if ((payload['v'] == 2 || payload['v'] == 3) && payload['d'] is String) 'd': payload['d'],
       if (expires != null) 'x': expires,
       ...content.toJson(),
     };
-    if (payload['v'] == 2) _queueBackup(accountId, msgid, peer.toLowerCase(), _me(accountId), ts, payload, content, expires: expires);
+    if (payload['v'] == 2 || payload['v'] == 3) _queueBackup(accountId, msgid, peer.toLowerCase(), _me(accountId), ts, payload, content, expires: expires);
     _saveSoon(accountId);
   }
 
@@ -1211,13 +1254,38 @@ class E2ee {
     final fromL = from.toLowerCase();
     // Who it was for: me, or (sent from my other device) the other person.
     final to = fromL == me ? peer.toLowerCase() : me;
+    final (ck, keep, fail) = await _openEnvelope(accountId, d, fromL, sender, env);
+    if (ck == null || keep == null) return (null, fail ?? E2eeFail.broken);
+    E2eeContent content;
+    try {
+      final body = await aesOpen(ck, unb64(p['n'] as String), unb64(p['c'] as String), bodyAad(sender, fromL, to));
+      content = E2eeContent.fromJson(jsonDecode(utf8.decode(body)) as Map<String, dynamic>);
+    } catch (_) {
+      return (null, E2eeFail.broken);
+    }
+    keep();
+    if (msgid != null) {
+      final other = to == me ? fromL : to;
+      a.cache[msgid] = {'h': tag, 'f': fromL, 'p': other, 'd': sender, if (expires != null) 'x': expires, ...content.toJson()};
+      _queueBackup(accountId, msgid, other, fromL, ts, p, content, expires: expires, tag: tag);
+      a.repairs.remove(msgid);
+    }
+    _saveSoon(accountId);
+    return (content, null);
+  }
+
+  /// Opens a Double Ratchet envelope that `fromL`'s device `sender` made for this device
+  /// (a message's content key, or a channel's sender key). Works on copies: returns the
+  /// plaintext and a function that keeps the session's new state, to be called once what
+  /// is inside checked out.
+  Future<(List<int>?, void Function()?, E2eeFail?)> _openEnvelope(String accountId, DeviceState d, String fromL, String sender, Map<String, dynamic> env) async {
     var devs = await devicesOf(accountId, fromL);
     var dev = devs?.devices[sender];
     if (dev == null) {
       devs = await devicesOf(accountId, fromL, force: true);
       dev = devs?.devices[sender];
     }
-    if (dev == null) return (null, E2eeFail.broken);
+    if (dev == null) return (null, null, E2eeFail.broken);
     final list = d.sessions[sender] ??= [];
     final x = (env['x'] as Map?)?.cast<String, dynamic>();
     final ek = x?['ek'] as String?;
@@ -1239,11 +1307,11 @@ class E2ee {
     } else {
       // A first message: X3DH as the responder, with the sender's verified identity key.
       try {
-        if (!_same(unb64(x['ik'] as String), dev.ik)) return (null, E2eeFail.broken);
+        if (!_same(unb64(x['ik'] as String), dev.ik)) return (null, null, E2eeFail.broken);
         final spk = d.spks.where((s) => s['id'] == (x['s'] as num).toInt()).firstOrNull;
         final o = (x['o'] as num?)?.toInt();
         final otk = o == null ? null : d.otks[o];
-        if (spk == null || (o != null && otk == null)) return (null, E2eeFail.notForThisDevice);
+        if (spk == null || (o != null && otk == null)) return (null, null, E2eeFail.notForThisDevice);
         final s = await x3dhRespond(
           myDevice: d.id,
           myIk: d.ik,
@@ -1257,32 +1325,22 @@ class E2ee {
         next = s;
         spentOtk = o;
       } catch (_) {
-        return (null, E2eeFail.broken);
+        return (null, null, E2eeFail.broken);
       }
     }
-    if (ck == null || next == null) return (null, E2eeFail.broken);
-    E2eeContent content;
-    try {
-      final body = await aesOpen(ck, unb64(p['n'] as String), unb64(p['c'] as String), bodyAad(sender, fromL, to));
-      content = E2eeContent.fromJson(jsonDecode(utf8.decode(body)) as Map<String, dynamic>);
-    } catch (_) {
-      return (null, E2eeFail.broken);
+    if (ck == null || next == null) return (null, null, E2eeFail.broken);
+    final kept = next;
+    void keep() {
+      if (spentOtk != null) d.otks.remove(spentOtk);
+      // The session that just worked is the one to answer on; at most three per device.
+      if (old != null) list.remove(old);
+      list.insert(0, kept);
+      while (list.length > 3) {
+        list.removeLast();
+      }
     }
-    if (spentOtk != null) d.otks.remove(spentOtk);
-    // The session that just worked is the one to answer on; at most three per device.
-    if (old != null) list.remove(old);
-    list.insert(0, next);
-    while (list.length > 3) {
-      list.removeLast();
-    }
-    if (msgid != null) {
-      final other = to == me ? fromL : to;
-      a.cache[msgid] = {'h': tag, 'f': fromL, 'p': other, 'd': sender, if (expires != null) 'x': expires, ...content.toJson()};
-      _queueBackup(accountId, msgid, other, fromL, ts, p, content, expires: expires, tag: tag);
-      a.repairs.remove(msgid);
-    }
-    _saveSoon(accountId);
-    return (content, null);
+
+    return (ck, keep, null);
   }
 
   static bool _same(List<int> x, List<int> y) {

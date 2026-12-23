@@ -794,6 +794,11 @@ fn run(app: &Arc<App>, conn: &Conn, p: &Value) -> R {
             }
         };
         let options = read_options(&c, &cmd, p)?;
+        // A bot's command would hand what was typed to the bot: not in an encrypted channel,
+        // whose messages the bot cannot read either (4.2, PROTOCOL §39).
+        if matches!(cmd.kind, Kind::Bot { .. }) && super::e2ee_ch::of(&c, conv)?.is_some() {
+            return Err(ApiError::new(code::FORBIDDEN, tx!("error.e2ee_channel_bots")));
+        }
         (conv, target, cmd, options)
     };
     match &cmd.kind {

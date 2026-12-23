@@ -492,3 +492,221 @@ String safetyNumber(List<int> myKey, String me, List<int> theirKey, String them)
   final b = fingerprintHalf(theirKey, utf8.encode(them.toLowerCase()));
   return a.compareTo(b) <= 0 ? '$a$b' : '$b$a';
 }
+
+// ------------------------------------------------------------------ channel sender keys (4.2)
+
+// End-to-end encrypted private channels (karar 0061 §B, docs/SIFRELEME.md "Kanallarda uçtan
+// uca şifreleme", PROTOCOL §39), in the manner of Signal's sender keys: each member device
+// has its own sender key per channel — a symmetric chain key ratcheted forward once per
+// message, and an Ed25519 key that signs every message — and hands it to every other member
+// device in the pairwise Double Ratchet sessions above. Only primitives already used here:
+// HMAC-SHA256 (chain), HKDF-SHA256 (message keys), AES-256-GCM, Ed25519.
+//
+//   mk_i = HMAC(ck_i, 0x01), ck_{i+1} = HMAC(ck_i, 0x02)
+//   key ‖ nonce = HKDF(mk_i, salt = 0×32, "MagnupChannelMessage", 44)
+//   ad = "magnup-ch-v1" ‖ lp(channel id) ‖ lp(sender) ‖ lp(sender device) ‖ lp(key id)
+//        ‖ u32(epoch) ‖ u32(i)
+//   c  = AES-256-GCM(key, nonce, body, ad)
+//   s  = Ed25519(sender key's signing key, "magnup-ch-sig-v1" ‖ ad ‖ c)
+//
+// Every message key is used once, and its nonce comes from it, so a nonce never repeats
+// under a key. The signature is checked before anything else, so another member (who has
+// the chain key too) cannot write in someone's name.
+
+/// Iterations a message may jump ahead of the chain, and message keys kept for messages
+/// that arrive out of order (per sender key).
+const senderMaxSkip = 1000;
+const senderSkippedKept = 2000;
+
+List<int> channelAd(String channel, String sender, String device, String keyId, int epoch, int i) => [
+      ...utf8.encode('magnup-ch-v1'),
+      ..._lp(utf8.encode(channel)),
+      ..._lp(utf8.encode(sender.toLowerCase())),
+      ..._lp(utf8.encode(device)),
+      ..._lp(utf8.encode(keyId)),
+      ..._u32(epoch),
+      ..._u32(i),
+    ];
+
+List<int> _channelSigMessage(List<int> ad, List<int> c) => [...utf8.encode('magnup-ch-sig-v1'), ...ad, ...c];
+
+/// Why a channel message did not open.
+class SenderKeyError implements Exception {
+  const SenderKeyError(this.message, {this.tooOld = false});
+  final String message;
+
+  /// The message is older than the key this device holds (sent before it joined, or its
+  /// key was already used): it will never open here.
+  final bool tooOld;
+  @override
+  String toString() => 'SenderKeyError: $message';
+}
+
+/// One sender key: ours (with the signing seed) or another device's (public signing key
+/// only). `n` is the iteration of the next message; `ck` the chain key for it.
+class SenderKey {
+  SenderKey({
+    required this.id,
+    required this.channel,
+    required this.user,
+    required this.device,
+    required this.epoch,
+    required this.ck,
+    required this.n,
+    required this.signPub,
+    this.signSeed,
+    int? created,
+  }) : created = created ?? DateTime.now().millisecondsSinceEpoch;
+
+  final String id, channel, user, device;
+  final int epoch;
+  List<int> ck;
+  int n;
+  final List<int> signPub;
+  final List<int>? signSeed;
+  final int created;
+
+  /// The first iteration this device can open (where its copy of the key started).
+  int start = 0;
+
+  /// Message keys of iterations skipped over, by iteration (base64).
+  final LinkedHashMap<int, String> skipped = LinkedHashMap();
+
+  /// A new sender key of my device for a channel and epoch.
+  static Future<SenderKey> generate({required String channel, required String user, required String device, required int epoch}) async {
+    final seed = randomBytes(32);
+    final sk = await SignKey.fromSeed(seed);
+    return SenderKey(id: b64url(randomBytes(12)), channel: channel, user: user.toLowerCase(), device: device, epoch: epoch, ck: randomBytes(32), n: 0, signPub: sk.pub, signSeed: seed);
+  }
+
+  static Future<(List<int>, List<int>)> _step(List<int> ck) async => (await _hmacOf(ck, const [1]), await _hmacOf(ck, const [2]));
+
+  static Future<List<int>> _keys(List<int> mk) => hkdf(mk, info: 'MagnupChannelMessage', length: 44);
+
+  /// Encrypts one body with the next message key and signs it: `{k, ep, i, c, s}`. The
+  /// chain moves on; the used key is gone.
+  Future<Map<String, dynamic>> encrypt(List<int> plain) async {
+    final seed = signSeed;
+    if (seed == null) throw const SenderKeyError('not my key');
+    final i = n;
+    final (mk, next) = await _step(ck);
+    ck = next;
+    n++;
+    final k = await _keys(mk);
+    final ad = channelAd(channel, user, device, id, epoch, i);
+    final c = await aesSeal(k.sublist(0, 32), k.sublist(32), plain, ad);
+    final s = await (await SignKey.fromSeed(seed)).sign(_channelSigMessage(ad, c));
+    return {'k': id, 'ep': epoch, 'i': i, 'c': b64(c), 's': b64(s)};
+  }
+
+  /// Decrypts message `i`. Nothing changes unless it opens: the signature first, then the
+  /// chain on a copy.
+  Future<List<int>> decrypt(int i, List<int> c, List<int> sig) async {
+    if (i < 0) throw const SenderKeyError('bad iteration');
+    final ad = channelAd(channel, user, device, id, epoch, i);
+    if (!await SignKey.verify(signPub, _channelSigMessage(ad, c), sig)) throw const SenderKeyError('bad signature');
+    List<int> mk;
+    var ck2 = ck;
+    var n2 = n;
+    final add = <int, String>{};
+    if (i < n) {
+      final old = skipped[i];
+      if (old == null) throw const SenderKeyError('old message', tooOld: true);
+      mk = unb64(old);
+    } else {
+      if (i - n > senderMaxSkip) throw const SenderKeyError('too many skipped messages');
+      while (n2 < i) {
+        final (m, next) = await _step(ck2);
+        add[n2] = b64(m);
+        ck2 = next;
+        n2++;
+      }
+      final (m, next) = await _step(ck2);
+      mk = m;
+      ck2 = next;
+      n2++;
+    }
+    final k = await _keys(mk);
+    final plain = await aesOpen(k.sublist(0, 32), k.sublist(32), c, ad);
+    // Opened: the key of message i is forgotten, the chain moves on.
+    if (i < n) {
+      skipped.remove(i);
+    } else {
+      skipped.addAll(add);
+      ck = ck2;
+      n = n2;
+      while (skipped.length > senderSkippedKept) {
+        skipped.remove(skipped.keys.first);
+      }
+    }
+    return plain;
+  }
+
+  /// What another member device needs to read from now on (the current chain key, not
+  /// the earlier ones): the plaintext of a distribution message, sealed in a ratchet
+  /// session by the caller.
+  Map<String, dynamic> distribution() => {
+        't': 'skey',
+        'v': 1,
+        'ch': channel,
+        'u': user,
+        'd': device,
+        'k': id,
+        'ep': epoch,
+        'i': n,
+        'ck': b64(ck),
+        'sp': b64(signPub),
+      };
+
+  /// A received distribution message, after the caller checked who sent it.
+  static SenderKey fromDistribution(Map<String, dynamic> j) {
+    if (j['t'] != 'skey' || j['v'] != 1) throw const FormatException('not a sender key');
+    final ck = unb64(j['ck'] as String), sp = unb64(j['sp'] as String);
+    if (ck.length != 32 || sp.length != 32) throw const FormatException('bad sender key');
+    final n = (j['i'] as num).toInt();
+    return SenderKey(
+      id: j['k'] as String,
+      channel: j['ch'] as String,
+      user: (j['u'] as String).toLowerCase(),
+      device: j['d'] as String,
+      epoch: (j['ep'] as num).toInt(),
+      ck: ck,
+      n: n,
+      signPub: sp,
+    )..start = n;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'ch': channel,
+        'u': user,
+        'd': device,
+        'ep': epoch,
+        'ck': b64(ck),
+        'n': n,
+        'sp': b64(signPub),
+        if (signSeed != null) 'ss': b64(signSeed!),
+        'at': created,
+        'st': start,
+        'sk': {for (final e in skipped.entries) '${e.key}': e.value},
+      };
+
+  static SenderKey fromJson(Map<String, dynamic> j) {
+    final k = SenderKey(
+      id: j['id'] as String,
+      channel: j['ch'] as String,
+      user: j['u'] as String,
+      device: j['d'] as String,
+      epoch: (j['ep'] as num).toInt(),
+      ck: unb64(j['ck'] as String),
+      n: (j['n'] as num).toInt(),
+      signPub: unb64(j['sp'] as String),
+      signSeed: j['ss'] == null ? null : unb64(j['ss'] as String),
+      created: (j['at'] as num?)?.toInt(),
+    )..start = (j['st'] as num?)?.toInt() ?? 0;
+    for (final e in ((j['sk'] as Map?) ?? const {}).cast<String, String>().entries) {
+      k.skipped[int.parse(e.key)] = e.value;
+    }
+    return k;
+  }
+}

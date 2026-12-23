@@ -326,7 +326,7 @@ class _ProfileState extends State<_Profile> {
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
                 ),
               ),
-              PositionedDirectional(top: 4, end: 4, child: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 20))),
+              PositionedDirectional(top: 4, end: 4, child: IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 20))),
               PositionedDirectional(
                 start: 18,
                 top: 40,
@@ -600,7 +600,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
                     ),
                   ]),
                 ),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
               ]),
             ),
             TabBar(

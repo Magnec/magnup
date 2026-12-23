@@ -296,7 +296,7 @@ struct Allocation {
     channels: HashMap<u16, SocketAddr>,
 }
 
-struct Turn {
+pub(crate) struct Turn {
     secret: String,
     /// The only peer we relay to: the SFU.
     sfu: SocketAddr,
@@ -356,6 +356,7 @@ pub fn start(app: &Arc<App>) {
         alive_cache: Mutex::new(HashMap::new()),
     });
     *app.turn_port.lock().unwrap() = Some(port);
+    *app.turn.lock().unwrap() = Some(turn.clone());
     {
         let t = turn.clone();
         std::thread::Builder::new().name("magnupd-turn".into()).spawn(move || udp_loop(t)).expect("turn thread");
@@ -775,28 +776,33 @@ async fn tcp_accept(t: Arc<Turn>, listener: tokio::net::TcpListener) {
                 continue;
             }
         };
-        if TCP_CONNS.load(Ordering::Relaxed) >= MAX_ALLOCATIONS * 2 {
-            continue;
-        }
-        let Some(slot) = t.tcp_per.take(peer.ip(), TCP_PER_ADDRESS) else { continue };
         let _ = stream.set_nodelay(true);
-        let (rd, wr) = stream.into_split();
-        let dead = Arc::new(tokio::sync::Notify::new());
-        t.tcp.lock().unwrap().insert(peer, crate::voice::tcp_writer(wr, dead.clone()));
-        TCP_CONNS.fetch_add(1, Ordering::Relaxed);
-        let t2 = t.clone();
-        tokio::spawn(async move {
-            tcp_conn(&t2, rd, peer, &dead).await;
-            t2.tcp.lock().unwrap().remove(&peer);
-            t2.allocs.lock().unwrap().remove(&Via::Tcp(peer));
-            TCP_CONNS.fetch_sub(1, Ordering::Relaxed);
-            drop(slot);
-        });
+        serve_stream(&t, stream, peer);
     }
 }
 
+/// One TURN client over a byte stream: plain TCP, or TLS (4.2).
+fn serve_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(t: &Arc<Turn>, stream: S, peer: SocketAddr) {
+    if TCP_CONNS.load(Ordering::Relaxed) >= MAX_ALLOCATIONS * 2 {
+        return;
+    }
+    let Some(slot) = t.tcp_per.take(peer.ip(), TCP_PER_ADDRESS) else { return };
+    let (rd, wr) = tokio::io::split(stream);
+    let dead = Arc::new(tokio::sync::Notify::new());
+    t.tcp.lock().unwrap().insert(peer, crate::voice::tcp_writer(wr, dead.clone()));
+    TCP_CONNS.fetch_add(1, Ordering::Relaxed);
+    let t2 = t.clone();
+    tokio::spawn(async move {
+        tcp_conn(&t2, rd, peer, &dead).await;
+        t2.tcp.lock().unwrap().remove(&peer);
+        t2.allocs.lock().unwrap().remove(&Via::Tcp(peer));
+        TCP_CONNS.fetch_sub(1, Ordering::Relaxed);
+        drop(slot);
+    });
+}
+
 /// One frame of TURN over TCP: a STUN message or a ChannelData frame (padded).
-async fn read_turn_frame(rd: &mut tokio::net::tcp::OwnedReadHalf) -> Option<Vec<u8>> {
+async fn read_turn_frame<R: tokio::io::AsyncRead + Unpin>(rd: &mut R) -> Option<Vec<u8>> {
     use tokio::io::AsyncReadExt;
     let mut head = [0u8; 4];
     rd.read_exact(&mut head).await.ok()?;
@@ -818,7 +824,7 @@ async fn read_turn_frame(rd: &mut tokio::net::tcp::OwnedReadHalf) -> Option<Vec<
 }
 
 /// TURN over TCP: STUN messages and ChannelData frames back to back (RFC 5766 §11.5).
-async fn tcp_conn(t: &Arc<Turn>, mut rd: tokio::net::tcp::OwnedReadHalf, peer: SocketAddr, dead: &tokio::sync::Notify) {
+async fn tcp_conn<R: tokio::io::AsyncRead + Unpin>(t: &Arc<Turn>, mut rd: R, peer: SocketAddr, dead: &tokio::sync::Notify) {
     // Until it holds an allocation the connection has TCP_FIRST_ALLOCATION in all; after
     // that a frame must come at least every TCP_IDLE.
     let deadline = Instant::now() + TCP_FIRST_ALLOCATION;
@@ -840,6 +846,238 @@ async fn tcp_conn(t: &Arc<Turn>, mut rd: tokio::net::tcp::OwnedReadHalf, peer: S
         };
         t.handle(Via::Tcp(peer), &frame);
     }
+}
+
+// ------------------------------------------------------------------ TURN over TLS (4.2)
+//
+// Some networks (offices, hotels, some mobile carriers) let through nothing but HTTPS on
+// port 443. libwebrtc and browsers then still reach a `turns:` server there (RFC 5766 over
+// TLS), which relays to the SFU. Two ways (docs/GORUSMELER-4-2.md):
+//
+// * magnupd holds port 443 itself (`tls.mode = "auto"`): the HTTPS listener looks at the
+//   first byte the client sends after the TLS handshake. A TURN message starts with 0x00
+//   or 0x01 (STUN), HTTP with a letter: TURN connections go to the TURN server, the rest
+//   to the web server ([`SniffAcceptor`]).
+// * behind a proxy that holds 443 (`tls.mode = "proxy"`): `voice.turn_tls_port` opens a
+//   TLS listener of its own with the certificate files `voice.turn_tls_cert` /
+//   `voice.turn_tls_key` (PEM; read again when they change).
+
+/// A stream with bytes already read from it put back in front.
+pub struct Prefixed<S> {
+    head: Vec<u8>,
+    inner: S,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Prefixed<S> {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        if !self.head.is_empty() {
+            let n = self.head.len().min(buf.remaining());
+            buf.put_slice(&self.head[..n]);
+            self.head.drain(..n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Prefixed<S> {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+    fn poll_write_vectored(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, bufs: &[std::io::IoSlice<'_>]) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+}
+
+/// Is this the first byte of a TURN (STUN) message? STUN's two top bits are zero and its
+/// message types are below 0x0200; HTTP starts with a letter, an HTTP/2 preface with "P".
+fn is_turn_start(b: u8) -> bool {
+    b < 0x02
+}
+
+/// Reads the first byte after the TLS handshake and decides: TURN goes to the TURN server
+/// (and the web server gets an error, so it lets the connection go), anything else to the
+/// web server with that byte put back.
+async fn sniff<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(app: &std::sync::Weak<App>, tls: S, peer: Option<SocketAddr>) -> std::io::Result<Prefixed<S>> {
+    let turn = app.upgrade().and_then(|a| a.turn.lock().unwrap().clone());
+    sniff_to(turn, tls, peer).await
+}
+
+async fn sniff_to<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(turn: Option<Arc<Turn>>, mut tls: S, peer: Option<SocketAddr>) -> std::io::Result<Prefixed<S>> {
+    use tokio::io::AsyncReadExt;
+    let mut first = [0u8; 1];
+    let n = match tokio::time::timeout(Duration::from_secs(15), tls.read(&mut first)).await {
+        Ok(r) => r?,
+        Err(_) => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "nothing sent")),
+    };
+    if n == 1 && is_turn_start(first[0]) {
+        if let (Some(t), Some(peer)) = (turn, peer) {
+            serve_stream(&t, Prefixed { head: vec![first[0]], inner: tls }, peer);
+        }
+        return Err(std::io::Error::other("TURN over TLS"));
+    }
+    Ok(Prefixed { head: first[..n].to_vec(), inner: tls })
+}
+
+/// The HTTPS listener's acceptor with TURN over TLS on the same port (see above).
+#[derive(Clone)]
+pub struct SniffAcceptor<A> {
+    inner: A,
+    app: std::sync::Weak<App>,
+}
+
+impl<A> SniffAcceptor<A> {
+    pub fn new(inner: A, app: &Arc<App>) -> Self {
+        SniffAcceptor { inner, app: Arc::downgrade(app) }
+    }
+}
+
+impl<A, Svc> axum_server::accept::Accept<tokio::net::TcpStream, Svc> for SniffAcceptor<A>
+where
+    A: axum_server::accept::Accept<tokio::net::TcpStream, Svc>,
+    A::Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    A::Service: Send + 'static,
+    A::Future: Send + 'static,
+{
+    type Stream = Prefixed<A::Stream>;
+    type Service = A::Service;
+    type Future = std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<(Self::Stream, Self::Service)>> + Send>>;
+
+    fn accept(&self, stream: tokio::net::TcpStream, service: Svc) -> Self::Future {
+        let peer = stream.peer_addr().ok();
+        let inner = self.inner.accept(stream, service);
+        let app = self.app.clone();
+        Box::pin(async move {
+            let (tls, svc) = inner.await?;
+            let s = sniff(&app, tls, peer).await?;
+            Ok((s, svc))
+        })
+    }
+}
+
+/// The certificate of the TURN-over-TLS listener, read from PEM files and read again when
+/// a file changes (a proxy renews its certificates every few weeks).
+#[derive(Debug)]
+struct FileCert {
+    cert: PathBuf,
+    key: PathBuf,
+    loaded: Mutex<(Option<std::time::SystemTime>, Option<Arc<rustls::sign::CertifiedKey>>, Instant)>,
+}
+
+use std::path::PathBuf;
+
+impl FileCert {
+    fn load(&self) -> Result<Arc<rustls::sign::CertifiedKey>, String> {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(&self.cert)
+            .map_err(|e| format!("{}: {e}", self.cert.display()))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{}: {e}", self.cert.display()))?;
+        if certs.is_empty() {
+            return Err(format!("{}: sertifika yok", self.cert.display()));
+        }
+        let key = PrivateKeyDer::from_pem_file(&self.key).map_err(|e| format!("{}: {e}", self.key.display()))?;
+        let signer = rustls::crypto::ring::sign::any_supported_type(&key).map_err(|e| format!("{}: {e}", self.key.display()))?;
+        Ok(Arc::new(rustls::sign::CertifiedKey::new(certs, signer)))
+    }
+
+    fn current(&self) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let mut g = self.loaded.lock().unwrap();
+        // Checked at most every 30 s.
+        if g.1.is_some() && g.2.elapsed() < Duration::from_secs(30) {
+            return g.1.clone();
+        }
+        g.2 = Instant::now();
+        let mtime = std::fs::metadata(&self.cert).and_then(|m| m.modified()).ok();
+        if g.1.is_none() || mtime != g.0 {
+            match self.load() {
+                Ok(k) => {
+                    g.0 = mtime;
+                    g.1 = Some(k);
+                }
+                Err(e) => tracing::warn!("TURN-TLS: {e}"),
+            }
+        }
+        g.1.clone()
+    }
+}
+
+impl rustls::server::ResolvesServerCert for FileCert {
+    fn resolve(&self, _hello: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        self.current()
+    }
+}
+
+/// `voice.turn_tls_port`: a TLS listener of its own for TURN (behind a proxy that holds
+/// 443, on another address or port).
+pub fn start_tls(app: &Arc<App>) {
+    let cfg = app.voice_cfg();
+    let port = cfg.turn_tls_port;
+    if port == 0 {
+        return;
+    }
+    let Some(turn) = app.turn.lock().unwrap().clone() else {
+        tracing::warn!("TURN-TLS: TURN kapalı (voice.turn_port = 0)");
+        return;
+    };
+    if cfg.turn_tls_cert.is_empty() || cfg.turn_tls_key.is_empty() {
+        tracing::warn!("TURN-TLS: voice.turn_tls_cert ve voice.turn_tls_key gerekli");
+        return;
+    }
+    let certs = Arc::new(FileCert { cert: PathBuf::from(&cfg.turn_tls_cert), key: PathBuf::from(&cfg.turn_tls_key), loaded: Mutex::new((None, None, Instant::now())) });
+    if let Err(e) = certs.load() {
+        tracing::warn!("TURN-TLS: {e}");
+        return;
+    }
+    // ring, as everywhere else in magnupd (rustls-acme, reqwest). Its key exchange has no
+    // post-quantum group, which rustls marks as deprecated; TURN carries media that SRTP
+    // already encrypts end to end between app and server.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let Ok(provider) = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions() else { return };
+    let tls = Arc::new(provider.with_no_client_auth().with_cert_resolver(certs));
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls);
+    let Some(rt) = turn.rt.clone() else { return };
+    let bind_ip: IpAddr = if turn.sfu.ip().is_loopback() { turn.sfu.ip() } else { IpAddr::from([0, 0, 0, 0]) };
+    let listener = match TcpListener::bind(SocketAddr::new(bind_ip, port)) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("TURN-TLS: {port} açılamadı: {e}");
+            return;
+        }
+    };
+    let _g = rt.enter();
+    let Ok(listener) = listener.set_nonblocking(true).and_then(|_| tokio::net::TcpListener::from_std(listener)) else { return };
+    *app.turn_tls_port.lock().unwrap() = Some(port);
+    tracing::info!("TURN-TLS: {port}");
+    rt.spawn(async move {
+        loop {
+            let (stream, peer) = match listener.accept().await {
+                Ok(x) => x,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            let _ = stream.set_nodelay(true);
+            let (acceptor, turn) = (acceptor.clone(), turn.clone());
+            tokio::spawn(async move {
+                if let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await {
+                    serve_stream(&turn, tls, peer);
+                }
+            });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1057,5 +1295,41 @@ mod tests {
         drop(open);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(t.tcp.lock().unwrap().is_empty(), "closed connections leave");
+    }
+
+    /// 4.2: on the shared HTTPS port, a TURN client (its first byte is STUN's) is served by
+    /// the TURN server; an HTTP request goes on to the web server with nothing lost.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_https_port_tells_turn_from_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let t = test_turn();
+        let t = Arc::new(Turn { rt: Some(tokio::runtime::Handle::current()), ..Arc::try_unwrap(t).ok().unwrap() });
+        // TURN: an Allocate without credentials is answered 401 over the same stream.
+        let (mut client, server) = tokio::io::duplex(4096);
+        let tid = [6u8; 12];
+        let mut b = Builder::new(ALLOCATE, REQUEST, &tid);
+        b.attr(A_TRANSPORT, &[17, 0, 0, 0]);
+        client.write_all(&b.finish(None)).await.unwrap();
+        let peer: SocketAddr = "203.0.113.9:40000".parse().unwrap();
+        assert!(sniff_to(Some(t.clone()), server, Some(peer)).await.is_err(), "not for the web server");
+        let mut head = [0u8; 20];
+        tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut head)).await.unwrap().unwrap();
+        let len = u16::from_be_bytes([head[2], head[3]]) as usize;
+        let mut raw = head.to_vec();
+        let mut rest = vec![0u8; len];
+        client.read_exact(&mut rest).await.unwrap();
+        raw.extend_from_slice(&rest);
+        let r = Msg::parse(&raw).unwrap();
+        assert_eq!(r.class, ERROR);
+        let e = r.attr(A_ERROR).unwrap();
+        assert_eq!(u16::from(e[2]) * 100 + u16::from(e[3]), 401);
+        // HTTP: the byte read to decide is given back.
+        let (mut client, server) = tokio::io::duplex(4096);
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+        let mut s = sniff_to(Some(t), server, Some(peer)).await.unwrap();
+        let mut got = vec![0u8; 18];
+        s.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"GET / HTTP/1.1\r\n\r\n");
+        assert!(is_turn_start(0x00) && is_turn_start(0x01) && !is_turn_start(b'G') && !is_turn_start(b'P') && !is_turn_start(0x16));
     }
 }

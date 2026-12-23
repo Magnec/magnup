@@ -65,7 +65,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
                     ),
                   ]),
                 ),
-                IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
+                IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
               ]),
             ),
             TabBar(

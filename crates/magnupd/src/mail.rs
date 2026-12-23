@@ -58,6 +58,20 @@ const RETRY_AFTER: [Duration; 4] = [Duration::from_secs(60), Duration::from_secs
 /// The longest one try may take (direct delivery tries several mail servers).
 const TRY_LIMIT: Duration = Duration::from_secs(150);
 
+/// Code mails in their own task at once, per server (TUR-24). A task lives up to ~30
+/// minutes while it retries; with open registration many sign-ups could otherwise pile
+/// them up. Beyond this a code mail gets its first try only (the code is in the log).
+pub const MAX_MAIL_TASKS: usize = 200;
+
+/// Counts a code mail task while it lives.
+struct TaskSlot(std::sync::Arc<crate::App>);
+
+impl Drop for TaskSlot {
+    fn drop(&mut self) {
+        self.0.mail_tasks.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Why a send failed, and whether trying again later can help: a 4xx reply (greylisting,
 /// "too many connections"), a timeout or a refused connection can; a 5xx reply cannot.
 #[derive(Debug)]
@@ -305,9 +319,17 @@ pub fn send_code(app: &std::sync::Arc<crate::App>, mail: CodeMail) -> tokio::syn
     };
     let subject = crate::i18n::t(lang, subject, Some(&args));
     let body = crate::i18n::t(lang, body, Some(&args));
-    let delays = mailer.retry_delays();
+    let busy = app.mail_tasks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let slot = TaskSlot(app.clone());
+    let delays = if busy >= app.mail_task_limit() {
+        tracing::warn!("çok sayıda e-posta görevi var ({busy}): {to} için yalnız bir deneme yapılacak");
+        Vec::new()
+    } else {
+        mailer.retry_delays()
+    };
     let app = app.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         let mut tx = Some(tx);
         let mut report = |r: FirstTry| {
             if let Some(tx) = tx.take() {

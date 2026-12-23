@@ -714,6 +714,11 @@ impl Frames {
 /// messages keep `{key, args}` in `extra.i18n`; their `text` column holds the Turkish
 /// rendering (search, export, old data).
 pub fn message_text(extra: Option<&Value>) -> Option<String> {
+    // An end-to-end encrypted channel's message (4.2): apps before 4.2 do not know
+    // `extra.e2ee_ch` and show this text instead; 4.2 apps decrypt and ignore it.
+    if extra?.get("e2ee_ch").is_some() {
+        return Some(crate::api::e2ee_ch::old_app_text());
+    }
     let i = extra?.get("i18n")?;
     if let Some(t) = i.get("text").and_then(Value::as_str) {
         return Some(t.to_string());

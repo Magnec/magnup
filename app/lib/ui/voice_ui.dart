@@ -96,9 +96,32 @@ class _ParticipantRow extends StatelessWidget {
         ),
         if (p['screen'] == true) ...[Icon(Icons.screen_share_rounded, size: 14, color: MagnupColors.online), const SizedBox(width: 4)],
         if (p['camera'] == true) ...[Icon(Icons.videocam_rounded, size: 14, color: MagnupColors.online), const SizedBox(width: 4)],
-        if (muted) Icon(Icons.mic_off_rounded, size: 14, color: MagnupColors.danger),
+        if (muted) ...[Icon(Icons.mic_off_rounded, size: 14, color: MagnupColors.danger), const SizedBox(width: 4)],
+        PeerQualityIcon(user: user, quality: p['quality'] as String?, size: 14),
       ]),
     );
+  }
+}
+
+/// A participant's connection quality as the server measures it (4.2, `voice.quality`):
+/// signal bars in green / amber / red, with what it means. Nothing while unknown (older
+/// servers, or the first seconds). One's own link has the detailed [QualityIcon].
+class PeerQualityIcon extends StatelessWidget {
+  const PeerQualityIcon({super.key, required this.user, required this.quality, this.size = 14});
+  final String user;
+  final String? quality;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color, text) = switch (quality) {
+      'good' => (Icons.signal_cellular_alt_rounded, MagnupColors.online, l10n.voicePeerQualityGood(user)),
+      'medium' => (Icons.signal_cellular_alt_2_bar_rounded, MagnupColors.warning, l10n.voicePeerQualityFair(user)),
+      'poor' => (Icons.signal_cellular_alt_1_bar_rounded, MagnupColors.danger, l10n.voicePeerQualityPoor(user)),
+      _ => (null, null, ''),
+    };
+    if (icon == null) return const SizedBox.shrink();
+    return Tooltip(message: text, child: Semantics(label: text, child: Icon(icon, size: size, color: color)));
   }
 }
 
@@ -411,6 +434,16 @@ class VoiceRoomPanel extends StatelessWidget {
                               padding: const EdgeInsets.all(3),
                               decoration: BoxDecoration(color: MagnupColors.panel, shape: BoxShape.circle),
                               child: Icon(Icons.mic_off_rounded, size: 13, color: MagnupColors.danger),
+                            ),
+                          ),
+                        if (p['quality'] == 'medium' || p['quality'] == 'poor')
+                          Positioned(
+                            right: -2,
+                            top: -2,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(color: MagnupColors.panel, shape: BoxShape.circle),
+                              child: PeerQualityIcon(user: p['user'] as String? ?? '', quality: p['quality'] as String?, size: 13),
                             ),
                           ),
                         if (p['camera'] == true || p['screen'] == true)
@@ -867,6 +900,7 @@ class _Tile extends StatelessWidget {
               if (kind == 'screen') ...[Icon(Icons.screen_share_rounded, size: 13, color: MagnupColors.online), const SizedBox(width: 5)],
               Text(kind == 'screen' ? l10n.voiceTileScreen(user) : user, style: TextStyle(fontSize: big ? 13.5 : 12, color: Colors.white, fontWeight: FontWeight.w600)),
               if (muted && kind == 'camera') ...[const SizedBox(width: 5), Icon(Icons.mic_off_rounded, size: 13, color: MagnupColors.danger)],
+              if (kind == 'camera' && p['quality'] != null && p['quality'] != 'good') ...[const SizedBox(width: 5), PeerQualityIcon(user: user, quality: p['quality'] as String?, size: 13)],
             ]),
           ),
         ),
@@ -966,7 +1000,7 @@ Future<DesktopCapturerSource?> showScreenPicker(BuildContext context) {
                 padding: const EdgeInsets.fromLTRB(22, 18, 10, 8),
                 child: Row(children: [
                   Expanded(child: Text(l10n.voicePickerTitle, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
                 ]),
               ),
               Expanded(child: body),
@@ -1260,4 +1294,51 @@ Future<bool?> askShareAudio(BuildContext context) async {
       ],
     ),
   );
+}
+
+
+/// The small window while the app is in picture in picture on Android (4.2): the other
+/// person's picture (or the shared screen) fills it, nothing else; tapping it brings the
+/// whole app back (Android's own controls).
+class PipLayer extends StatelessWidget {
+  const PipLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (!app.inPip) return const SizedBox.shrink();
+    final v = app.voice;
+    final remote = v.feeds.values.where((f) => !f.local).toList();
+    // In a call: the other person's camera; in a room: a shared screen, then anyone's camera.
+    final peer = v.callPeer?.toLowerCase();
+    final VideoFeed? pick = remote.where((f) => f.user.toLowerCase() == peer && f.kind == 'camera').firstOrNull ??
+        remote.where((f) => f.kind == 'screen').firstOrNull ??
+        remote.firstOrNull ??
+        v.feeds.values.firstOrNull;
+    final name = pick?.user ?? v.callPeer ?? v.room ?? '';
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Colors.black,
+        child: Stack(fit: StackFit.expand, children: [
+          if (pick != null)
+            RTCVideoView(
+              pick.renderer,
+              objectFit: pick.kind == 'screen' ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              mirror: pick.local && pick.kind == 'camera',
+            )
+          else
+            Center(child: NickAvatar(nick: name, size: 56)),
+          Positioned(
+            left: 6,
+            bottom: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(5)),
+              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 }

@@ -230,6 +230,7 @@ async fn serve(cfg: Config) -> Result<(), String> {
     app.start_background();
     magnupd::voice::start(&app).await;
     magnupd::turn::start(&app);
+    magnupd::turn::start_tls(&app);
     let router = magnupd::router(app.clone());
     let st = app.settings();
     tracing::info!("magnupd {} — {} ({})", magnupd::VERSION, app.public_url(), magnup_proto::PROTOCOL);
@@ -258,7 +259,11 @@ async fn serve(cfg: Config) -> Result<(), String> {
                 acme = acme.contact_push(format!("mailto:{}", st.acme_email.trim()));
             }
             let mut state = acme.state();
-            let acceptor = state.axum_acceptor(state.default_rustls_config());
+            // TURN over TLS shares the HTTPS port (4.2): see magnupd::turn::SniffAcceptor.
+            let acceptor = magnupd::turn::SniffAcceptor::new(state.axum_acceptor(state.default_rustls_config()), &app);
+            if app.turn_port.lock().unwrap().is_some() {
+                *app.turn_tls_port.lock().unwrap() = Some(addr.port());
+            }
             tokio::spawn(async move {
                 while let Some(ev) = state.next().await {
                     match ev {

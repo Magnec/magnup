@@ -100,6 +100,10 @@ people, at most 600). When the name or any of these change, everyone connected g
 Since 3.0 (karar 0049) also `"source_url"` (where users get this server's source code) and
 `"license"` (SPDX id, `"AGPL-3.0-or-later"`); clients show them under About (AGPL-3.0 §13).
 
+Since 4.2 (§38) also `"created"`: when the server was set up (ms since the epoch), for the
+apps' connection log; and the `features` `public_channels`, `channel_hide`, `saved`, `media`
+and `stats`.
+
 ### 3.2 Account
 
 | Method | Params | Reply | Notes |
@@ -149,6 +153,9 @@ status bar). After a successful login or resume the server sends the `ready` eve
 Since 4.0, `voice_active: {room, call_id?} | null`: the voice room (or call) this login
 session is still in after a dropped connection; resume it with `voice.resume` (§10.3).
 
+Since 4.2, `stats: {users, online, channels, public_channels}` (§38.1) and, in each
+`ChannelState`, `hidden: true` when the member hid the channel (§38.2).
+
 `perms` is your server-wide permission bits (§14); each `ChannelState` carries `perms`, the
 bits that apply to you in that channel. `perm_list` describes every bit so clients can
 draw permission editors without hard-coding them. `Safety` is described in §15.
@@ -175,8 +182,9 @@ before `ready`.
 ```
 User      {id, username, display_name, about, avatar: url|null, role: "owner"|"member",
            roles: [role_id], bot?: true, deleted?: true}
-Channel   {name, kind: "text"|"voice"|"forum"|"stage", topic, created, members_count,
+Channel   {id?, name, kind: "text"|"voice"|"forum"|"stage", topic, created, members_count,
            category: id|null, position, slowmode: seconds, private: bool, tags: [string]}
+           (id: the channel's stable id, unchanged by a rename; since 4.2)
 ServerRole{id, name, color|null, icon|null, position, perms: int, hoist, mentionable,
            builtin: "everyone"|"moderator"|"admin"|null}
 Category  {id, name, position}
@@ -428,9 +436,10 @@ send them back (`audience`); listeners ask with `voice.hand`.
 
 **Transport.** The server is ICE-lite on one port: UDP, and the same port over TCP
 (ICE-TCP, RFC 6544 passive candidates with RFC 4571 framing) for networks that block UDP.
-`ice_servers` holds the server's own TURN server (UDP and TCP, port 3478 by default) with
-short-lived credentials (HMAC-SHA1, valid 12 hours). It relays only to the server's SFU.
-Video keyframe requests (PLI/FIR) are passed back to the sender.
+`ice_servers` holds the server's own TURN server (UDP and TCP, port 3478 by default; since
+4.2 also over TLS, §10.4) with short-lived credentials (HMAC-SHA1, valid 12 hours). It
+relays only to the server's SFU. Video keyframe requests (PLI/FIR) are passed back to the
+sender.
 
 ### 10.1 One-to-one calls
 
@@ -602,13 +611,53 @@ distributor when no keys were given) can see the caller's name and the server's 
 **Transport details.** TCP media (ICE-TCP) and TURN-over-TCP now have a bounded queue per
 connection: a client that does not read fast enough loses packets (as on a congested UDP
 path) instead of slowing the server. Audio packets are held at most 3 packets for
-reordering (was 15, which turned one lost packet into a 300 ms gap).
+reordering (was 15, which turned one lost packet into a 300 ms gap); since 4.2 not at all
+(§10.4).
 
 **Older clients (3.x).** They send no `caps`: they get `voice.state` for speaking
 changes while in a room, server offers only once connected, and everything else as
 before. They do not know `voice.resume`: after a reconnect they join again with
 `voice.join` (which replaces the kept place at once) or, if they do not, their place is
 removed after 30 s instead of at once.
+
+### 10.4 Call quality in 4.2 (karar 0061 §A)
+
+All additive within `magnup/1`; 4.0 and 4.1 apps and servers work with it unchanged.
+
+**Picture orientation.** The SFU negotiates the RTP header extension
+`urn:3gpp:video-orientation` (CVO) on every video line, both directions, and forwards
+each frame's value to the viewers. A phone's libwebrtc that sees CVO accepted does not
+rotate its pictures itself, it tags them; before 4.2 the tag was dropped and a portrait
+camera showed sideways. Viewers rotate as the tag says (browsers and libwebrtc do).
+
+**Audio forwarding.** Audio frames are forwarded as they arrive, without waiting for a
+missing one (they were held for up to 3 packets); a late packet is still forwarded. The
+listener's jitter buffer orders by RTP timestamp.
+
+**Connection quality.** The server measures each participant's peer connection (round
+trip, packet loss in both directions, ICE) and tells the room:
+
+- event `voice.quality {room, user, quality}`, `quality`: `"good"` | `"medium"` |
+  `"poor"`, to everyone in the room (including the person) when it changes;
+- `voice.state` participants carry `quality` once it is known.
+
+Levels: poor at 8 % loss or 500 ms round trip (or ICE disconnected), medium at 2 % or
+250 ms, good below; loss and round trip are smoothed over a few seconds, and a level
+other than poor is reported only after two reports in a row (every 2 s). Apps show it
+next to each participant; older apps ignore the event.
+
+**TURN over TLS.** `ice_servers` from `voice.join` / `voice.resume` may also list
+`turns:DOMAIN:PORT?transport=tcp` (only when the server has a domain): TURN (RFC 5766)
+over TLS for networks that let only HTTPS through. With `tls.mode = "auto"` it is the
+HTTPS port (443): the server tells TURN from HTTP by the first byte after the TLS
+handshake (0x00/0x01 is STUN). Behind a proxy that holds 443 the operator may open
+`voice.turn_tls_port` with the domain's certificate files. Clients use the URLs as given;
+a client that does not know `turns:` ignores it.
+
+**Calls to closed apps.** The `call.start` reply adds `push: bool`: false when the callee
+has no phone that can be rung while the app is closed (none registered, or every one is
+out of reach: see `call_push`, §13). The call still starts (their open apps ring); apps
+tell the caller it may not reach them.
 
 ## 11. Limits
 
@@ -650,6 +699,17 @@ in their inbox (§17.1, since 3.2). The phone then fetches the messages itself.
 |---|---|---|
 | `push.register` | `kind: "fcm"\|"unifiedpush"\|"wns", target, p256dh?, auth?, device?, call_key?` | `{device: id, key, call_mac?}` — one address per session; logging out removes it. `call_key` (4.1, §36): the phone's key for authenticating call notifications; `call_mac: true` says the server will sign them. `target` is the FCM token, the UnifiedPush endpoint (`https://`) or (4.2, §37) the Windows app's WNS channel URI (`https://*.notify.windows.com/...`). With `p256dh` and `auth` (Web Push keys) UnifiedPush bodies are encrypted (RFC 8291, `aes128gcm`). |
 | `push.unregister` | `device?` | `{}` — without `device`: this session's address. |
+| `push.status` | — | `{registered, call_push, gateway}` — since 4.2: what `push.register` would say now about this session's address (`call_push: "none"` when it has none); `gateway`: the server has a push gateway set. |
+
+Since 4.2 the `push.register` reply adds `call_push`: whether a call can ring this
+address while the app is closed. `"ok"`; `"no_gateway"` (no push gateway set; FCM and WNS
+addresses cannot be reached); `"no_fcm"` / `"no_wns"` (the gateway has no Firebase key /
+WNS credentials); `"unreachable"` (the server cannot reach its gateway); `"unknown"` (a
+gateway before 4.2, or not checked yet). UnifiedPush addresses are always `"ok"` (the
+server sends to them directly). Apps show the person when calls cannot ring their phone.
+The server learns it from the gateway's `GET /v1/status` (4.2 gateways:
+`{"fcm": bool, "wns": bool, "version"}`, asked every ten minutes) and from wake-up answers:
+a 4.2 gateway answers `503 {"error": "fcm"}` when it has no Firebase key (before: `502`).
 
 Delivery: at most one wake-up per phone in 10 seconds; messages wait in the phone's queue
 for 24 hours. FCM wake-ups go to the server's push gateway (`push_gateway` setting,
@@ -2240,3 +2300,242 @@ must be a channel URI as above, `lang` at most 16 letters, digits, `-`/`_`, `ser
 WNS credentials, `410` when WNS says the channel is gone (the server forgets it) and `429`
 when WNS throttles. An older gateway does not know `kind` and would pass the channel to
 FCM, which refuses it (`410`): **the gateway is updated before the servers**.
+
+## 38. Connection log, public channels, saved messages, media (since 4.2, karar 0061 §C–D)
+
+All of it is additive: a 4.1 app ignores the new fields and events; a 4.2 app checks
+`ServerInfo.features` and keeps the 4.1 behaviour on older servers.
+
+### 38.1 Connection log
+
+Apps write each step of a connection into the server window, the way IRC clients do:
+connecting, connected (address, TLS version, key exchange group and cipher suite as the app's
+TLS library reports them; a browser cannot tell them), signed in, the server's name and
+`version` and `created` (`ServerInfo`), the counts below, and `ServerInfo.welcome` (or
+`description`) as the message of the day. On failure the app says why (address not found,
+timeout, refused, certificate, TLS, not a Magnup server, protocol version, sign-in refused,
+closed by the server) and when it tries again.
+
+`ready.stats`: `{"users": n, "online": n, "channels": n, "public_channels": n}`: verified
+human accounts, accounts with an open connection, the channels this person can see (the
+public ones and the private ones they are in), and the public ones. The counts are only
+sent to signed-in people; `/api/info` and `hello` carry `created` but no counts.
+
+### 38.2 Public channels for everyone
+
+A channel is *public* when `@everyone` may see it (`Channel.private` is false). Since 4.2:
+
+- Every person who can see a public channel is a member of it automatically (accounts of
+  kind `user`; not bots, not people banned from it). Those online when it is created (or
+  opened up to everyone) get `channel.joined` at once; the others are joined when they next
+  sign in, before their `ready` is built. A channel joined this way at sign-in starts read
+  (its `last_read` is its newest message), so an upgraded server does not light up years of
+  history.
+- `channel.part` on a public channel, and being kicked from it, are remembered: the server
+  does not join that person again until they `channel.join` it themselves.
+- `channel.join {add_everyone}` keeps working; for a public channel it only adds the people
+  who are offline right away instead of at their next sign-in.
+- Private channels are unchanged.
+
+| Method | Params | Reply |
+|---|---|---|
+| `channel.hide` | `name, hidden: bool` | `{name, hidden}` — the member keeps (or brings back) the channel out of their own list. Membership, unread counts and mentions are unchanged; apps list hidden channels in a folded "Hidden channels" group. `not_member` if not in it. All of the user's connections get `channel.hidden {name, hidden}`. |
+
+Muting stays `inbox.mute` (§17.1). `channel.list` lists every channel the person can see,
+joined or not, so apps keep a channel browser one click away.
+
+### 38.3 Saved messages
+
+Saved messages ("Kaydedilenler") of a Magnup account are kept on its server, so every
+device shows the same list. Only a reference is stored (account, message id, when saved):
+the text shown is the message's own, read when listing.
+
+| Method | Params | Reply |
+|---|---|---|
+| `saved.list` | `before?: created` (ms), `limit?` (1–100, default 100) | `{saved: [SavedItem], more: bool}` newest first; page with the last item's `created`. |
+| `saved.add` | `id: msg_id, created?: ms` | `{item: SavedItem}` — the message must be readable by the caller (`not_found` otherwise) and not end-to-end encrypted (`bad_request`: those stay on the devices). Saving twice keeps the first date. `created` (not in the future) keeps the date of a message saved earlier on a device. At most 1000 per account (`too_large`). |
+| `saved.remove` | `id: msg_id` | `{}` |
+| `saved.clear` | — | `{}` — forgets all of the account's saved messages. |
+
+`SavedItem`: `{message_id, created, message: Message}`, or `{message_id, created, gone: true}`
+when the message was deleted or the caller can no longer read it.
+
+Events to all of the user's connections: `saved.added {item}`, `saved.removed {message_id}`,
+`saved.cleared {}`.
+
+Apps (4.2) send what the device saved under 4.1 once (`saved.add` with `created`), then use
+the server's list. A setting keeps saved messages on the device only (nothing is sent; the
+app may `saved.clear`). IRC messages and encrypted private messages are always kept on the
+device only.
+
+### 38.4 Media and files
+
+| Method | Params | Reply |
+|---|---|---|
+| `media.list` | `target` (`#channel` or `@user`), `kind: "media"\|"files"\|"links"`, `before?: msg_id`, `limit?` (1–100 messages, default 30) | `{items: [MediaItem], more: bool, before?: msg_id}` newest first. |
+
+Who may read the conversation's history may list it (`not_member` otherwise, like
+`msg.history`). `media`: attachments whose type is `image/*` or `video/*`; `files`: the other
+attachments, without voice messages; `links`: the `http(s)://` addresses in message texts.
+Threads count, deleted messages do not. A page holds up to `limit` messages (all the
+attachments or links of each); pass `before` from the reply for the next page.
+
+`MediaItem`: `{message_id, from, ts, attachment: Attachment}` or `{message_id, from, ts,
+url}`.
+
+End-to-end encrypted messages are left out: their attachments are ciphertext and their text
+is not on the server. Apps add the files and links of encrypted messages they have
+decrypted themselves (those loaded on the device) and say so.
+
+### 38.5 Schema
+
+Schema 35: `server_meta (k, v)` (`created`, from the first account's date when upgrading),
+`channel_optout (channel_id, user_id, ts)`, `members.hidden`, `saved_messages (user_id,
+message_id, created)` (rows go with the message or the account).
+
+## 39. End-to-end encrypted channels (since 4.2, karar 0061 §B)
+
+A manager of a **private** text channel may turn on end-to-end encryption for it. The server
+then stores and relays only ciphertext; every message is encrypted on the sender's device
+under that device's **sender key** for the channel, and sender keys travel between member
+devices inside the pairwise Double Ratchet sessions of §25. Full description, threat model
+and limits: `docs/SIFRELEME.md` ("Kanallarda uçtan uca şifreleme", Turkish). All of this is
+additive: servers announce the feature `e2ee_channels`; 4.1 apps keep working (see 39.6).
+
+### 39.1 The channel
+
+`Channel.e2ee` (absent when off): `{id, epoch, since, by}`.
+
+- `id`: the channel's encryption id, 16 random bytes in base64url (22 characters). Messages
+  and sender keys are bound to it, not to the channel's name, so a rename changes nothing.
+- `epoch`: starts at 1 and goes up by one whenever a member leaves the channel (part, kick,
+  ban, losing `VIEW`, account deletion) or a device of a member is removed (`e2ee.device.remove`,
+  sign-out, a key reset, the 10-device limit). The server does this in the database itself
+  (triggers), so no code path can skip it. Joining and new devices do not change it.
+- `since` (ms) and `by` (username): when and by whom it was turned on.
+
+| Method | Params | Reply |
+|---|---|---|
+| `channel.e2ee.enable` | `name, confirm` (the channel's name again, any case) | `{channel: Channel}` — needs `MANAGE_CHANNEL` in the channel; the channel must be private (`bad_request`), of kind `text` (`bad_request`), have at most 500 members (`too_large`) and not be encrypted yet (`conflict`). The server pins the channel's own @everyone `VIEW` deny override (so no category change can make it public), writes a system line (`extra.system.kind = "e2ee"`) and sends `channel.updated` to the members. |
+
+There is **no way to turn it off**. While it is on, `channel.update {private: false}` and a
+`channel.perms.set` for the @everyone role that does not deny `VIEW` are refused
+(`bad_request`). To have an unencrypted channel again, create a new one.
+
+### 39.2 Sender keys
+
+| Method | Params | Reply |
+|---|---|---|
+| `e2ee.channel` | `name` | `{id, epoch, members: {username: {sign, ksig, legacy, devices}}}` — one snapshot of the encryption id, the epoch and every member's devices (as in `e2ee.devices`). Members only (`not_member`). |
+| `e2ee.skey.send` | `channel` (name), `device` (one of the caller's devices), `key` (sender key id, 8–32 base64url), `epoch`, `keys: {device: data}` (1–100; `data` base64, ≤ 4096) | `{sent}` — `epoch` must be the current one (`conflict` otherwise); every receiving device must belong to a current member (`bad_request`). One row per receiving device; the newest 4 per (sender device, receiving device) are kept. The owners of the receiving devices get `e2ee.skeys {channel}`. |
+| `e2ee.skeys` | — | `{keys: [{id, channel, ch, from, device, key, epoch, data, created}], more}` — sender keys waiting for **this session's** device, oldest first, at most 500. `ch` is the channel's encryption id. |
+| `e2ee.skeys.ack` | `ids: [id]` | `{deleted}` — the device stored them; only rows for the caller's own device are deleted. |
+
+When a member leaves, rows waiting for that member in the channel are deleted. Rows go with
+the channel, the sending or receiving device and the accounts.
+
+`data` is `base64(JSON(envelope))`, where the envelope is a Double Ratchet message of §25
+(`{k, p, i, c, x?}`) from the sending device to the receiving device, whose plaintext is the
+JSON distribution message
+
+```json
+{"t": "skey", "v": 1, "ch": "<encryption id>", "u": "<sender, lower case>", "d": "<sender device>",
+ "k": "<sender key id>", "ep": 1, "i": 0, "ck": "<chain key, 32 bytes>", "sp": "<Ed25519 public key>"}
+```
+
+`i` is the iteration the chain key `ck` is at: the receiver can derive the keys of message
+`i` and later ones only. A receiver accepts it only if it opens in the session with the
+sender's verified device (account-signed certificate, §25) and `ch`, `u`, `d`, `k` and `ep`
+equal the row's `ch`, `from`, `device`, `key` and `epoch`.
+
+### 39.3 Messages
+
+`msg.send` and `msg.edit` in an encrypted channel take `e2ee` with `v: 3`:
+
+```json
+"e2ee": {"v": 3, "ch": "<encryption id>", "d": "<sender device>", "k": "<sender key id>",
+         "ep": 1, "i": 7, "c": "<ciphertext>", "s": "<signature>"}
+```
+
+The construction (all primitives as in §25):
+
+```
+mk_i = HMAC-SHA256(ck_i, 0x01)          ck_{i+1} = HMAC-SHA256(ck_i, 0x02)
+key ‖ nonce = HKDF-SHA256(mk_i, salt = 32 zero bytes, info = "MagnupChannelMessage", 44 bytes)
+ad = "magnup-ch-v1" ‖ lp(ch) ‖ lp(sender, lower case) ‖ lp(d) ‖ lp(k) ‖ u32be(ep) ‖ u32be(i)
+c  = AES-256-GCM(key, nonce, body, ad)          (tag appended)
+s  = Ed25519(sender key's signing key, "magnup-ch-sig-v1" ‖ ad ‖ c)
+```
+
+`lp(x)` is one length byte followed by the UTF-8 bytes. Each message key is used once and its
+nonce is derived from it. Receivers check `s` before anything else, keep keys of skipped
+iterations (at most 1000 ahead, 2000 kept per sender key) and forget a message key once used.
+The body is the same JSON as in private messages: `{t, a?, vo?}` (text, encrypted attachment
+details, voice message details).
+
+The server checks the shape, that `ch` is this channel's encryption id (`bad_request`), that
+`d` is one of the sender's devices (`bad_request`) and that `ep` is the current epoch
+(`conflict`: the app makes a new sender key and sends again). It stores the message with empty
+`text` and the payload in **`extra.e2ee_ch`** (not `extra.e2ee`, which older apps take for a
+private message). In an encrypted channel:
+
+- a message without such a payload is refused with `forbidden` ("update the app");
+- `poll`, `forward`, `voice` (voice details go inside the body), cards and components are
+  refused (`bad_request`); attachments must be ciphertext uploads (the server cannot tell);
+- `msg.schedule`, webhooks, server-side senders (store bots, Lua scripts, announcements,
+  welcome lines) and bot commands (`command.run` of a bot: `forbidden`) are refused; built-in
+  commands that do not post work. Server-written system lines (`extra.system`) are allowed;
+- a payload with `v: 3` outside an encrypted channel is refused (`bad_request`).
+
+Edits replace `extra.e2ee_ch` (a new iteration of the sender's current key) and need the
+sender to still be a member (`not_member`); a plain-text edit is refused, also of a plain
+message from before encryption was turned on (`forbidden`). Reactions, pins, deletion, threads, replies, read marks and typing work as
+before and stay visible to the server.
+
+`msg.history` (and thread pages) leave out channel-encrypted messages sent before the caller
+joined the channel: they could not be decrypted. Plain messages from before encryption stay.
+
+### 39.4 What the server cannot do
+
+Search, server link previews, `media.list`, `saved.add` (`bad_request`), forwarding
+(`bad_request`), Lua scripts and store bots see no content. Phone notifications say
+"encrypted message". `report.create` takes `excerpt?` for an end-to-end encrypted message
+(channel or private): the decrypted text the reporter chooses to share, stored with a 🔒 mark
+(the server cannot verify it); without it the report has no excerpt.
+
+### 39.5 Clients (normative for 4.2 apps)
+
+1. Before sending, fetch `e2ee.channel` and verify every device (account-signed certificate;
+   my own devices must carry my own signing key). Make a new sender key when there is none,
+   its epoch is not the current one, a member left (`member.left`), a device that had it is no
+   longer in the snapshot, it is 7 days old or it has encrypted 5000 messages.
+2. Hand the current key (at its current iteration) to every member device that does not have
+   it yet, then encrypt. State is written to storage before anything leaves.
+3. On `e2ee.skeys`, and after connecting, fetch, open and store waiting sender keys, then
+   acknowledge them. A line whose key has not arrived is shown as waiting and opened when it
+   does; a line older than the key's starting iteration never opens ("sent before you joined").
+4. A message opens only in the window of the channel whose encryption id is its `ch`: the
+   server must not be able to show it in another channel or in a private chat.
+5. Opened messages go into the device's encrypted cache and the encrypted history backup (§25)
+   under the conversation `#<encryption id>`.
+6. Remember, on the device and per account, every channel seen encrypted, by its `Channel.id`
+   and encryption id (by name only when the server sends no `id`). Encryption cannot be
+   turned off, so when the server later reports such a channel without `e2ee`, with another
+   encryption id or with a lower epoch, keep it encrypted, send nothing there and warn.
+7. Show a plain message (no `extra.e2ee_ch`, not a server system line) sent in an encrypted
+   channel after its `since` with a visible "not encrypted" mark.
+
+### 39.6 Older apps
+
+4.1 apps do not know `extra.e2ee_ch`. For such messages the server sends, in `text`, a notice
+in the connection's language ("This channel is end-to-end encrypted. Update Magnup to 4.2 or
+later to read its messages."); 4.2 apps ignore `text` when `extra.e2ee_ch` is present. Their
+plain-text messages are refused with a text asking them to update.
+
+### 39.7 Schema
+
+Schema 37: `channels.e2ee_id`, `channels.e2ee_epoch`, `channels.e2ee_since`, `channels.e2ee_by`;
+`e2ee_skeys (id, channel_id, sender_id, sender_device, recipient_id, device, key_id, epoch, data,
+created)`; triggers `members_e2ee_left` and `devices_e2ee_left` (epoch, and waiting keys of a
+member who left). Schema 36 was reserved during 4.2 work and is unused (there is no
+schema 36 change); the 37 block checks what it adds.

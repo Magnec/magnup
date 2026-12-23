@@ -121,6 +121,10 @@ pub(super) fn refresh_access(app: &App, c: &Connection, leaves: &mut Vec<(String
                 app.hub.send_users(&db::member_ids(c, ch.id)?, &event("member.left", json!({"channel": ch.name, "user": name, "reason": "access"})), None);
             } else if !member && private && p & perms::VIEW != 0 && !db::is_banned(c, ch.id, u)? {
                 join_and_tell(app, c, ch, u)?;
+            } else if !member && !private && p & perms::VIEW != 0 && app.hub.is_online(u) {
+                // A channel opened up to everyone (4.2): in the list of people online at
+                // once, the others get it when they next log in.
+                super::public_ch::join_online(app, c, ch, u)?;
             }
         }
     }
@@ -343,6 +347,12 @@ fn inner(app: &App, c: &Connection, me: &AuthUser, m: &str, p: &Value, leaves: &
                 if mine & perms::MANAGE_CHANNEL == 0 {
                     return Err(ApiError::new(code::FORBIDDEN, tx!("error.cannot_manage_channel")));
                 }
+                // An encrypted channel stays private (4.2): @everyone keeps being denied `VIEW`.
+                // (`set_override` drops from `deny` what `allow` grants, so an allowed `VIEW`
+                // would open it up too.)
+                if ch.e2ee.is_some() && kind == "role" && target == perms::EVERYONE && (deny & perms::VIEW == 0 || allow & perms::VIEW != 0) {
+                    return Err(bad(tx!("error.e2ee_channel_stays_private")));
+                }
                 if (allow | deny) & !mine & perms::CHANNEL_SCOPED != 0 {
                     return Err(ApiError::new(code::FORBIDDEN, tx!("error.perms_you_lack_here")));
                 }
@@ -499,6 +509,9 @@ fn inner(app: &App, c: &Connection, me: &AuthUser, m: &str, p: &Value, leaves: &
                 let tags: Vec<String> = tags.iter().filter_map(Value::as_str).map(|t| t.trim().chars().take(24).collect::<String>()).filter(|t| !t.is_empty()).take(20).collect();
                 c.execute("UPDATE channels SET tags = ?2 WHERE id = ?1", rusqlite::params![ch.id, serde_json::to_string(&tags).unwrap_or_default()])?;
                 changes.insert("tags".into(), json!(tags));
+            }
+            if p.get("private").and_then(Value::as_bool) == Some(false) && ch.e2ee.is_some() {
+                return Err(bad(tx!("error.e2ee_channel_stays_private")));
             }
             if p.get("private").and_then(Value::as_bool).is_some() {
                 let private = p.get("private").and_then(Value::as_bool).unwrap_or(false);

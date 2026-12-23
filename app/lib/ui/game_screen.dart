@@ -1153,7 +1153,7 @@ class _SidePanel extends StatelessWidget {
               ),
             ),
           const Spacer(),
-          IconButton(onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 18, color: GameMat.mutedOnRoom)),
+          IconButton(tooltip: l10n.commonClose, onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 18, color: GameMat.mutedOnRoom)),
         ]),
       ),
       const Divider(height: 1, color: GameMat.glassBorder),

@@ -148,6 +148,15 @@ pub struct VoiceConfig {
     /// up) for the same session to come back with `voice.resume` (4.0, karar 0053).
     #[serde(default = "resume_seconds")]
     pub resume_seconds: u64,
+    /// TURN over TLS on a port of its own (4.2), for servers behind a proxy that holds 443
+    /// (with `tls.mode = "auto"` magnupd already answers TURN over TLS on its HTTPS port).
+    /// 0: off. Needs the certificate of the server's domain as PEM files.
+    #[serde(default)]
+    pub turn_tls_port: u16,
+    #[serde(default)]
+    pub turn_tls_cert: String,
+    #[serde(default)]
+    pub turn_tls_key: String,
 }
 
 fn resume_seconds() -> u64 {
@@ -216,7 +225,18 @@ impl Default for Limits {
 
 impl Default for VoiceConfig {
     fn default() -> Self {
-        VoiceConfig { enabled: true, udp_port: 50000, public_ip: String::new(), turn_port: 3478, tcp: true, ring_seconds: 45, resume_seconds: 30 }
+        VoiceConfig {
+            enabled: true,
+            udp_port: 50000,
+            public_ip: String::new(),
+            turn_port: 3478,
+            tcp: true,
+            ring_seconds: 45,
+            resume_seconds: 30,
+            turn_tls_port: 0,
+            turn_tls_cert: String::new(),
+            turn_tls_key: String::new(),
+        }
     }
 }
 
@@ -256,4 +276,9 @@ udp_port = 50000
 tcp = true
 # Yerleşik TURN (UDP ve TCP); 0 kapatır.
 turn_port = 3478
+# TURN'ün TLS hâli (4.2): tls.mode = "auto" iken HTTPS portunda (443) kendiliğinden açıktır.
+# Caddy/nginx 443'ü tutuyorsa ayrı bir port ve alan adının sertifika dosyaları verilir:
+# turn_tls_port = 5349
+# turn_tls_cert = "/etc/magnupd/tls/cert.pem"
+# turn_tls_key = "/etc/magnupd/tls/key.pem"
 "##;

@@ -132,7 +132,7 @@ class _SearchPanelState extends State<SearchPanel> {
                 prefixIcon: const Icon(Icons.search, size: 19),
                 suffixIcon: _controller.text.isEmpty
                     ? null
-                    : IconButton(
+                    : IconButton(tooltip: l10n.commonClose, 
                         icon: const Icon(Icons.close, size: 17),
                         onPressed: () {
                           _controller.clear();

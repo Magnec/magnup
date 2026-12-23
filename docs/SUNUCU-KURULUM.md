@@ -114,3 +114,32 @@ bağlantısı gösterir. Varsayılanı `https://github.com/Magnec/magnup`. `magn
 `source_url = "https://ornek.com/magnupd-kaynak"`.
 
 Caddy için örnek: `chat.ornek.com { reverse_proxy 127.0.0.1:8080 }`. Ses ve görüntü için 50000 (UDP ve TCP) ile TURN için 3478 (UDP ve TCP) portları yine doğrudan açık olmalı. Resmi sunucuda magnup.com sitesi bu şekilde çalışır (`site/`, karar 0036).
+
+### TURN'ün TLS hâli (4.2)
+
+Bazı ağlar (şirket, otel, bazı mobil operatörler) yalnız 443'teki HTTPS'e izin verir; orada
+görüşme ancak TLS üzerinden TURN ile kurulur ([GORUSMELER-4-2.md](GORUSMELER-4-2.md) §4).
+
+- `tls.mode = "auto"` (magnupd 443'ü kendisi tutuyor): bir şey yapmanız gerekmez. magnupd TLS'ten
+  sonra gelen ilk bayta bakar; TURN bağlantılarını TURN sunucusuna, gerisini web sunucusuna verir.
+  Uygulamalara `turns:ALANADI:443` adresi kendiliğinden gider.
+- Ters vekil 443'ü tutuyorsa (`tls.mode = "proxy"`, resmi sunucu gibi): TURN-TLS için ayrı bir port
+  açılır ve alan adının sertifikası verilir:
+
+  ```toml
+  [voice]
+  turn_tls_port = 5349
+  turn_tls_cert = "/etc/magnupd/tls/chat.ornek.com.crt"
+  turn_tls_key = "/etc/magnupd/tls/chat.ornek.com.key"
+  ```
+
+  Caddy sertifikaları kendi klasöründe tutar (Debian paketinde
+  `/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/chat.ornek.com/`).
+  magnupd kullanıcısının okuyabilmesi için bu iki dosya bir yere kopyalanır (Caddy yenileyince de;
+  örneğin günlük bir `systemd` zamanlayıcısıyla) ya da magnupd kullanıcısına okuma izni verilir.
+  magnupd dosya değişince sertifikayı kendisi yeniden okur. Güvenlik duvarında `5349/tcp` açılır.
+  En sıkı ağlar 5349'u da kapatır; onlar için TURN-TLS de 443'te olmalıdır. İki yol var: magnupd'yi
+  `tls.mode = "auto"` ile 443'ün sahibi yapmak (öbür siteler başka bir makineye ya da başka bir IP
+  adresine), ya da Caddy'nin katman 4 eklentisiyle (`caddy-l4`) 443'e gelen TLS bağlantılarından
+  ALPN göndermeyenleri (TURN istemcileri göndermez, tarayıcılar `h2`/`http/1.1` gönderir)
+  magnupd'nin TURN-TLS portuna aktarmak. İkisi de isteğe bağlıdır; 5349 çoğu ağda yeter.

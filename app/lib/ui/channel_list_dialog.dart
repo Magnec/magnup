@@ -127,6 +127,15 @@ class _ChannelListDialogState extends State<_ChannelListDialog> {
                                 width: 44,
                                 child: Text('${c.users}', style: TextStyle(color: MagnupColors.muted)),
                               ),
+                              if (isJoined && (s?.find(c.name)?.hidden ?? false))
+                                // Hidden from the list (4.2): bring it back.
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(end: 6),
+                                  child: TextButton(
+                                    onPressed: () => app.setChannelHidden(widget.accountId, c.name, false),
+                                    child: Text(l10n.sideUnhideChannel),
+                                  ),
+                                ),
                               isJoined
                                   ? OutlinedButton(
                                       onPressed: () {

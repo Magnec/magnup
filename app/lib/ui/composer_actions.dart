@@ -37,7 +37,7 @@ Future<void> showPollDialog(BuildContext context, AccountSession s, Buffer b) as
                 Row(children: [
                   Expanded(child: TextField(controller: options[i], maxLength: 100, decoration: InputDecoration(labelText: l10n.pollOptionN(i + 1)))),
                   if (options.length > 2)
-                    IconButton(onPressed: () => set(() => options.removeAt(i).dispose()), icon: const Icon(Icons.close, size: 18)),
+                    IconButton(tooltip: l10n.commonRemove, onPressed: () => set(() => options.removeAt(i).dispose()), icon: const Icon(Icons.close, size: 18)),
                 ]),
               if (options.length < 10)
                 TextButton.icon(onPressed: () => set(() => options.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: Text(l10n.pollAddOption)),

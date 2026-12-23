@@ -128,6 +128,7 @@
     }
   },
   "passkeyUnsupported": "Passkeys aren't available on this device.",
+  "passkeyBusy": "Another passkey window is open; close it first.",
   "licenseChessPieces": "Chess pieces (cburnett)",
   "startupFailed": "Magnup couldn't start",
   "commonOpen": "Open",
@@ -264,7 +265,7 @@
       }
     }
   },
-  "savedHelp": "Hover over a message and press the bookmark button to save it. Saved only on this computer.",
+  "savedHelp": "Hover over a message and press the bookmark button to save it. Messages on Magnup servers are kept with your account, so every device of yours shows them; encrypted private messages and IRC messages stay on this device.",
   "savedSearchHint": "Search saved messages",
   "commonNoResults": "No results",
   "savedEmpty": "No saved messages yet",
@@ -2786,14 +2787,6 @@
       }
     }
   },
-  "connReconnectIn": "Reconnecting in {count, plural, =1{1 second} other{{count} seconds}}",
-  "@connReconnectIn": {
-    "placeholders": {
-      "count": {
-        "type": "num"
-      }
-    }
-  },
   "tourneyStarted": "{name} has started",
   "@tourneyStarted": {
     "placeholders": {
@@ -3862,6 +3855,7 @@
   "pkErrNotLinked": "This passkey isn't linked to an account on this server. Enter your username and try again.",
   "pkBrowser": "Browser",
   "pkAndroid": "Android phone",
+  "pkWindows": "Windows PC",
   "pkAdd": "Add passkey",
   "pkAddHelp": "For your security, enter your password first. Then confirm with your device's fingerprint, face or screen lock (or your security key).",
   "pkName": "Name (e.g. my work phone)",
@@ -3877,7 +3871,7 @@
   "pkNeverUsed": "never used",
   "pkTitle": "Passkeys and security keys",
   "pkIntro": "With a passkey you sign in without a password, using your device's fingerprint, face recognition or screen lock. If two-step sign-in is on, it also replaces the code. A security key with a PIN (FIDO2) works like a passkey too.",
-  "pkCantAddHere": "Passkeys can't be added on this device. Add one from the web app or the Android app; on desktop you sign in with your password and code.",
+  "pkCantAddHere": "Passkeys can't be added on this device. Add one from the web app or the Android or Windows app (Windows 10 version 1903 or later); on the Linux desktop you sign in with your password and code.",
   "pkNone": "You haven't added any passkeys yet.",
   "pkAddedUsed": "Added {created} · last used {lastUsed}",
   "@pkAddedUsed": {
@@ -6704,6 +6698,52 @@
     }
   },
   "callBlocked": "You can't call someone you've blocked.",
+  "voicePeerQualityGood": "{user}'s connection: good",
+  "@voicePeerQualityGood": {
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "voicePeerQualityFair": "{user}'s connection: fair (some packet loss or delay)",
+  "@voicePeerQualityFair": {
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "voicePeerQualityPoor": "{user}'s connection: poor (their sound and picture may break up)",
+  "@voicePeerQualityPoor": {
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "callNoPush": "{user}'s app is closed and this server cannot wake their phone, so the call may not ring for them.",
+  "@callNoPush": {
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "setCallsCannotRing": "Incoming calls cannot ring",
+  "setCallsNotifOff": "Notifications are turned off for Magnup. Tap to turn them on; otherwise a call only rings while the app is on screen.",
+  "setCallsChannelOff": "The “Incoming calls” notification category is turned off. Tap to turn it on.",
+  "setCallPushOff": "{server}: no calls while the app is closed",
+  "@setCallPushOff": {
+    "placeholders": {
+      "server": {
+        "type": "Object?"
+      }
+    }
+  },
+  "setCallPushNoFcm": "This server's push gateway has no Firebase key, so it cannot wake the phone. Calls still ring while Magnup runs: keep “Always connected” on.",
+  "setCallPushNoGateway": "This server has no push gateway set, so it cannot wake the phone. Use UnifiedPush, or keep “Always connected” on.",
+  "setCallPushUnreachable": "This server cannot reach its push gateway right now. Calls still ring while Magnup runs.",
   "callNotTaking": "{user} isn't taking calls right now.",
   "@callNotTaking": {
     "placeholders": {
@@ -7090,5 +7130,298 @@
   "setAutostartUser": "Turned off in Windows Settings → Apps → Startup; it can be turned on again only there.",
   "setAutostartPolicy": "Set by your organisation's policy.",
   "setShareAudioWindows": "If you turn on “Computer audio” when sharing, Magnup records the sound card's “Stereo Mix” input (turn it on in Windows sound settings if it is hidden); your microphone stays separate.",
-  "voiceErrNoStereoMix": "No computer audio input found (turn on “Stereo Mix” in Windows sound settings)."
+  "voiceErrNoStereoMix": "No computer audio input found (turn on “Stereo Mix” in Windows sound settings).",
+  "connConnectedTo": "Connected to {address}",
+  "@connConnectedTo": {
+    "placeholders": {
+      "address": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connTls": "You are connected to {host} with {tls}",
+  "@connTls": {
+    "placeholders": {
+      "host": {
+        "type": "Object?"
+      },
+      "tls": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connTlsWeb": "The browser encrypts the connection (wss://); it does not tell the TLS version or cipher",
+  "connPlain": "The connection is not encrypted (ws://): use it only for development",
+  "connSigningInAs": "Signing in as {user}…",
+  "@connSigningInAs": {
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connNeedLogin": "Connected; sign in or create an account to continue",
+  "connServerVersion": "Your host is {name}, running magnupd {version}",
+  "@connServerVersion": {
+    "placeholders": {
+      "name": {
+        "type": "Object?"
+      },
+      "version": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connServerCreated": "This server was set up on {date}",
+  "@connServerCreated": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "connStatsUsers": "There are {users} users, {online} online",
+  "@connStatsUsers": {
+    "placeholders": {
+      "users": {
+        "type": "int"
+      },
+      "online": {
+        "type": "int"
+      }
+    }
+  },
+  "connStatsChannels": "{channels} channels you can see ({public} public)",
+  "@connStatsChannels": {
+    "placeholders": {
+      "channels": {
+        "type": "int"
+      },
+      "public": {
+        "type": "int"
+      }
+    }
+  },
+  "connStatsJoined": "You are in {count} channels",
+  "@connStatsJoined": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "connMotdStart": "- {name} welcome text -",
+  "@connMotdStart": {
+    "placeholders": {
+      "name": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connMotdEnd": "- End of the welcome text -",
+  "connNoMotd": "This server has no welcome text",
+  "connRulesHint": "The server's rules: server menu → Rules",
+  "connReconnectAttempt": "Reconnecting in {count, plural, =1{1 second} other{{count} seconds}} (attempt {attempt})",
+  "@connReconnectAttempt": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      },
+      "attempt": {
+        "type": "int"
+      }
+    }
+  },
+  "connErrDns": "Address not found: {host} (check the address and your internet connection)",
+  "@connErrDns": {
+    "placeholders": {
+      "host": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connErrTimeout": "The connection timed out: the server did not answer",
+  "connErrRefused": "The server refused the connection (is magnupd running?)",
+  "connErrNetwork": "Could not connect (no internet, the address is wrong, or the server or its certificate is not reachable)",
+  "connErrCertificate": "The server's certificate is not trusted (expired, self-signed or made for another address)",
+  "connErrTls": "A secure connection could not be set up",
+  "connErrProtocol": "The address answered, but not as a Magnup server",
+  "connErrVersion": "The server speaks another protocol version: update the app or the server",
+  "connErrAuth": "Signing in failed",
+  "connErrClosed": "The server closed the connection",
+  "connBannerConnecting": "Connecting to {host}…",
+  "@connBannerConnecting": {
+    "placeholders": {
+      "host": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connBannerRetry": "Connection lost · retrying in {seconds} s (attempt {attempt})",
+  "@connBannerRetry": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      },
+      "attempt": {
+        "type": "int"
+      }
+    }
+  },
+  "connBannerOffline": "Not connected to {host}",
+  "@connBannerOffline": {
+    "placeholders": {
+      "host": {
+        "type": "Object?"
+      }
+    }
+  },
+  "connRetryNow": "Retry now",
+  "connShowLog": "Connection log",
+  "savedSyncTitle": "Keep on all my devices",
+  "savedSyncOn": "Saved on the server of each Magnup account (only which message, not a copy)",
+  "savedSyncOff": "Only on this device",
+  "savedSyncOffTitle": "Keep saved messages only on this device?",
+  "savedSyncOffBody": "This device keeps its list. Should the servers forget the saved messages they keep for you? Your other devices will then no longer show them.",
+  "savedSyncKeep": "Leave them on the server",
+  "savedSyncClear": "Delete from the server",
+  "savedGone": "This message was deleted or you can no longer see it",
+  "savedDeviceOnly": "On this device only",
+  "sideHiddenChannels": "Hidden channels ({count})",
+  "@sideHiddenChannels": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sideHideChannel": "Hide channel",
+  "sideUnhideChannel": "Show in the list",
+  "sideMuteChannel": "Mute channel",
+  "sideUnmuteChannel": "Unmute channel",
+  "sideBrowseChannels": "Browse channels",
+  "mediaTitle": "Media and files",
+  "mediaTabMedia": "Media",
+  "mediaTabFiles": "Files",
+  "mediaTabLinks": "Links",
+  "mediaEmpty": "Nothing shared here yet",
+  "mediaMore": "Load more",
+  "mediaE2eeNote": "Encrypted messages are not readable on the server: only what this device has opened is listed from them.",
+  "evAddToCalendar": "Add to calendar",
+  "evCalendarSaved": "Calendar file saved: {path} (open it to add the event)",
+  "@evCalendarSaved": {
+    "placeholders": {
+      "path": {
+        "type": "Object?"
+      }
+    }
+  },
+  "evCalendarDownloaded": "Calendar file downloaded: open it to add the event",
+  "evCalendarFailed": "The calendar file could not be saved",
+  "tpSystem": "Follow the system's light / dark mode",
+  "tpSystemSub": "Off: the theme you pick below stays",
+  "tpSystemOn": "Light: {light} · Dark: {dark} (pick a light or a dark theme below to change it)",
+  "@tpSystemOn": {
+    "placeholders": {
+      "light": {
+        "type": "Object?"
+      },
+      "dark": {
+        "type": "Object?"
+      }
+    }
+  },
+  "tpTextSizeHelp": "Works on top of your device's text size setting",
+  "tpTextSizeValue": "{percent} percent",
+  "@tpTextSizeValue": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "wnTitle": "What's new in Magnup {release}",
+  "@wnTitle": {
+    "placeholders": {
+      "release": {
+        "type": "Object?"
+      }
+    }
+  },
+  "wnBlog": "Read more on the blog",
+  "wnOk": "Got it",
+  "wnSettings": "What's new",
+  "wn42Windows": "Magnup for Windows, from the Microsoft Store.",
+  "wn42Calls": "Steadier calls: less choppy sound, fewer drops, a quality indicator; the phone camera shows the right way up.",
+  "wn42ChannelE2ee": "End-to-end encryption in closed channels, turned on by the channel's manager.",
+  "wn42Channels": "Every public channel is in your list; hide or mute the ones you don't want. The channel list is one click away.",
+  "wn42ConnLog": "A connection log like IRC's: server, version, encryption, counts, the welcome text, and clear reasons when something fails.",
+  "wn42Saved": "Saved messages on all your devices.",
+  "wn42Media": "Media and files of a channel or a conversation in one place.",
+  "wn42Calendar": "Add an event to your calendar.",
+  "wn42Theme": "The theme can follow your system's light and dark mode.",
+  "wn42Text": "Bigger text sizes and better screen reader labels.",
+  "a11yUnread": "{count} unread",
+  "@a11yUnread": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "a11yMention": "you were mentioned",
+  "a11yHidden": "hidden",
+  "a11yPlay": "Play",
+  "a11yPause": "Pause",
+  "e2eeChLocked": "🔒 Encrypted channel · unlock end-to-end encryption on this device to read it",
+  "e2eeChWaiting": "🔒 Waiting for the sender's key… (it comes when their app is online)",
+  "e2eeChBeforeJoined": "🔒 Sent before you joined (or before this device was added): it can't be decrypted here",
+  "e2eeChNotReady": "This channel is end-to-end encrypted. Set up or unlock end-to-end encryption (Settings → Privacy and data) to write here.",
+  "e2eeChCantSend": "The message couldn't be encrypted for this channel's members. Check your connection and try again.",
+  "e2eeChTurnOn": "Turn on end-to-end encryption",
+  "e2eeChTurnOnTitle": "End-to-end encryption for {name}?",
+  "@e2eeChTurnOnTitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object?"
+      }
+    }
+  },
+  "e2eeChTurnOnBody": "Only the members' devices will be able to read new messages and files. The server, its admins and the Magnup team can't.\n\n• It can't be turned off. For an unencrypted channel, create a new one.\n• Search, link previews, bots, webhooks and scheduled messages don't work here; polls and forwarding are off.\n• People who join later see only what is sent after they join.\n• Members need end-to-end encryption set up, and Magnup 4.2 or later, to read and write.\n• Moderators see a reported message only if the reporter shares its text.",
+  "e2eeChTurnOnConfirm": "Turn on for good",
+  "e2eeChTurnedOn": "End-to-end encryption is on in {name}.",
+  "@e2eeChTurnedOn": {
+    "placeholders": {
+      "name": {
+        "type": "Object?"
+      }
+    }
+  },
+  "e2eeChOn": "End-to-end encrypted channel",
+  "e2eeChInfo": "Messages and files in this channel are encrypted on the sender's device and can be read only by the members' devices. Each device has its own key for the channel; it changes when someone leaves, so people who leave can't read later messages. New members read only what is sent after they join.\n\nThe server still sees who is a member, who wrote when, reactions and the size of files.",
+  "e2eeChSince": "Turned on by {name} on {date}",
+  "@e2eeChSince": {
+    "placeholders": {
+      "name": {
+        "type": "Object?"
+      },
+      "date": {
+        "type": "Object?"
+      }
+    }
+  },
+  "e2eeChUnreadable": "Can't read it yet (no end-to-end encryption on any device): {names}",
+  "@e2eeChUnreadable": {
+    "placeholders": {
+      "names": {
+        "type": "Object?"
+      }
+    }
+  },
+  "e2eeChAllCanRead": "Every member can read it.",
+  "e2eeChMembers": "Compare safety numbers with members",
+  "e2eeChMemberVerified": "verified",
+  "repShareText": "Share the decrypted text with the moderators (they can't see it otherwise)",
+  "e2eeChServerDowngrade": "The server no longer reports this channel as encrypted; messages are not sent. This may indicate a problem with the server.",
+  "e2eeChPlainMark": "⚠ Not encrypted:"
 }

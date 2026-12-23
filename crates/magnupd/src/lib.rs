@@ -36,7 +36,7 @@ pub mod ws;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use config::Config;
@@ -66,6 +66,10 @@ pub struct App {
     hooks: Mutex<std::collections::HashMap<i64, api::Bucket>>,
     /// The TURN port once the TURN server runs.
     pub turn_port: Mutex<Option<u16>>,
+    /// The running TURN server (TURN over TLS hands its connections to it, 4.2) and the
+    /// port TURN over TLS is reached on (the HTTPS port, or `voice.turn_tls_port`).
+    pub(crate) turn: Mutex<Option<Arc<turn::Turn>>>,
+    pub turn_tls_port: Mutex<Option<u16>>,
     /// Game tables (karar 0043).
     pub games: games::Tables,
     /// Bot interactions waiting for an answer (karar 0047).
@@ -80,6 +84,12 @@ pub struct App {
     pub ptt: api::ptt::Floors,
     /// Recent failed logins and codes (per address, per account), for login limits.
     pub throttle: util::Throttle,
+    /// When the server was set up (ms), shown in the apps' connection log (4.2).
+    pub created: Option<i64>,
+    /// Code mails being sent or waiting to be tried again, and how many may be (TUR-24):
+    /// beyond the limit a code mail gets one try and no retries.
+    pub(crate) mail_tasks: AtomicUsize,
+    mail_task_limit: AtomicUsize,
 }
 
 impl App {
@@ -91,6 +101,7 @@ impl App {
         std::fs::create_dir_all(cfg.data_dir.join("irc-avatars")).map_err(|e| e.to_string())?;
         let conn = db::open(&cfg.data_dir.join("magnupd.db")).map_err(|e| format!("veritabanı: {e}"))?;
         let has_owner = db::has_verified_owner(&conn).map_err(|e| e.to_string())?;
+        let created = db::server_created(&conn).map_err(|e| e.to_string())?;
         let mut st = match settings::load(&conn).map_err(|e| e.to_string())? {
             Some(s) => s,
             None => {
@@ -146,12 +157,17 @@ impl App {
             hooks: Mutex::new(Default::default()),
             irc_avatar_uploads: Mutex::new((std::time::Instant::now(), Default::default(), 0)),
             turn_port: Mutex::new(None),
+            turn: Mutex::new(None),
+            turn_tls_port: Mutex::new(None),
             games: games::Tables::default(),
             interactions: Default::default(),
             bots: Default::default(),
             jobs: Default::default(),
             ptt: Default::default(),
             throttle: Default::default(),
+            created,
+            mail_tasks: AtomicUsize::new(0),
+            mail_task_limit: AtomicUsize::new(mail::MAX_MAIL_TASKS),
         });
         app.bots.set_app(&app);
         Ok(app)
@@ -240,6 +256,15 @@ impl App {
         self.settings.read().unwrap().setup_done
     }
 
+    /// How many code mails may be in their own task at once (tests lower it).
+    pub fn set_mail_task_limit(&self, n: usize) {
+        self.mail_task_limit.store(n, Ordering::SeqCst);
+    }
+
+    pub(crate) fn mail_task_limit(&self) -> usize {
+        self.mail_task_limit.load(Ordering::SeqCst)
+    }
+
     pub fn mailer(&self) -> Arc<mail::Mailer> {
         self.mailer.read().unwrap().clone()
     }
@@ -297,6 +322,12 @@ impl App {
         if passkeys::available(self) {
             features.push("passkeys".into());
         }
+        // 4.2 (docs/OZELLIKLER-4-2.md): every public channel in everyone's list,
+        // `channel.hide`, saved messages on the server, the media tab, `ready.stats`.
+        // End-to-end encrypted private channels (karar 0061 §B, PROTOCOL §39).
+        for f in ["public_channels", "channel_hide", "saved", "media", "stats", "e2ee_channels"] {
+            features.push(f.into());
+        }
         let st = self.settings.read().unwrap();
         let base = self.public_url();
         let media = |f: &Option<String>| f.as_ref().map(|f| format!("{base}/media/b/{f}"));
@@ -315,6 +346,7 @@ impl App {
             welcome: text(&st.brand.welcome),
             source_url: text(&self.cfg.source_url).or_else(|| Some(config::DEFAULT_SOURCE_URL.into())),
             license: Some("AGPL-3.0-or-later".into()),
+            created: self.created,
         }
     }
 

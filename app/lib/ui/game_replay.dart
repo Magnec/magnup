@@ -191,7 +191,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 12, 4),
               child: Row(children: [
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_rounded, color: GameMat.textOnRoom)),
+                IconButton(tooltip: l10n.commonBack, onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_rounded, color: GameMat.textOnRoom)),
                 gameIconWidget(kind, color: GameMat.gold),
                 const SizedBox(width: 10),
                 Expanded(

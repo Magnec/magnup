@@ -16,6 +16,9 @@ external JSObject _parse(JSString s);
 /// Whether this browser can use passkeys (WebAuthn in a secure context).
 bool get passkeysSupported => web.window.isSecureContext && globalContext.has('PublicKeyCredential');
 
+/// Nothing to ask in a browser (see the app's passkey_io.dart).
+Future<void> passkeysInit() async {}
+
 Uint8List _bytes(String b64url) => base64Url.decode(base64Url.normalize(b64url));
 
 String _b64(JSAny? buffer) {

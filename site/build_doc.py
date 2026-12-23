@@ -320,7 +320,8 @@ def load_posts(lang):
         meta = dict(line.split(": ", 1) for line in head.splitlines())
         slug = name[len("YYYY-MM-DD-"):-len(f".{lang}.md")]
         posts.append(dict(meta, slug=slug, body=body, date=datetime.date.fromisoformat(meta["date"]), file=name))
-    return sorted(posts, key=lambda p: (p["date"], p["file"]), reverse=True)
+    # "order: N" puts a post above others of the same day.
+    return sorted(posts, key=lambda p: (p["date"], int(p.get("order", 0)), p["file"]), reverse=True)
 
 
 def blog(lang):

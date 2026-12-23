@@ -1,5 +1,7 @@
 // Settings, two panes (karar 0029): sections on the left, content on the right.
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import '../core/plat/plat.dart' as plat;
 import 'brand.dart';
 import 'profile_page.dart';
 import 'scope.dart';
+import 'whats_new.dart';
 import 'e2ee_ui.dart';
 import 'theme.dart';
 import 'theme_page.dart';
@@ -270,9 +273,66 @@ class _Group extends StatelessWidget {
 }
 
 /// Android (karar 0040): how wake-ups reach the phone, and the background connection.
-class _PhoneGroup extends StatelessWidget {
+class _PhoneGroup extends StatefulWidget {
   const _PhoneGroup({required this.app});
   final AppState app;
+
+  @override
+  State<_PhoneGroup> createState() => _PhoneGroupState();
+}
+
+class _PhoneGroupState extends State<_PhoneGroup> with WidgetsBindingObserver {
+  AppState get app => widget.app;
+
+  /// Can an incoming call ring on this phone (4.2)? Asked again when the person comes
+  /// back from the system settings.
+  String _notif = 'ok';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+    unawaited(app.refreshCallPush());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    final st = await app.mobile.notificationState();
+    if (mounted && st != _notif) setState(() => _notif = st);
+  }
+
+  /// The servers that cannot ring this phone while the app is closed, and why.
+  List<Widget> _pushWarnings() {
+    final out = <Widget>[];
+    for (final e in app.callPushState.entries) {
+      final why = switch (e.value) {
+        'no_fcm' => l10n.setCallPushNoFcm,
+        'no_gateway' => l10n.setCallPushNoGateway,
+        'unreachable' => l10n.setCallPushUnreachable,
+        _ => null,
+      };
+      if (why == null) continue;
+      final s = app.sessions[e.key];
+      if (s == null) continue;
+      out.add(ListTile(
+        leading: Icon(Icons.phone_disabled_outlined, color: MagnupColors.danger),
+        title: Text(l10n.setCallPushOff(s.title)),
+        subtitle: Text(why),
+      ));
+    }
+    return out;
+  }
 
   Future<void> _chooseDistributor(BuildContext context) async {
     final list = await app.mobile.distributors();
@@ -306,6 +366,15 @@ class _PhoneGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasIrc = app.sessions.values.any((s) => !s.isMagnup);
     return _Group(title: l10n.setPhone, children: [
+      if (_notif != 'ok')
+        ListTile(
+          leading: Icon(Icons.notifications_off_outlined, color: MagnupColors.danger),
+          title: Text(l10n.setCallsCannotRing),
+          subtitle: Text(_notif == 'channel' ? l10n.setCallsChannelOff : l10n.setCallsNotifOff),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: app.mobile.openNotificationSettings,
+        ),
+      ..._pushWarnings(),
       ListTile(
         leading: const Icon(Icons.notifications_active_outlined),
         title: Text(l10n.setPushClosed),
@@ -823,6 +892,12 @@ class _AboutSection extends StatelessWidget {
       ]),
       if (app.updatesSupported) _UpdatesGroup(app: app),
       _Group(children: [
+        ListTile(
+          leading: const Icon(Icons.new_releases_outlined),
+          title: Text(l10n.wnSettings),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showWhatsNew(context, whatsNewItems(releaseOf(app.version)) != null ? releaseOf(app.version) : null),
+        ),
         ListTile(
           leading: const Icon(Icons.auto_awesome_outlined),
           title: Text(l10n.setReopenWizard),

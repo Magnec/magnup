@@ -35,6 +35,7 @@ Postfix yardımcısı, Caddy; kayıt e-postasının arka planda gönderilmesi ve
   (kod istendiği için) 4.0 uygulamalarında çalışmadığını söylemiyordu; eklendi.
 
 **Düzeltilmeyen, not edilenler (düşük).**
+(4.2'de ilk üç madde kapatıldı: [TUR-24.md](TUR-24.md).)
 - Android'de bir aramanın bildirim anahtarı tek kullanımlık: kilitli telefonda tam ekran
   açılışı anahtarı kullandıktan sonra bildirimdeki "Yanıtla" düğmesi bir şey yapmaz (uygulama
   içindeki çalan kart çalışır). Yerel arama bildirimleri hâlâ yalnız arama numarasıyla

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "passkeys_win.h"
 #include "win32_window.h"
 #include "windows_shell.h"
 
@@ -37,6 +38,8 @@ class FlutterWindow : public Win32Window {
 
   // Tray, links, WNS; destroyed before the controller (it holds a channel).
   std::unique_ptr<WindowsShell> shell_;
+  // Passkeys (Windows Hello, passkeys_win.h); also destroyed before the controller.
+  std::unique_ptr<Passkeys> passkeys_;
   std::vector<std::wstring> links_;
   bool start_hidden_;
 };

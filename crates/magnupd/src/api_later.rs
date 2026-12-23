@@ -41,7 +41,9 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             let at = i(p, "at")?;
             check_at(at)?;
             // The target must exist and accept my messages now; it is checked again when sent.
-            resolve(&c, &me, target, false)?.ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_conversation")))?;
+            let conv = resolve(&c, &me, target, false)?.ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_conversation")))?;
+            // The server would send it as plain text: not into an encrypted channel (4.2).
+            super::e2ee_ch::plain_refused(&c, conv, None)?;
             let n: i64 = c.query_row("SELECT COUNT(*) FROM scheduled WHERE user_id = ?1", [me.id], |r| r.get(0))?;
             if n >= 100 {
                 return Err(ApiError::new(code::TOO_LARGE, tx!("later.err.max")));

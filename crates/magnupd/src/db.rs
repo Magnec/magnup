@@ -12,7 +12,7 @@ pub type MemberRow = (i64, String, String, Option<i64>);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 34;
+const SCHEMA_VERSION: i64 = 37;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1116,6 +1116,84 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
             }
         }
     }
+    // 35 (4.2, docs/OZELLIKLER-4-2.md): when the server was set up (the connection log),
+    // public channels for everyone (members who left one stay out, a member may hide one),
+    // and saved messages kept per account.
+    if version < 35 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS server_meta (
+                 k TEXT PRIMARY KEY,
+                 v INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS channel_optout (
+                 channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 ts INTEGER NOT NULL,
+                 PRIMARY KEY (channel_id, user_id)
+             );
+             CREATE TABLE IF NOT EXISTS saved_messages (
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                 created INTEGER NOT NULL,
+                 PRIMARY KEY (user_id, message_id)
+             );
+             CREATE INDEX IF NOT EXISTS saved_messages_user ON saved_messages (user_id, created);",
+        )?;
+        let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('members') WHERE name = 'hidden'", [], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            conn.execute_batch("ALTER TABLE members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        // The server's age: its first account (the owner, made on the setup screen), or now.
+        conn.execute(
+            "INSERT OR IGNORE INTO server_meta (k, v) VALUES ('created', COALESCE((SELECT MIN(created) FROM users WHERE kind = 'user'), ?1))",
+            [crate::util::now_ms()],
+        )?;
+    }
+    // 37 (4.2, karar 0061 §B, PROTOCOL §39): end-to-end encrypted private channels. A
+    // channel's encryption id, epoch and when it was turned on; the sender keys members'
+    // devices hand each other (ciphertext only, one row per receiving device). The epoch
+    // goes up in the database itself whenever a member or a member's device goes, so that
+    // no code path that removes one can forget it. (Schema 36 was reserved during 4.2 work
+    // and is unused: there is no 36 block. This block checks what it adds before adding it.)
+    if version < 37 {
+        let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name = 'e2ee_id'", [], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            conn.execute_batch(
+                "ALTER TABLE channels ADD COLUMN e2ee_id TEXT;
+                 ALTER TABLE channels ADD COLUMN e2ee_epoch INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE channels ADD COLUMN e2ee_since INTEGER;
+                 ALTER TABLE channels ADD COLUMN e2ee_by TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS e2ee_skeys (
+                 id INTEGER PRIMARY KEY,
+                 channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                 sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 sender_device TEXT NOT NULL REFERENCES e2ee_devices(id) ON DELETE CASCADE,
+                 recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 device TEXT NOT NULL REFERENCES e2ee_devices(id) ON DELETE CASCADE,
+                 key_id TEXT NOT NULL,
+                 epoch INTEGER NOT NULL,
+                 data TEXT NOT NULL,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS e2ee_skeys_device ON e2ee_skeys (device, id);
+             CREATE INDEX IF NOT EXISTS e2ee_skeys_pair ON e2ee_skeys (channel_id, sender_device, device);
+             CREATE INDEX IF NOT EXISTS e2ee_skeys_recipient ON e2ee_skeys (channel_id, recipient_id);
+             CREATE TRIGGER IF NOT EXISTS members_e2ee_left AFTER DELETE ON members
+             WHEN (SELECT e2ee_id FROM channels WHERE id = OLD.channel_id) IS NOT NULL
+             BEGIN
+                 UPDATE channels SET e2ee_epoch = e2ee_epoch + 1 WHERE id = OLD.channel_id;
+                 DELETE FROM e2ee_skeys WHERE channel_id = OLD.channel_id AND recipient_id = OLD.user_id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS devices_e2ee_left AFTER DELETE ON e2ee_devices
+             BEGIN
+                 UPDATE channels SET e2ee_epoch = e2ee_epoch + 1
+                 WHERE e2ee_id IS NOT NULL AND id IN (SELECT channel_id FROM members WHERE user_id = OLD.user_id);
+             END;",
+        )?;
+    }
     // 4.1: the account signing key's signature over the first-stage end-to-end key
     // (docs/SIFRELEME.md). Added whenever it is missing, without a schema number of its own.
     let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'e2ee_ksig'", [], |r| r.get::<_, i64>(0))? > 0;
@@ -1456,6 +1534,8 @@ pub struct ChannelRow {
     pub private: bool,
     /// Telsiz channels: their own clip lifetime in seconds, if set (karar 0051 §B).
     pub ptt_ttl: Option<i64>,
+    /// End-to-end encryption (4.2): the channel's encryption id, epoch, since, by.
+    pub e2ee: Option<proto::ChannelE2ee>,
 }
 
 /// The last column says whether @herkes is denied `VIEW` (a private channel), the same
@@ -1466,7 +1546,7 @@ const CH_COLS: &str = "ch.id, ch.name, ch.kind, ch.topic, ch.created, ch.categor
         | COALESCE((SELECT allow FROM overrides WHERE scope = 'category' AND scope_id = ch.category AND kind = 'role' AND target = 1), 0))
         & ~COALESCE((SELECT deny FROM overrides WHERE scope = 'channel' AND scope_id = ch.id AND kind = 'role' AND target = 1), 0))
         | COALESCE((SELECT allow FROM overrides WHERE scope = 'channel' AND scope_id = ch.id AND kind = 'role' AND target = 1), 0)) & 1 = 0,
-    (SELECT ttl FROM ptt_channels WHERE channel_id = ch.id)";
+    (SELECT ttl FROM ptt_channels WHERE channel_id = ch.id), ch.e2ee_id, ch.e2ee_epoch, ch.e2ee_since, ch.e2ee_by";
 
 fn channel_from_row(r: &rusqlite::Row) -> rusqlite::Result<ChannelRow> {
     Ok(ChannelRow {
@@ -1481,6 +1561,10 @@ fn channel_from_row(r: &rusqlite::Row) -> rusqlite::Result<ChannelRow> {
         tags: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
         private: r.get(9)?,
         ptt_ttl: r.get(10)?,
+        e2ee: match r.get::<_, Option<String>>(11)? {
+            Some(id) => Some(proto::ChannelE2ee { id, epoch: r.get(12)?, since: r.get::<_, Option<i64>>(13)?.unwrap_or(0), by: r.get(14)? }),
+            None => None,
+        },
     })
 }
 
@@ -1509,7 +1593,7 @@ pub fn all_channels(c: &Connection) -> rusqlite::Result<Vec<(ChannelRow, u32)>> 
     let mut st = c.prepare_cached(&format!(
         "SELECT {CH_COLS}, (SELECT COUNT(*) FROM members m WHERE m.channel_id = ch.id) FROM channels ch ORDER BY ch.position, ch.lname"
     ))?;
-    let rows = st.query_map([], |r| Ok((channel_from_row(r)?, r.get::<_, i64>(11)? as u32)))?;
+    let rows = st.query_map([], |r| Ok((channel_from_row(r)?, r.get::<_, i64>(15)? as u32)))?;
     rows.collect()
 }
 
@@ -1520,6 +1604,7 @@ pub fn member_count(c: &Connection, channel: i64) -> rusqlite::Result<u32> {
 impl ChannelRow {
     pub fn to_proto(&self, members: u32) -> proto::Channel {
         proto::Channel {
+            id: self.id,
             name: self.name.clone(),
             kind: self.kind.clone(),
             topic: self.topic.clone(),
@@ -1531,6 +1616,7 @@ impl ChannelRow {
             private: self.private,
             tags: self.tags.clone(),
             ptt_ttl: (self.kind == "ptt").then(|| self.ptt_ttl.unwrap_or(crate::api::ptt::DEFAULT_TTL)),
+            e2ee: self.e2ee.clone(),
         }
     }
 }
@@ -1880,25 +1966,37 @@ fn conv_index(conv: Conv) -> (&'static str, i64, &'static str) {
 }
 
 /// Newest `limit` messages before `before` (exclusive), returned oldest first.
-pub fn history(c: &Connection, conv: Conv, before: Option<i64>, limit: u32) -> rusqlite::Result<Vec<MessageRow>> {
+///
+/// `hide_enc_before` (ms, 0 for none): channel-encrypted messages older than this are left
+/// out (an encrypted channel's member cannot read what was sent before they joined).
+pub fn history(c: &Connection, conv: Conv, before: Option<i64>, limit: u32, hide_enc_before: i64) -> rusqlite::Result<Vec<MessageRow>> {
     let (col, id, index) = conv_index(conv);
     let mut st = c.prepare_cached(&format!(
         "SELECT {MSG_COLS} FROM messages m INDEXED BY {index} JOIN users u ON u.id = m.from_id
-         WHERE m.{col} = ?1 AND m.thread IS NULL AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3"
+         WHERE m.{col} = ?1 AND m.thread IS NULL AND m.id < ?2 AND NOT {HIDDEN_ENC} ORDER BY m.id DESC LIMIT ?3"
     ))?;
-    let rows = st.query_map(params![id, before.unwrap_or(i64::MAX), limit], message_from_row)?;
+    let rows = st.query_map(params![id, before.unwrap_or(i64::MAX), limit, hide_enc_before], message_from_row)?;
     let mut v: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
     v.reverse();
     Ok(v)
 }
 
+/// A channel-encrypted message sent before `?4` (see [`history`]).
+const HIDDEN_ENC: &str = "(m.ts < ?4 AND m.extra IS NOT NULL AND json_extract(m.extra, '$.e2ee_ch') IS NOT NULL)";
+
+/// Whether a message's `extra` holds end-to-end encrypted content: a private message
+/// (`e2ee`) or a channel message (`e2ee_ch`, 4.2). The server cannot read either.
+pub fn is_encrypted(extra: Option<&serde_json::Value>) -> bool {
+    extra.is_some_and(|x| x.get("e2ee").is_some() || x.get("e2ee_ch").is_some())
+}
+
 /// Replies in the thread of `root`, oldest first (the newest `limit` before `before`).
-pub fn thread_history(c: &Connection, root: i64, before: Option<i64>, limit: u32) -> rusqlite::Result<Vec<MessageRow>> {
+pub fn thread_history(c: &Connection, root: i64, before: Option<i64>, limit: u32, hide_enc_before: i64) -> rusqlite::Result<Vec<MessageRow>> {
     let mut st = c.prepare_cached(&format!(
         "SELECT {MSG_COLS} FROM messages m INDEXED BY messages_thread JOIN users u ON u.id = m.from_id
-         WHERE m.thread = ?1 AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3"
+         WHERE m.thread = ?1 AND m.id < ?2 AND NOT {HIDDEN_ENC} ORDER BY m.id DESC LIMIT ?3"
     ))?;
-    let rows = st.query_map(params![root, before.unwrap_or(i64::MAX), limit], message_from_row)?;
+    let rows = st.query_map(params![root, before.unwrap_or(i64::MAX), limit, hide_enc_before], message_from_row)?;
     let mut v: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
     v.reverse();
     Ok(v)
@@ -2350,6 +2448,72 @@ pub fn purge_channel(c: &Connection, id: i64, name: &str) -> rusqlite::Result<Ve
     Ok(files)
 }
 
+// ------------------------------------------------------------------ 4.2 (schema 35)
+
+/// When the server was set up (ms), for the connection log.
+pub fn server_created(c: &Connection) -> rusqlite::Result<Option<i64>> {
+    c.query_row("SELECT v FROM server_meta WHERE k = 'created'", [], |r| r.get(0)).optional()
+}
+
+/// The member chose to hide the channel from their list (karar 0061 §C).
+pub fn member_hidden(c: &Connection, channel: i64, user: i64) -> rusqlite::Result<bool> {
+    Ok(c.prepare_cached("SELECT hidden FROM members WHERE channel_id = ?1 AND user_id = ?2")?
+        .query_row(params![channel, user], |r| r.get::<_, i64>(0))
+        .optional()?
+        .unwrap_or(0)
+        != 0)
+}
+
+/// Returns false when the user is not a member.
+pub fn set_member_hidden(c: &Connection, channel: i64, user: i64, hidden: bool) -> rusqlite::Result<bool> {
+    Ok(c.prepare_cached("UPDATE members SET hidden = ?3 WHERE channel_id = ?1 AND user_id = ?2")?.execute(params![channel, user, hidden as i64])? > 0)
+}
+
+/// A member left a public channel (or was kicked from it): they are not put back in it.
+pub fn set_optout(c: &Connection, channel: i64, user: i64, out: bool) -> rusqlite::Result<()> {
+    if out {
+        c.prepare_cached("INSERT OR REPLACE INTO channel_optout (channel_id, user_id, ts) VALUES (?1, ?2, ?3)")?
+            .execute(params![channel, user, crate::util::now_ms()])?;
+    } else {
+        c.prepare_cached("DELETE FROM channel_optout WHERE channel_id = ?1 AND user_id = ?2")?.execute(params![channel, user])?;
+    }
+    Ok(())
+}
+
+/// Channels `user` is not in, has not left and is not banned from: the candidates for
+/// joining the public ones automatically (usually none after the first login).
+pub fn channels_not_joined(c: &Connection, user: i64) -> rusqlite::Result<Vec<ChannelRow>> {
+    let mut st = c.prepare_cached(&format!(
+        "SELECT {CH_COLS} FROM channels ch
+         WHERE NOT EXISTS (SELECT 1 FROM members m WHERE m.channel_id = ch.id AND m.user_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM channel_optout o WHERE o.channel_id = ch.id AND o.user_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.channel_id = ch.id AND b.user_id = ?1)
+         ORDER BY ch.position, ch.lname"
+    ))?;
+    let rows = st.query_map([user], channel_from_row)?;
+    rows.collect()
+}
+
+/// (all channels, public ones) without member counts.
+pub fn channel_counts(c: &Connection) -> rusqlite::Result<(i64, i64)> {
+    let mut st = c.prepare_cached(&format!("SELECT {CH_COLS} FROM channels ch"))?;
+    let rows = st.query_map([], channel_from_row)?;
+    let (mut all, mut public) = (0, 0);
+    for ch in rows {
+        all += 1;
+        if !ch?.private {
+            public += 1;
+        }
+    }
+    Ok((all, public))
+}
+
+pub fn opted_out(c: &Connection, user: i64) -> rusqlite::Result<std::collections::HashSet<i64>> {
+    let mut st = c.prepare_cached("SELECT channel_id FROM channel_optout WHERE user_id = ?1")?;
+    let rows = st.query_map([user], |r| r.get(0))?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2417,6 +2581,76 @@ mod tests {
         assert_eq!(keys, [format!("c:{bot}:pick")]);
     }
 
+    #[test]
+    fn upgrade_from_34_to_35() {
+        let c = open_memory().unwrap();
+        let a = insert_user(&c, "Kurucu", "k@x.com", "h", "owner", None, 1234).unwrap();
+        let ch = insert_channel(&c, "#genel", "text", 1).unwrap();
+        add_member(&c, ch, a, "member", 1).unwrap();
+        // As a 4.1 database.
+        c.execute_batch(
+            "DROP TABLE server_meta; DROP TABLE channel_optout; DROP TABLE saved_messages;
+             ALTER TABLE members DROP COLUMN hidden; PRAGMA user_version = 34;",
+        )
+        .unwrap();
+        init(&c).unwrap();
+        assert_eq!(server_created(&c).unwrap(), Some(1234), "the first account's date");
+        assert!(!member_hidden(&c, ch, a).unwrap());
+        assert!(set_member_hidden(&c, ch, a, true).unwrap());
+        assert!(member_hidden(&c, ch, a).unwrap());
+        set_optout(&c, ch, a, true).unwrap();
+        assert!(opted_out(&c, a).unwrap().contains(&ch));
+        // Twice: nothing changes.
+        c.execute_batch("PRAGMA user_version = 34;").unwrap();
+        init(&c).unwrap();
+        assert_eq!(server_created(&c).unwrap(), Some(1234));
+        assert!(member_hidden(&c, ch, a).unwrap());
+    }
+
+    /// Schema 37 (4.2): an encrypted channel's epoch goes up in the database whenever a
+    /// member or a member's device goes, whichever code removed it; from 35, twice.
+    #[test]
+    fn upgrade_to_37_and_the_epoch_triggers() {
+        let c = open_memory().unwrap();
+        let a = insert_user(&c, "Asli", "a@x.com", "h", "owner", None, 1).unwrap();
+        let b = insert_user(&c, "Baran", "b@x.com", "h", "member", None, 1).unwrap();
+        let ch = insert_channel(&c, "#gizli", "text", 1).unwrap();
+        let plain = insert_channel(&c, "#acik", "text", 1).unwrap();
+        // As a database from before (35), then upgraded twice.
+        c.execute_batch(
+            "DROP TRIGGER members_e2ee_left; DROP TRIGGER devices_e2ee_left; DROP TABLE e2ee_skeys;
+             ALTER TABLE channels DROP COLUMN e2ee_id; ALTER TABLE channels DROP COLUMN e2ee_epoch;
+             ALTER TABLE channels DROP COLUMN e2ee_since; ALTER TABLE channels DROP COLUMN e2ee_by; PRAGMA user_version = 35;",
+        )
+        .unwrap();
+        init(&c).unwrap();
+        c.execute_batch("PRAGMA user_version = 36;").unwrap();
+        init(&c).unwrap();
+        assert!(channel_by_id(&c, ch).unwrap().unwrap().e2ee.is_none());
+        c.execute("UPDATE channels SET e2ee_id = 'kimlik', e2ee_epoch = 1, e2ee_since = 5, e2ee_by = 'Asli' WHERE id = ?1", [ch]).unwrap();
+        for u in [a, b] {
+            add_member(&c, ch, u, "member", 1).unwrap();
+            add_member(&c, plain, u, "member", 1).unwrap();
+        }
+        let epoch = |id| channel_by_id(&c, id).unwrap().unwrap().e2ee.map(|e| e.epoch);
+        assert_eq!(epoch(ch), Some(1));
+        let e = channel_by_id(&c, ch).unwrap().unwrap().to_proto(2).e2ee.unwrap();
+        assert_eq!((e.id.as_str(), e.since, e.by.as_str()), ("kimlik", 5, "Asli"));
+        // Joining changes nothing; a device going or a member leaving does.
+        c.execute(
+            "INSERT INTO e2ee_devices (id, user_id, ik, sk, cert, spk_id, spk, spk_sig, created, updated) VALUES ('baran-cihaz-00001', ?1, '', '', '', 1, '', '', 1, 1)",
+            [b],
+        )
+        .unwrap();
+        assert_eq!(epoch(ch), Some(1));
+        c.execute("DELETE FROM e2ee_devices WHERE id = 'baran-cihaz-00001'", []).unwrap();
+        assert_eq!(epoch(ch), Some(2));
+        remove_member(&c, ch, b).unwrap();
+        assert_eq!(epoch(ch), Some(3));
+        remove_member(&c, plain, b).unwrap();
+        assert_eq!(epoch(plain), None, "a channel without encryption has no epoch");
+    }
+
     /// Mentions in unread counts ignore ASCII case only, as they did with `lower(text)`.
     #[test]
     fn unread_mentions_ignore_ascii_case() {
@@ -2449,7 +2683,7 @@ mod tests {
         assert_eq!(unread(&c, a, "Mavis", Conv::Channel(ch)).unwrap(), (1, 0));
         // read pointer never moves backwards
         assert_eq!(set_read(&c, a, Conv::Channel(ch), 0).unwrap(), m1);
-        let h = history(&c, Conv::Channel(ch), None, 10).unwrap();
+        let h = history(&c, Conv::Channel(ch), None, 10, 0).unwrap();
         assert_eq!(h.len(), 2);
         assert_eq!(h[0].id, m1);
         assert_eq!(h[1].reply_to, Some(m1));

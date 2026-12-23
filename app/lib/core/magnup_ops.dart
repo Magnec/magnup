@@ -178,12 +178,17 @@ extension MagnupOps on AppState {
         _storeSecret(s.info.id, 'token', token);
         if (token != null) s.authRequired = false;
       case 'AuthRequired':
+        if (!s.authRequired) _logLine(s, l10n.connNeedLogin);
         s.authRequired = true;
         s.state = ConnState.connected;
       case 'Server':
         _applyMagnupEvent(s, k['ev'] as String, (k['d'] as Map<String, dynamic>?) ?? {});
     }
   }
+
+  /// The call part of `ready` alone (the rest needs a whole server).
+  @visibleForTesting
+  void debugCallAfterReady(AccountSession s, Map<String, dynamic> d) => _callAfterReady(s, d);
 
   @visibleForTesting
   void debugMagnupEvent(AccountSession s, String ev, Map<String, dynamic> d) => _applyMagnupEvent(s, ev, d);
@@ -245,27 +250,87 @@ extension MagnupOps on AppState {
     _ringTimer = null;
   }
 
+  /// Takes a call off the line without telling its server (it is over there already).
+  void _dropCall(CallInfo c) {
+    if (!identical(call, c)) return;
+    call = null;
+    if (identical(c, _pushCall)) _pushCall = null;
+    _stopRing();
+    _callGone(c.accountId, c.id);
+    // Only an answered call, or ours while it rang (the caller connects early), has a room.
+    if ((c.state == 'active' || !c.incoming) && voice.inRoom(c.accountId, c.room)) unawaited(voice.drop());
+    changed();
+  }
+
+  /// Is [c] a call whose end this app missed? (4.2, karar 0061 §A.3: "the phone does not ring,
+  /// even with the app open".) A call ends with `call.state ended`; when that event is lost
+  /// (the connection was down at that moment, the app was in the background), [call] stayed
+  /// set for ever and every later `call.ringing` was dropped as "busy". `fromAccount`: the
+  /// account a new call comes from. Its server rings only people who are in no call there,
+  /// so any other call of that account is over.
+  bool _callIsStale(CallInfo c, {String? fromAccount, int? newId}) {
+    if (fromAccount != null && c.accountId == fromAccount && c.id != newId) return true;
+    final age = DateTime.now().difference(c.since);
+    if (c.state == 'ringing') return age > AppState.callRingLimit;
+    // Answered, but not in its room (any more): a join that failed, or a room left without
+    // the end being heard. A join in progress counts as in the room.
+    return age > const Duration(seconds: 15) && !voice.inRoom(c.accountId, c.room);
+  }
+
+  /// A ringing call stops ringing by itself after the server's ringing time, even when its
+  /// end never arrives.
+  void _watchRinging(CallInfo c) {
+    Timer(AppState.callRingLimit, () {
+      if (identical(call, c) && c.state == 'ringing') _dropCall(c);
+    });
+  }
+
+  /// `ready` of [s]: a call of this account must be confirmed by its server again. An
+  /// answered call is confirmed by `voice_active` (we are still in its room there), a
+  /// ringing one by the `call.ringing` / `call.state ringing` that follows `ready`.
+  void _callAfterReady(AccountSession s, Map<String, dynamic> d) {
+    final c = call;
+    if (c == null || c.accountId != s.info.id) return;
+    // A notification button waits for this connection: _runPushAction settles it.
+    if (_pushAction != null && _pushAction!.$1 == c.id) return;
+    if (c.state == 'active') {
+      final va = d['voice_active'];
+      final there = va is Map && (va['room'] as String?) == c.room;
+      if (!there && !voice.inRoom(c.accountId, c.room)) _dropCall(c);
+      return;
+    }
+    // Servers before 4.0 do not repeat ringing calls after `ready`.
+    final version = (d['server'] as Map?)?['version'] as String? ?? (s.serverInfo?['version'] as String? ?? '');
+    final major = int.tryParse(version.split('.').first) ?? 0;
+    if (major < 4) return;
+    final asked = DateTime.now();
+    Timer(AppState.callConfirmWait, () {
+      if (identical(call, c) && c.state == 'ringing' && c.seen.isBefore(asked)) _dropCall(c);
+    });
+  }
+
   void _callRinging(AccountSession s, Map<String, dynamic> d) {
     final id = (d['id'] as num).toInt();
     final now = call;
     if (now != null) {
-      // A call that only a push announced and its server has not confirmed yet: when the
-      // real call comes from another account (or with another id), the push was not about
-      // it, so it must not hold the line.
-      if (identical(now, _pushCall) && (now.accountId != s.info.id || now.id != id)) {
-        call = null;
-        _pushCall = null;
-        _stopRing();
-        if (isPhone) unawaited(mobile.callCancel(now.id));
-      } else {
-        // Already ringing from a phone push (karar 0053 §B.5): the same call.
+      if (now.accountId == s.info.id && now.id == id) {
+        // The same call again: from a phone push first, or repeated after `ready`.
+        now.seen = DateTime.now();
         if (identical(now, _pushCall)) _pushCall = null;
-        return; // the server refuses a second call; just in case
+        return;
+      }
+      if (identical(now, _pushCall) || _callIsStale(now, fromAccount: s.info.id, newId: id)) {
+        // A push that was not about this call, or a call that is over: it must not hold
+        // the line.
+        _dropCall(now);
+      } else {
+        // Really busy with a call of another account: the server rings until it gives up.
+        return;
       }
     }
     final from = d['from'] as String? ?? '';
     final video = d['video'] == true;
-    call = CallInfo(
+    final c = CallInfo(
       accountId: s.info.id,
       id: id,
       peer: from,
@@ -273,12 +338,17 @@ extension MagnupOps on AppState {
       incoming: true,
       room: d['room'] as String? ?? 'call:$id',
     );
+    call = c;
+    _watchRinging(c);
     if (appActive) {
       _startRing();
     } else if (isPhone) {
       // In the background on Android: the full-screen call notification rings instead
-      // (a push for the same call replaces it rather than ringing twice).
-      unawaited(mobile.callShow(CallPush(type: 'call', callId: id, from: from, video: video, server: s.info.magnup?.server ?? ''), account: s.info.id));
+      // (a push for the same call replaces it rather than ringing twice). When Android
+      // does not let it ring (notifications off for the app), the app rings itself.
+      unawaited(mobile.callShow(CallPush(type: 'call', callId: id, from: from, video: video, server: s.info.magnup?.server ?? ''), account: s.info.id).then((shown) {
+        if (!shown && identical(call, c) && c.state == 'ringing' && _ringTimer == null) _startRing();
+      }));
     } else {
       _startRing();
       // Windows: the window may be hidden in the tray; bring it up for the ringing card.
@@ -294,10 +364,11 @@ extension MagnupOps on AppState {
     changed();
   }
 
-  /// The incoming call notification and the lock-screen permission are not needed any more.
-  void _callGone(int id) {
+  /// `account`'s incoming call notification and the lock-screen permission are not needed
+  /// any more.
+  void _callGone(String? account, int id) {
     if (!isPhone) return;
-    unawaited(mobile.callCancel(id));
+    unawaited(mobile.callCancel(id, account: account));
     if (call == null) unawaited(mobile.lockScreen(false));
   }
 
@@ -308,18 +379,27 @@ extension MagnupOps on AppState {
     final c = call != null && call!.accountId == s.info.id ? call : null;
     switch (d['state']) {
       case 'ringing':
-        // We started this call on another device.
-        call ??= CallInfo(
-          accountId: s.info.id,
-          id: id ?? 0,
-          peer: d['to'] as String? ?? '',
-          video: d['video'] == true,
-          incoming: false,
-          room: d['room'] as String? ?? 'call:$id',
-        );
+        if (c != null && c.id == id) {
+          // Ours, repeated after `ready`: it still rings.
+          c.seen = DateTime.now();
+        } else if (call == null || _callIsStale(call!, fromAccount: s.info.id, newId: id)) {
+          // We started this call on another device.
+          if (call != null) _dropCall(call!);
+          final made = CallInfo(
+            accountId: s.info.id,
+            id: id ?? 0,
+            peer: d['to'] as String? ?? '',
+            video: d['video'] == true,
+            incoming: false,
+            room: d['room'] as String? ?? 'call:$id',
+          );
+          call = made;
+          _watchRinging(made);
+        }
       case 'active':
         if (c != null && c.id == id && !c.incoming && c.state == 'ringing') {
           c.state = 'active';
+          c.seen = DateTime.now();
           // Usually already connected while it rang (karar 0053 §B.3).
           if (!voice.inRoom(c.accountId, c.room)) _joinCall(c, c.video);
         }
@@ -327,13 +407,13 @@ extension MagnupOps on AppState {
         if (c != null && c.id == id) {
           call = null;
           _stopRing();
-          _callGone(c.id);
+          _callGone(c.accountId, c.id);
         }
       case 'ended':
         if (c != null && c.id == id) {
           call = null;
           _stopRing();
-          _callGone(c.id);
+          _callGone(c.accountId, c.id);
           if (voice.inRoom(s.info.id, c.room)) voice.drop();
           final reason = d['reason'];
           final note = switch (reason) {
@@ -364,14 +444,20 @@ extension MagnupOps on AppState {
     if (c == null) return;
     call = null;
     _stopRing();
-    _callGone(c.id);
+    _callGone(c.accountId, c.id);
     unawaited(mreq(c.accountId, 'call.end', {'id': c.id}));
     changed();
   }
 
   /// Calls someone. Returns an error message, or null.
   Future<String?> startCall(String accountId, String user, {bool video = false}) async {
-    if (call != null) return l10n.callAlreadyOn;
+    final old = call;
+    if (old != null) {
+      // A call whose end was missed does not block a new one; the server refuses a
+      // second call itself if one is still on.
+      if (!_callIsStale(old)) return l10n.callAlreadyOn;
+      _dropCall(old);
+    }
     if (voice.active) await voice.leave();
     final r = await mreq(accountId, 'call.start', {'user': user, 'video': video});
     if (!r.ok) {
@@ -393,6 +479,13 @@ extension MagnupOps on AppState {
       room: r.r['room'] as String,
     );
     call = c;
+    _watchRinging(c);
+    // 4.2: the other person's app is closed and their server cannot wake their phone (its
+    // push gateway has no Firebase key, …): say so instead of ringing into the void.
+    if (r.r['online'] == false && r.r['push'] == false) {
+      final s = sessions[accountId];
+      if (s != null) _addLine(s, s.buffer(user), ChatLine.plain(LineKind.server, l10n.callNoPush(user)));
+    }
     final b = sessions[accountId]?.buffer(user);
     select(accountId, b?.name ?? user);
     changed();
@@ -409,7 +502,7 @@ extension MagnupOps on AppState {
     final c = call;
     if (c == null || !c.incoming || c.state != 'ringing') return;
     _stopRing();
-    _callGone(c.id);
+    _callGone(c.accountId, c.id);
     // Rang from a push and the connection is not back yet: answered once it is.
     if (sessions[c.accountId]?.state != ConnState.connected) {
       _pushAction = (c.id, 'answer', false);
@@ -422,7 +515,7 @@ extension MagnupOps on AppState {
     if (!r.ok) {
       voice.coolDown();
       if (call == c) call = null;
-      _callGone(c.id);
+      _callGone(c.accountId, c.id);
       changed();
       return;
     }
@@ -437,14 +530,14 @@ extension MagnupOps on AppState {
     if (c == null) return;
     if (c.incoming && c.state == 'ringing' && sessions[c.accountId]?.state != ConnState.connected) {
       _stopRing();
-      _callGone(c.id);
+      _callGone(c.accountId, c.id);
       _pushAction = (c.id, 'decline', false);
       changed();
       return;
     }
     call = null;
     _stopRing();
-    _callGone(c.id);
+    _callGone(c.accountId, c.id);
     changed();
     await mreq(c.accountId, c.incoming && c.state == 'ringing' ? 'call.decline' : 'call.end', {'id': c.id});
   }
@@ -455,7 +548,7 @@ extension MagnupOps on AppState {
     if (c == null) return;
     call = null;
     _stopRing();
-    _callGone(c.id);
+    _callGone(c.accountId, c.id);
     if (voice.inRoom(c.accountId, c.room)) await voice.leave();
     changed();
     await mreq(c.accountId, 'call.end', {'id': c.id});
@@ -466,7 +559,11 @@ extension MagnupOps on AppState {
   /// A call push (karar 0053 §B.5) reached the app: `action` is 'ring' (it arrived while
   /// the app runs), 'open' (the notification was tapped or filled the screen), 'answer'
   /// or 'decline' (its buttons). `launched`: the app was started for it.
-  void handleCallPush(CallPush p, String action, {bool launched = false}) {
+  ///
+  /// `shownFor`: the account the Android side showed the notification for (from its own
+  /// token-checked intent, 4.2); used when the push's mac does not name one (a call that
+  /// came over a connection has none).
+  void handleCallPush(CallPush p, String action, {bool launched = false, String? shownFor}) {
     // Matched only against the addresses the user saved, never against the name a server
     // gives itself (another server could take that name).
     final saved = {
@@ -498,7 +595,7 @@ extension MagnupOps on AppState {
     }
     // From the notification the Android side showed (its own one-time token): shown
     // only for a push it checked the same way, or for a call that came over a connection.
-    acc ??= accountForServer(p.server, saved);
+    acc ??= (shownFor != null && saved.containsKey(shownFor)) ? shownFor : accountForServer(p.server, saved);
 
     if (p.isEnd) {
       final c = call;
@@ -509,7 +606,7 @@ extension MagnupOps on AppState {
           _stopRing();
           changed();
         }
-        _callGone(p.callId);
+        _callGone(acc, p.callId);
       } else {
         noCall();
       }
@@ -529,7 +626,7 @@ extension MagnupOps on AppState {
         if (identical(now, made) && made.state == 'ringing') {
           call = null;
           _stopRing();
-          _callGone(p.callId);
+          _callGone(made.accountId, p.callId);
           changed();
         }
       });
@@ -540,7 +637,7 @@ extension MagnupOps on AppState {
       _stopRing();
     } else if (appActive) {
       // In front: the ringing card rings; the notification is not needed.
-      _callGone(p.callId);
+      _callGone(acc, p.callId);
       _startRing();
     }
     final s = sessions[acc];
@@ -606,9 +703,12 @@ extension MagnupOps on AppState {
     final ts = sessions[t.accountId];
     final content = E2eeContent(text: text);
     final cipher = ts == null ? const <String, dynamic>{} : await _dmCipher(ts, t.buffer, content);
-    if (cipher == null) return MagnupReply(false, const {}, {'code': 'forbidden', 'msg': l10n.e2eeDowngradeHeld(t.buffer)});
-    final r = await mreq(t.accountId, 'msg.send', {'target': _target(t.buffer), 'text': text, 'thread': int.parse(t.rootId), ...cipher});
-    if (r.ok && ts != null) _rememberSent(ts, t.buffer, cipher, r.r['message'] as Map<String, dynamic>?, content);
+    if (cipher == null) {
+      return MagnupReply(false, const {}, {'code': 'forbidden', 'msg': t.buffer.startsWith('#') ? l10n.e2eeChCantSend : l10n.e2eeDowngradeHeld(t.buffer)});
+    }
+    final params = {'target': _target(t.buffer), 'text': text, 'thread': int.parse(t.rootId)};
+    final (r, sent) = ts == null ? (await mreq(t.accountId, 'msg.send', params), cipher) : await _sendCiphered(ts, t.buffer, content, cipher, params);
+    if (r.ok && ts != null && sent != null) _rememberSent(ts, t.buffer, sent, r.r['message'] as Map<String, dynamic>?, content);
     if (r.ok && openThread == t) {
       final s = sessions[t.accountId];
       final m = r.r['message'] as Map<String, dynamic>?;
@@ -691,6 +791,8 @@ extension MagnupOps on AppState {
       line.attachments = const [];
       unawaited(_decryptLine(s, line, _bufferOf(m['target'] as String? ?? '')));
     }
+    final tb = s.find(_bufferOf(m['target'] as String? ?? ''));
+    if (tb != null && tb.isChannel) _markPlain(tb, line);
     for (final r in (m['reactions'] as List<dynamic>? ?? [])) {
       final rr = r as Map<String, dynamic>;
       for (final u in (rr['users'] as List<dynamic>? ?? [])) {
@@ -727,6 +829,13 @@ extension MagnupOps on AppState {
         s.serverInfo = d['server'] as Map<String, dynamic>?;
         final name = s.serverInfo?['name'] as String?;
         if (name != null && name.isNotEmpty) s.network = name;
+        _logHello(s, s.serverInfo);
+      case 'client.connected':
+        _logConnected(s, d);
+      case 'channel.hidden':
+        s.find(d['name'] as String? ?? '')?.hidden = d['hidden'] == true;
+      case 'saved.added' || 'saved.removed' || 'saved.cleared':
+        _savedEvent(s, ev, d);
       case 'server.announce':
         onAnnounce(s, d);
       case 'automod.alert':
@@ -750,7 +859,7 @@ extension MagnupOps on AppState {
           if (name != null && name.isNotEmpty) s.network = name;
         }
       case 'client.error':
-        _addLine(s, s.buffers['']!, ChatLine.plain(LineKind.server, l10n.connProblem(d['message'] ?? '')));
+        _logError(s, d);
       case 'client.latency':
         s.latencyMs = (d['ms'] as num?)?.toInt();
       case 'fun':
@@ -764,7 +873,12 @@ extension MagnupOps on AppState {
           _receivedWink(s, buffer, from, d['name'] as String? ?? '');
         }
       case 'ready':
+        final pins = e2ee.loadChannelPins(s.info.id);
         _magnupReady(s, d);
+        unawaited(pins.then((_) => _recheckChannelPins(s)));
+        _callAfterReady(s, d);
+        _logReady(s, d);
+        unawaited(_savedSync(s));
         ptt.onReady(s);
         unawaited(voice.onReady(s.info.id, d['voice_active']));
         unawaited(_runPushAction(s));
@@ -794,6 +908,8 @@ extension MagnupOps on AppState {
             unawaited(_decryptLine(s, line, _bufferOf(d['target'] as String? ?? '')));
           } else {
             line.spans = StyledSpan.listFromJson(d['spans'], d['text'] as String? ?? '');
+            final tb = s.find(_bufferOf(d['target'] as String? ?? ''));
+            if (tb != null && tb.isChannel) _markPlain(tb, line);
           }
         }
       case 'e2ee.key':
@@ -812,6 +928,9 @@ extension MagnupOps on AppState {
         if (b != null) unawaited(e2eeCheckBuffer(s.info.id, b.name));
       case 'e2ee.otks':
         unawaited(e2ee.otksLow(s.info.id, d['device'] as String? ?? ''));
+      case 'e2ee.skeys':
+        // Sender keys of an encrypted channel are waiting for this device (4.2).
+        unawaited(e2ee.syncChannelKeys(s.info.id));
       case 'e2ee.repair':
         // Someone's device could not open a message I sent (karar 0048 §G).
         unawaited(e2ee.answerRepair(s.info.id,
@@ -1033,6 +1152,9 @@ extension MagnupOps on AppState {
         final user = d['user'] as String? ?? '';
         final b = s.buffer(ch);
         b.members = b.members.where((x) => x.nick.toLowerCase() != user.toLowerCase()).toList();
+        // Someone left an encrypted channel: my next message goes under a new sender key.
+        final encId = b.e2eeChannel?['id'] as String?;
+        if (encId != null) e2ee.channelMembersChanged(s.info.id, encId);
         final reason = d['reason'];
         final by = d['by'] as String?;
         final msg = (d['message'] as String? ?? '').trim();
@@ -1068,6 +1190,7 @@ extension MagnupOps on AppState {
         final to = d['name'] as String? ?? '';
         if (from.isEmpty || to.isEmpty) break;
         s.rename(from, to);
+        e2ee.channelPinRenamed(s.info.id, from, to);
         final oldKey = AppState.bufferKey(s.info.id, from);
         final level = notifyLevels.remove(oldKey);
         if (level != null) notifyLevels[AppState.bufferKey(s.info.id, to)] = level;
@@ -1077,7 +1200,7 @@ extension MagnupOps on AppState {
         final c = d['channel'] as Map<String, dynamic>;
         final b = s.buffer(c['name'] as String);
         final slowBefore = b.slowmode;
-        _magnupChannelFields(b, c);
+        _magnupChannelFields(s, b, c);
         if (b.slowmode != slowBefore) {
           _event(s, b.name, b.slowmode == 0 ? l10n.evSlowOff : l10n.evSlowOn(_slowLabel(b.slowmode)));
         }
@@ -1109,6 +1232,8 @@ extension MagnupOps on AppState {
         _voiceState(s, d);
       case 'voice.speaking':
         _voiceSpeaking(s, d);
+      case 'voice.quality':
+        _voiceQuality(s, d);
       case 'call.ringing':
         _callRinging(s, d);
       case 'call.state':
@@ -1156,7 +1281,7 @@ extension MagnupOps on AppState {
   }
 
   /// Fields of a channel object that every message carrying one updates.
-  void _magnupChannelFields(Buffer b, Map<String, dynamic> ch) {
+  void _magnupChannelFields(AccountSession s, Buffer b, Map<String, dynamic> ch) {
     b.kind = ch['kind'] as String? ?? 'text';
     b.voiceRoom = b.kind == 'voice' || b.kind == 'stage';
     b.pttTtl = (ch['ptt_ttl'] as num?)?.toInt();
@@ -1165,6 +1290,57 @@ extension MagnupOps on AppState {
     b.slowmode = (ch['slowmode'] as num?)?.toInt() ?? 0;
     b.private = ch['private'] == true;
     b.tags = [for (final t in (ch['tags'] as List<dynamic>? ?? [])) '$t'];
+    // A server that stops sending the id keeps the one it sent before.
+    b.serverId = (ch['id'] as num?)?.toInt() ?? b.serverId;
+    b.e2eeReported = (ch['e2ee'] as Map?)?.cast<String, dynamic>();
+    _applyE2eePin(s, b);
+  }
+
+  /// Sets a channel's encryption from what the server reports and what this device saw
+  /// before (E2ee.checkChannel): a channel once seen encrypted stays encrypted, and when
+  /// the server reports less, a warning goes into the channel and nothing is sent there.
+  void _applyE2eePin(AccountSession s, Buffer b) {
+    final r = e2ee.checkChannel(s.info.id, serverId: b.serverId, name: b.name, reported: b.e2eeReported);
+    final was = b.e2eeDowngraded;
+    b
+      ..e2eeChannel = r.e2ee
+      ..e2eeDowngraded = r.downgraded;
+    if (r.downgraded && !was) _addLine(s, b, ChatLine.plain(LineKind.error, l10n.e2eeChServerDowngrade));
+    if (b.e2eeChannel != null) {
+      for (final l in b.lines) {
+        _markPlain(b, l);
+      }
+    }
+  }
+
+  /// Every channel again once the channels seen encrypted on this device are read.
+  void _recheckChannelPins(AccountSession s) {
+    for (final b in s.buffers.values.toList()) {
+      if (b.isChannel) _applyE2eePin(s, b);
+    }
+    changed();
+  }
+
+  /// Reads the channels seen encrypted (if not yet) and checks this one again: before
+  /// anything is sent to a channel.
+  Future<void> _pinCheck(AccountSession s, String buffer) async {
+    if (!buffer.startsWith('#') || !s.isMagnup) return;
+    await e2ee.loadChannelPins(s.info.id);
+    final b = s.find(buffer);
+    if (b != null) _applyE2eePin(s, b);
+  }
+
+  /// A plain line in an encrypted channel, sent after encryption was turned on, is shown
+  /// with a mark: it did not come encrypted (the server wrote or let it through).
+  void _markPlain(Buffer b, ChatLine line) {
+    final e = b.e2eeChannel;
+    if (e == null || line.deleted || _isEncrypted(line)) return;
+    if (line.kind != LineKind.message && line.kind != LineKind.action) return;
+    if (line.extra?['system'] is Map) return;
+    if (line.time.millisecondsSinceEpoch <= ((e['since'] as num?)?.toInt() ?? 0)) return;
+    final mark = l10n.e2eeChPlainMark;
+    if (line.spans.isNotEmpty && line.spans.first.text == '$mark ') return;
+    line.spans = [StyledSpan('$mark ', italic: true, fg: MagnupColors.danger), ...line.spans];
   }
 
   void _magnupUser(AccountSession s, Map<String, dynamic> u) {
@@ -1257,8 +1433,9 @@ extension MagnupOps on AppState {
     final ch = st['channel'] as Map<String, dynamic>;
     final b = s.buffer(ch['name'] as String);
     b.joined = true;
+    b.hidden = st['hidden'] == true;
     b.topic = (ch['topic'] as String? ?? '').isEmpty ? null : ch['topic'] as String;
-    _magnupChannelFields(b, ch);
+    _magnupChannelFields(s, b, ch);
     b.perms = (st['perms'] as num?)?.toInt() ?? 0;
     _magnupWrite(b, st['write']);
     _setMembers(s, b, st['members'] as List<dynamic>? ?? []);
@@ -1292,8 +1469,18 @@ extension MagnupOps on AppState {
       if (rs != null) _e2eeRetry(rs);
       changed();
     };
+    e2ee.onChannelKeys ??= (id) {
+      final rs = sessions[id];
+      if (rs != null) _e2eeRetryChannels(rs);
+    };
     final st = await e2ee.refresh(s.info.id);
-    if (st == E2eeStatus.ready) _e2eeRetry(s);
+    if (st == E2eeStatus.ready) {
+      _e2eeRetry(s);
+      // Sender keys that came while this device was away (4.2).
+      if ((s.serverInfo?['features'] as List? ?? const []).contains('e2ee_channels')) {
+        unawaited(e2ee.syncChannelKeys(s.info.id).then((_) => _e2eeRetryChannels(s)));
+      }
+    }
     changed();
   }
 
@@ -1319,11 +1506,22 @@ extension MagnupOps on AppState {
     changed();
   }
 
-  bool _isEncrypted(ChatLine l) => l.extra?['e2ee'] is Map;
+  bool _isEncrypted(ChatLine l) => l.extra?['e2ee'] is Map || l.extra?['e2ee_ch'] is Map;
+
+  /// An end-to-end encrypted channel's encryption id (4.2), or null.
+  String? _encChannel(AccountSession s, String buffer) => buffer.startsWith('#') ? (s.find(buffer)?.e2eeChannel?['id'] as String?) : null;
+
+  /// Whether a Magnup window is an end-to-end encrypted channel.
+  bool isEncryptedChannel(String accountId, String buffer) {
+    final s = sessions[accountId];
+    return s != null && _encChannel(s, buffer) != null;
+  }
 
   /// Opens an encrypted line in place (the text is not on the server). `peer` is the
   /// other person of the private chat.
   Future<void> _decryptLine(AccountSession s, ChatLine line, String peer) async {
+    final pc = line.extra?['e2ee_ch'];
+    if (pc is Map) return _decryptChannelLine(s, line, pc.cast<String, dynamic>(), peer);
     final p = line.extra?['e2ee'];
     if (p is! Map) return;
     final payload = p.cast<String, dynamic>();
@@ -1346,6 +1544,63 @@ extension MagnupOps on AppState {
       _applyContent(line, content);
     }
     changed();
+  }
+
+  /// Opens a line of an encrypted channel (4.2). No repair here: a sender key that has not
+  /// arrived yet opens the line when it does ([E2ee.onChannelKeys]).
+  Future<void> _decryptChannelLine(AccountSession s, ChatLine line, Map<String, dynamic> payload, String window) async {
+    final (content, fail) = await e2ee.decryptChannel(s.info.id, payload,
+        window: _encChannel(s, window),
+        msgid: line.msgid, from: line.from ?? '', ts: line.time.millisecondsSinceEpoch, expires: line.expires?.millisecondsSinceEpoch);
+    if (content == null) {
+      line.spans = [StyledSpan(switch (fail) {
+        E2eeFail.locked => l10n.e2eeChLocked,
+        E2eeFail.waitingKey => l10n.e2eeChWaiting,
+        E2eeFail.beforeJoined => l10n.e2eeChBeforeJoined,
+        E2eeFail.notForThisDevice => l10n.e2eeBeforeDevice,
+        _ => l10n.e2eeCantOpen,
+      }, italic: true)];
+    } else {
+      _applyContent(line, content);
+    }
+    changed();
+  }
+
+  /// Tries the encrypted channels' lines again (their sender keys arrived).
+  void _e2eeRetryChannels(AccountSession s) {
+    for (final b in s.buffers.values) {
+      if (b.e2eeChannel == null) continue;
+      for (final l in b.lines) {
+        if (l.extra?['e2ee_ch'] is Map && !l.deleted) unawaited(_decryptLine(s, l, b.name));
+      }
+    }
+    final t = openThread;
+    if (t != null && t.accountId == s.info.id) {
+      for (final l in [if (t.root != null) t.root!, ...t.lines]) {
+        if (l.extra?['e2ee_ch'] is Map && !l.deleted) unawaited(_decryptLine(s, l, t.buffer));
+      }
+    }
+  }
+
+  /// Turns on end-to-end encryption in a private channel (managers; 4.2). Returns the
+  /// error text, or null.
+  Future<String?> enableChannelE2ee(String accountId, String buffer) async {
+    final r = await mreq(accountId, 'channel.e2ee.enable', {'name': buffer, 'confirm': buffer});
+    if (!r.ok) return r.message;
+    final s = sessions[accountId];
+    final c = (r.r['channel'] as Map?)?.cast<String, dynamic>();
+    if (s != null && c != null) _magnupChannelFields(s, s.buffer(buffer), c);
+    changed();
+    return null;
+  }
+
+  /// Members of an encrypted channel who cannot read it on any device (no encryption set
+  /// up), or null when it cannot be told.
+  Future<List<String>?> channelE2eeUnreadable(String accountId, String buffer) async {
+    final s = sessions[accountId];
+    final id = s == null ? null : _encChannel(s, buffer);
+    if (id == null) return null;
+    return e2ee.channelUnreadable(accountId, buffer, id);
   }
 
   void _applyContent(ChatLine line, E2eeContent content) {
@@ -1421,6 +1676,9 @@ extension MagnupOps on AppState {
   /// Null: the message must not go (a v2 conversation would drop to an unconfirmed key;
   /// the person was told, and sending again goes on).
   Future<Map<String, dynamic>?> _dmCipher(AccountSession s, String buffer, E2eeContent content) async {
+    await _pinCheck(s, buffer);
+    final ch = _encChannel(s, buffer);
+    if (ch != null) return _chCipher(s, buffer, ch, content);
     if (buffer.startsWith('#') || buffer.isEmpty || (content.text.isEmpty && content.files.isEmpty && content.voice == null)) return const {};
     final Map<String, dynamic>? p;
     try {
@@ -1433,6 +1691,47 @@ extension MagnupOps on AppState {
     final ready = e2ee.of(s.info.id).status == E2eeStatus.ready;
     if (b != null) b.encrypted = ready ? p != null : null;
     return p == null ? const {} : {'text': '', 'e2ee': p};
+  }
+
+  /// The fields of a message for an encrypted channel (4.2), or null when it cannot go: a
+  /// line says why. Never plain text: the server would refuse it anyway.
+  Future<Map<String, dynamic>?> _chCipher(AccountSession s, String buffer, String channelId, E2eeContent content) async {
+    if (s.find(buffer)?.e2eeDowngraded ?? false) {
+      _addLine(s, s.find(buffer)!, ChatLine.plain(LineKind.error, l10n.e2eeChServerDowngrade));
+      changed();
+      return null;
+    }
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final p = await e2ee.encryptChannel(s.info.id, name: buffer, channelId: channelId, content: content);
+        return {'text': '', 'e2ee': p};
+      } on E2eeChannelError catch (e) {
+        // The members changed while the key went out: once more with a new key.
+        if (e.problem == E2eeChannelProblem.rekey && attempt == 0) continue;
+        _addLine(s, s.find(buffer) ?? s.buffers['']!,
+            ChatLine.plain(LineKind.error, e.problem == E2eeChannelProblem.notReady ? l10n.e2eeChNotReady : l10n.e2eeChCantSend));
+        changed();
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// Sends a message, and once more under a new sender key when the server says the
+  /// encrypted channel's members changed in between (4.2).
+  Future<(MagnupReply, Map<String, dynamic>?)> _sendCiphered(
+      AccountSession s, String buffer, E2eeContent content, Map<String, dynamic>? cipher, Map<String, dynamic> params) async {
+    var c = cipher;
+    if (c == null) return (MagnupReply(false, const {}, {'code': 'forbidden', 'msg': l10n.e2eeChCantSend}), null);
+    var r = await mreq(s.info.id, 'msg.send', {...params, ...c});
+    final ch = _encChannel(s, buffer);
+    if (!r.ok && r.code == 'conflict' && ch != null) {
+      e2ee.channelMembersChanged(s.info.id, ch);
+      c = await _chCipher(s, buffer, ch, content);
+      if (c == null) return (r, null);
+      r = await mreq(s.info.id, 'msg.send', {...params, ...c});
+    }
+    return (r, c);
   }
 
   void _e2eeHeld(AccountSession s, E2eeHeld h) {
@@ -1449,7 +1748,9 @@ extension MagnupOps on AppState {
   void _rememberSent(AccountSession s, String buffer, Map<String, dynamic> cipher, Map<String, dynamic>? m, E2eeContent content) {
     final p = cipher['e2ee'];
     if (p is! Map<String, dynamic> || m == null) return;
-    unawaited(e2ee.remember(s.info.id, '${m['id']}', buffer, p, content, ts: (m['ts'] as num?)?.toInt(), expires: (m['expires'] as num?)?.toInt()));
+    // An encrypted channel's message is kept under the channel's encryption id.
+    final peer = p['v'] == 3 ? '#${p['ch']}' : buffer;
+    unawaited(e2ee.remember(s.info.id, '${m['id']}', peer, p, content, ts: (m['ts'] as num?)?.toInt(), expires: (m['expires'] as num?)?.toInt()));
   }
 
   // ------------------------------------------------------------------ disappearing messages, retention
@@ -1542,8 +1843,11 @@ extension MagnupOps on AppState {
   }
 
   /// Whether files to this private chat go encrypted (both sides have keys).
-  Future<bool> _dmEncrypts(AccountSession s, String buffer) async =>
-      !buffer.startsWith('#') && buffer.isNotEmpty && await e2ee.modeFor(s.info.id, buffer) > 0;
+  /// In an encrypted channel (4.2) always: a file is never uploaded in the clear there.
+  Future<bool> _dmEncrypts(AccountSession s, String buffer) async {
+    await _pinCheck(s, buffer);
+    return _encChannel(s, buffer) != null || (!buffer.startsWith('#') && buffer.isNotEmpty && await e2ee.modeFor(s.info.id, buffer) > 0);
+  }
 
   /// Encrypts a file on this device and uploads only ciphertext. Returns the encrypted
   /// details for the message, or an error.
@@ -2193,16 +2497,15 @@ extension MagnupOps on AppState {
     if (encFiles.isNotEmpty && cipher.isEmpty) {
       return _magnupError(s, buffer, MagnupReply(false, const {}, {'code': 'forbidden', 'msg': l10n.e2eeFileFailed}));
     }
-    final r = await mreq(s.info.id, 'msg.send', {
+    final (r, sent) = await _sendCiphered(s, buffer, content, cipher, {
       'target': _target(buffer),
       'text': text,
       if (replyTo != null) 'reply_to': int.tryParse(replyTo),
       if (attachments.isNotEmpty) 'attachments': attachments,
-      ...cipher,
     });
-    if (!r.ok) return _magnupError(s, buffer, r);
+    if (!r.ok || sent == null) return _magnupError(s, buffer, r);
     final m = r.r['message'] as Map<String, dynamic>;
-    _rememberSent(s, buffer, cipher, m, content);
+    _rememberSent(s, buffer, sent, m, content);
     final b = s.buffer(buffer);
     if (b.byMsgid('${m['id']}') == null) {
       _addLine(s, b, _magnupLine(s, m));
@@ -2374,6 +2677,16 @@ extension MagnupOps on AppState {
     if (_isEncrypted(line)) {
       // Files stay as they were; only the text changes (a new ratchet message).
       final content = E2eeContent(text: t, files: [for (final a in line.attachments) if (a.enc != null) a.enc!], voice: line.extra?['voice'] as Map<String, dynamic>?);
+      final ch = _encChannel(s, buffer);
+      if (line.extra?['e2ee_ch'] is Map && ch != null) {
+        // An encrypted channel (4.2): the next message key of my sender key.
+        final c = await _chCipher(s, buffer, ch, content);
+        if (c == null) return;
+        final p = c['e2ee'] as Map<String, dynamic>;
+        final r = await mreq(accountId, 'msg.edit', {'id': int.parse(line.msgid!), 'e2ee': p});
+        if (r.ok) await e2ee.remember(accountId, line.msgid!, '#$ch', p, content);
+        return _magnupError(s, buffer, r);
+      }
       final Map<String, dynamic>? p;
       try {
         p = await e2ee.encrypt(accountId, buffer, content);
@@ -2384,6 +2697,13 @@ extension MagnupOps on AppState {
       final r = await mreq(accountId, 'msg.edit', {'id': int.parse(line.msgid!), 'e2ee': p});
       if (r.ok) await e2ee.remember(accountId, line.msgid!, buffer, p, content);
       return _magnupError(s, buffer, r);
+    }
+    // Never a plain edit in an encrypted channel (a server that stopped reporting it
+    // would take it).
+    await _pinCheck(s, buffer);
+    if (_encChannel(s, buffer) != null) {
+      final down = s.find(buffer)?.e2eeDowngraded ?? false;
+      return _magnupError(s, buffer, MagnupReply(false, const {}, {'code': 'forbidden', 'msg': down ? l10n.e2eeChServerDowngrade : l10n.e2eeChCantSend}));
     }
     final r = await mreq(accountId, 'msg.edit', {'id': int.parse(line.msgid!), 'text': t});
     await _magnupError(s, buffer, r);
@@ -2479,7 +2799,7 @@ extension MagnupOps on AppState {
       final cipher = await _dmCipher(s, buffer, content);
       if (cipher == null) return null;
       if (cipher.isEmpty) return l10n.e2eeVoiceFailed;
-      final r = await mreq(accountId, 'msg.send', {'target': '@$buffer', 'text': '', 'attachments': [meta['id']], ...cipher});
+      final r = await mreq(accountId, 'msg.send', {'target': _target(buffer), 'text': '', 'attachments': [meta['id']], ...cipher});
       if (!r.ok) return r.message;
       final m = r.r['message'] as Map<String, dynamic>;
       _rememberSent(s, buffer, cipher, m, content);
@@ -2512,6 +2832,11 @@ extension MagnupOps on AppState {
   Future<String?> sendSpecial(String accountId, String target, Map<String, dynamic> p) async {
     final s = sessions[accountId];
     if (s == null) return null;
+    // Polls, forwards and the like are plain: never into an encrypted channel.
+    if (target.startsWith('#') && p['e2ee'] == null) {
+      await _pinCheck(s, target);
+      if (_encChannel(s, target) != null) return (s.find(target)?.e2eeDowngraded ?? false) ? l10n.e2eeChServerDowngrade : l10n.e2eeChCantSend;
+    }
     final r = await mreq(accountId, 'msg.send', {'target': target, 'text': '', ...p});
     if (!r.ok) return r.message;
     final m = r.r['message'] as Map<String, dynamic>;
@@ -2608,6 +2933,16 @@ extension MagnupOps on AppState {
     if (parts == null || user.isEmpty) return;
     for (final p in parts) {
       if ((p['user'] as String?)?.toLowerCase() == user) p['speaking'] = d['on'] == true;
+    }
+  }
+
+  /// 4.2: a participant's connection quality changed ("good" | "medium" | "poor").
+  void _voiceQuality(AccountSession s, Map<String, dynamic> d) {
+    final parts = s.voice[(d['room'] as String? ?? '').toLowerCase()];
+    final user = (d['user'] as String? ?? '').toLowerCase();
+    if (parts == null || user.isEmpty) return;
+    for (final p in parts) {
+      if ((p['user'] as String?)?.toLowerCase() == user) p['quality'] = d['quality'];
     }
   }
 

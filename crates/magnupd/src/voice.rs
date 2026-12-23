@@ -77,6 +77,40 @@ struct Part {
     /// The client queues signalling (`caps: ["queue"]`, 4.0): the server may send its
     /// offers before the connection is up.
     early: bool,
+    /// How well its link works, as the server measures it (4.2): see [`Quality`].
+    quality: Option<Quality>,
+}
+
+/// A participant's connection quality (4.2, PROTOCOL §10.4), from what the server measures
+/// on its peer connection: round trip, packet loss both ways, and ICE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Quality {
+    Good,
+    Medium,
+    Poor,
+}
+
+impl Quality {
+    fn as_str(self) -> &'static str {
+        match self {
+            Quality::Good => "good",
+            Quality::Medium => "medium",
+            Quality::Poor => "poor",
+        }
+    }
+
+    /// From smoothed loss (0..1, the worse of the two directions) and round trip (ms).
+    /// Opus stays clean up to a few per cent loss and conversation stays natural below
+    /// about 300 ms round trip (ITU-T G.114: 150 ms one way).
+    fn of(loss: f32, rtt_ms: f32) -> Quality {
+        if loss >= 0.08 || rtt_ms >= 500.0 {
+            Quality::Poor
+        } else if loss >= 0.02 || rtt_ms >= 250.0 {
+            Quality::Medium
+        } else {
+            Quality::Good
+        }
+    }
 }
 
 impl Part {
@@ -85,6 +119,9 @@ impl Part {
             "speaker": self.speaker, "hand": self.hand, "forced": self.forced});
         if self.detached.is_some() {
             v["reconnecting"] = json!(true);
+        }
+        if let Some(q) = self.quality {
+            v["quality"] = json!(q.as_str());
         }
         v
     }
@@ -147,6 +184,8 @@ struct Allow {
 /// the media thread never waits on the database or the room lock).
 enum Note {
     Speaking { user: i64, gen: u64, on: bool },
+    /// The participant's connection quality changed (4.2).
+    Quality { user: i64, gen: u64, quality: Quality },
     /// The peer connection died (ICE gave up, never came up, an error).
     Dead { user: i64, gen: u64 },
 }
@@ -298,7 +337,7 @@ const TCP_QUEUE: usize = 256;
 /// A writer task for one TCP connection (4.1: a task on the runtime, not a thread), fed
 /// through a bounded queue: whoever sends never waits on the socket. A write that does not
 /// finish in 5 s closes the connection; `dead` then tells the reader to stop as well.
-pub(crate) fn tcp_writer(mut w: tokio::net::tcp::OwnedWriteHalf, dead: Arc<tokio::sync::Notify>) -> tokio::sync::mpsc::Sender<Vec<u8>> {
+pub(crate) fn tcp_writer<W: tokio::io::AsyncWrite + Unpin + Send + 'static>(mut w: W, dead: Arc<tokio::sync::Notify>) -> tokio::sync::mpsc::Sender<Vec<u8>> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(TCP_QUEUE);
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
@@ -675,8 +714,14 @@ fn ice_servers(app: &App, user: i64, session: Option<i64>) -> Value {
         return json!([]);
     }
     let (username, credential) = crate::turn::credentials(&app.turn_secret, user, session, crate::util::now_ms() / 1000);
+    let mut urls = vec![format!("turn:{host}:{port}?transport=udp"), format!("turn:{host}:{port}?transport=tcp")];
+    // 4.2: TURN over TLS, for networks that let only HTTPS through. The certificate names
+    // the domain, so only with one.
+    if let (Some(tls), Some(domain)) = (*app.turn_tls_port.lock().unwrap(), app.settings().domain.filter(|d| !d.is_empty())) {
+        urls.push(format!("turns:{domain}:{tls}?transport=tcp"));
+    }
     json!([{
-        "urls": [format!("turn:{host}:{port}?transport=udp"), format!("turn:{host}:{port}?transport=tcp")],
+        "urls": urls,
         "username": username,
         "credential": credential,
     }])
@@ -812,6 +857,7 @@ pub async fn handle(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
                     speaking_events,
                     detached: None,
                     early,
+                    quality: None,
                 });
             }
             broadcast_state(app, &room);
@@ -1332,6 +1378,25 @@ fn notes(app: std::sync::Weak<App>, rx: mpsc::Receiver<Note>) {
                     app.hub.send_conns(&old, &event("voice.state", json!({"room": room, "participants": participants})));
                 }
             }
+            Note::Quality { user, gen, quality } => {
+                // To the people in the room (4.2 `voice.quality`); older apps ignore it, and
+                // `voice.state` carries the level from then on.
+                let found = {
+                    let mut rooms = app.voice.rooms.lock().unwrap();
+                    rooms.values_mut().find_map(|r| {
+                        let p = r.parts.iter_mut().find(|p| p.user == user && p.gen == gen)?;
+                        if p.quality == Some(quality) {
+                            return None;
+                        }
+                        p.quality = Some(quality);
+                        let name = p.username.clone();
+                        let to: Vec<u64> = r.parts.iter().filter(|p| p.detached.is_none()).map(|p| p.conn).collect();
+                        Some((r.name.clone(), name, to))
+                    })
+                };
+                let Some((room, name, to)) = found else { continue };
+                app.hub.send_conns(&to, &event("voice.quality", json!({"room": room, "user": name, "quality": quality.as_str()})));
+            }
             Note::Dead { user, gen } => {
                 // A participant waiting to resume keeps its place until its grace timer.
                 let waiting = {
@@ -1467,6 +1532,7 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
                 }
                 list.push(now);
             }
+            let call_phones = phones.clone();
             let id = v.call_seq.fetch_add(1, Ordering::SeqCst) + 1;
             let mut call =
                 Call { id, caller: me.id, callee: other.id, caller_name: me.username.clone(), callee_name: other.username.clone(), video, answered: None, pushed: vec![] };
@@ -1495,6 +1561,11 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
             });
             let mut j = j;
             j["online"] = json!(online);
+            // 4.2: can any of their phones be rung while the app is closed? False when they
+            // have none, or when every one of them is known to be out of reach (the push
+            // gateway has no Firebase key, …): the caller's app can say so.
+            let reachable = |ph: &crate::api::push::Phone| !matches!(crate::api::push::call_push_status(app, &ph.kind), "no_gateway" | "no_fcm" | "no_wns" | "unreachable");
+            j["push"] = json!(call_phones.iter().any(reachable));
             Ok(j)
         }
         "call.accept" | "call.decline" | "call.end" => {
@@ -1731,9 +1802,45 @@ struct Client {
     scheduled: Option<Instant>,
     /// In the list of clients to drive.
     dirty: bool,
+    /// Connection quality (4.2): smoothed loss (0..1) and round trip (ms), the level last
+    /// reported, and a different level seen once (reported when seen twice in a row).
+    link: Option<(f32, f32)>,
+    quality: Option<Quality>,
+    quality_next: Option<Quality>,
+    quality_changed: bool,
 }
 
 impl Client {
+    /// A stats report of the peer connection (every [`STATS_EVERY`]).
+    fn note_stats(&mut self, st: &str0m::stats::PeerStats) {
+        let loss = st.ingress_loss_fraction.unwrap_or(0.0).max(st.egress_loss_fraction.unwrap_or(0.0)).clamp(0.0, 1.0);
+        let rtt = st.rtt.map(|d| d.as_secs_f32() * 1000.0);
+        let (l, r) = match self.link {
+            // Smoothed over about three reports: one bad second does not flip the level.
+            Some((l0, r0)) => (l0 * 0.6 + loss * 0.4, rtt.map_or(r0, |r| r0 * 0.6 + r * 0.4)),
+            None => (loss, rtt.unwrap_or(0.0)),
+        };
+        self.link = Some((l, r));
+        // ICE lost: poor at once, whatever the numbers said.
+        let level = if self.ice_lost.is_some() { Quality::Poor } else { Quality::of(l, r) };
+        self.set_quality(level);
+    }
+
+    fn set_quality(&mut self, level: Quality) {
+        if Some(level) == self.quality {
+            self.quality_next = None;
+            return;
+        }
+        // The first level, and a fall to poor, are told at once; other changes when seen twice.
+        if self.quality.is_none() || level == Quality::Poor || self.quality_next == Some(level) {
+            self.quality = Some(level);
+            self.quality_next = None;
+            self.quality_changed = true;
+        } else {
+            self.quality_next = Some(level);
+        }
+    }
+
     /// Asks this client's camera or screen encoder for a keyframe. A screen's keyframe is
     /// large (a whole sharp 1080p picture), so it is asked at most every 1.5 s; a camera's
     /// every 0.8 s (karar 0042).
@@ -1930,13 +2037,20 @@ enum Prop {
     Keyframe { origin: u64, mid: Mid, rid: Option<Rid>, kind: KeyframeRequestKind },
 }
 
-/// Audio packets held back to put reordered packets in order. str0m's default (15) means
-/// one lost packet stops that person's voice for about 300 ms and then plays the held
-/// packets at once; 3 (60 ms) still covers the reordering seen on real paths.
-const REORDER_AUDIO: usize = 3;
+/// Audio packets held back to put reordered packets in order: none (4.2). str0m's default
+/// (15) stopped a voice for about 300 ms after one lost packet and then played the held
+/// packets at once; 4.0's 3 still held 60 ms after every loss, a burst the listener's
+/// jitter buffer answered by growing (more delay, and time-stretched, "robotic" sound).
+/// Measured with `voice_bench loss` (docs/GORUSMELER-4-2.md): at 10 % loss delay p99
+/// 60 → 3 ms, jitter 4.3 → 0.2 ms, gaps over 100 ms 7 → 0. Opus packets stand alone and
+/// the listener's jitter buffer orders by timestamp, so a late packet is passed on late
+/// (0 lets str0m emit it) rather than waited for.
+const REORDER_AUDIO: usize = 0;
 /// Video waits longer: a lost packet is retransmitted (NACK/RTX), and giving up early
 /// breaks the picture until the next keyframe, which costs far more.
 const REORDER_VIDEO: usize = 30;
+/// How often str0m reports a peer connection's round trip and loss (connection quality).
+const STATS_EVERY: Duration = Duration::from_secs(2);
 
 fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
     // BWE: the estimate of what each viewer's link can take chooses its simulcast layers.
@@ -1946,7 +2060,9 @@ fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
         .enable_vp8(true)
         .enable_bwe(Some(Bitrate::kbps(800)))
         .set_reordering_size_audio(REORDER_AUDIO)
-        .set_reordering_size_video(REORDER_VIDEO);
+        .set_reordering_size_video(REORDER_VIDEO)
+        // Round trip and loss for the connection quality (4.2).
+        .set_stats_interval(Some(STATS_EVERY));
     // Opus as str0m's default, plus `usedtx=1`: we ask senders for discontinuous
     // transmission, so a silent microphone sends a packet every 400 ms instead of 50 a
     // second (browsers and libwebrtc honour the receiver's usedtx).
@@ -2160,6 +2276,12 @@ impl Sfu {
                 c.speaking = speaking;
                 let _ = self.notes.send(Note::Speaking { user: c.user, gen: c.key, on: speaking });
             }
+            if c.quality_changed {
+                c.quality_changed = false;
+                if let Some(q) = c.quality {
+                    let _ = self.notes.send(Note::Quality { user: c.user, gen: c.key, quality: q });
+                }
+            }
             for t in c.tracks_out.iter_mut().filter(|t| t.need_keyframe) {
                 t.need_keyframe = false;
                 if let Some(tin) = t.track_in.upgrade() {
@@ -2371,6 +2493,10 @@ impl Sfu {
                     detached: false,
                     scheduled: None,
                     dirty: false,
+                    link: None,
+                    quality: None,
+                    quality_next: None,
+                    quality_changed: false,
                 };
                 // Everyone already in this room.
                 let members = self.members.entry(room_id).or_default();
@@ -2515,6 +2641,14 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                         IceConnectionState::Disconnected => Some(client.ice_lost.unwrap_or_else(Instant::now)),
                         _ => None,
                     };
+                    if client.ice_lost.is_some() && client.connected {
+                        client.set_quality(Quality::Poor);
+                    }
+                }
+                Event::PeerStats(st) => {
+                    if client.connected {
+                        client.note_stats(&st);
+                    }
                 }
                 Event::EgressBitrateEstimate(BweKind::Twcc(b)) => {
                     client.estimate = Some(b.as_u64());
@@ -2650,6 +2784,7 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
         return false;
     }
     let mut time = d.time;
+    let video_line = o.video;
     if o.video {
         let Some(tin) = o.track_in.upgrade() else { return false };
         if tin.rids.is_empty() {
@@ -2685,6 +2820,14 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
     let Some(pt) = writer.match_params(d.params) else { return false };
     let writer = match (d.ext_vals.audio_level, d.ext_vals.voice_activity) {
         (Some(level), va) => writer.audio_level(level, va.unwrap_or(false)),
+        _ => writer,
+    };
+    // 4.2: the sender's rotation (RTP urn:3gpp:video-orientation, "CVO"). A phone that sees
+    // the extension negotiated does not turn its pictures itself, it only tags them; without
+    // this the viewers got a portrait camera lying on its side. str0m reads the value from a
+    // frame's last packet and writes it on every packet of the forwarded frame.
+    let writer = match d.ext_vals.video_orientation {
+        Some(o) if video_line => writer.video_orientation(o),
         _ => writer,
     };
     if let Err(e) = writer.write(pt, d.network_time, time, d.data.clone()) {
@@ -2735,6 +2878,18 @@ mod tests {
     fn fingerprint_is_read() {
         let sdp = "v=0\r\na=fingerprint:sha-256 AB:CD\r\n";
         assert_eq!(super::sdp_fingerprint(sdp).as_deref(), Some("sha-256 ab:cd"));
+    }
+
+    /// 4.2 connection quality: thresholds, and a level changes only when seen twice (a fall
+    /// to poor at once).
+    #[test]
+    fn connection_quality_levels() {
+        use super::Quality;
+        assert_eq!(Quality::of(0.0, 40.0), Quality::Good);
+        assert_eq!(Quality::of(0.03, 40.0), Quality::Medium);
+        assert_eq!(Quality::of(0.0, 300.0), Quality::Medium);
+        assert_eq!(Quality::of(0.10, 40.0), Quality::Poor);
+        assert_eq!(Quality::of(0.0, 600.0), Quality::Poor);
     }
 
     #[test]

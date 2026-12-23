@@ -102,6 +102,7 @@ pub fn tick(app: &Arc<App>, minute: u64) {
     };
     let step = |name: &str, f: &dyn Fn()| timed(name, STEP_BUDGET, f);
     step("bildirim cihazları", &|| crate::api::push::forget_gone(&app.db.lock().unwrap()));
+    step("push ağ geçidi", &|| crate::api::push::check_gateway(app));
     let days = app.settings().audit_days;
     if minute.is_multiple_of(60) {
         step("saatlik temizlik", &|| {

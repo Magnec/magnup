@@ -48,6 +48,11 @@ enum RailZone { before, onto, after }
   var mention = false;
   for (final b in s.buffers.values) {
     if (app.notifyLevel(s.info.id, b) == 'none') continue;
+    // A hidden channel (4.2) only shows up here when someone mentions me in it.
+    if (b.hidden && b.joined) {
+      if (b.highlighted) mention = true;
+      continue;
+    }
     unread += b.unread;
     mention |= b.highlighted;
   }

@@ -427,7 +427,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                     ),
                   ]),
                 ),
-                PositionedDirectional(top: 6, end: 6, child: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded, color: Colors.white))),
+                PositionedDirectional(top: 6, end: 6, child: IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded, color: Colors.white))),
               ]),
             ),
           ),

@@ -28,9 +28,16 @@ import javax.crypto.spec.SecretKeySpec
  * app, or 45 seconds take it away.
  *
  * MainActivity is exported (deep links, the launcher), so any app could send it an intent
- * with these extras. Each shown call therefore gets a random token, kept in the app's
- * private preferences and put only into its own PendingIntents; [fromIntent] accepts an
- * intent only with the matching token (used once) and the matching CALL_* action.
+ * with these extras. Each shown call therefore gets random tokens, one per action, kept in
+ * the app's private preferences and put only into its own PendingIntents; [fromIntent]
+ * accepts an intent only with the matching token and the matching CALL_* action. Since
+ * 4.2 the "open" token (the notification itself and its full-screen intent) stays valid
+ * while the call can ring, so the full-screen opening on a locked phone no longer spends
+ * the token the "Answer" button needs; "answer" and "decline" are used once and take all
+ * of the call's tokens with them.
+ *
+ * Notifications, tokens and PendingIntents are keyed by account and call id (4.2): two
+ * servers may use the same call number.
  *
  * Since 4.1 a push rings (or takes a ring away) only when its `mac` checks under one of
  * the call keys the app gave its servers (PROTOCOL §36; the Flutter side keeps a copy here
@@ -49,8 +56,11 @@ object IncomingCall {
     /** Intent extra on MainActivity: "open", "answer" or "decline". */
     const val EXTRA_ACTION = "magnup_call"
 
-    /** Intent extra: the per-call token made by [show]. */
+    /** Intent extra: the per-call, per-action token made by [show]. */
     private const val EXTRA_TOKEN = "magnup_call_token"
+
+    /** Intent extra: the account the notification was shown for. */
+    private const val EXTRA_ACCOUNT = "magnup_call_account"
     private const val PREFS = "magnup_call_tokens"
     private const val KEYS = "magnup_call_keys"
     private val ACTIONS = setOf("open", "answer", "decline")
@@ -96,7 +106,11 @@ object IncomingCall {
     /** How long the server lets a call ring. */
     private const val RING_MS = 45_000L
 
-    private fun notifId(callId: String): Int = 0x4300 + ((callId.toLongOrNull() ?: callId.hashCode().toLong()) and 0xFFFF).toInt()
+    /** The notification of `account`'s call `callId` (two servers may reuse a number). */
+    private fun notifId(account: String, callId: String): Int = 0x4300 + ("$account|$callId".hashCode() and 0xFFFF)
+
+    /** The preference key part for `account`'s call `callId`. */
+    private fun callKey(account: String, callId: String) = "$account|$callId"
 
     /** A push's fields; returns true when it was about a call. */
     fun handlePush(ctx: Context, data: Map<String, String?>): Boolean {
@@ -110,20 +124,12 @@ object IncomingCall {
             "call_end" -> {
                 val acc = accountFor(ctx, data)
                 val id = data["call_id"]
-                if (acc != null && id != null) {
-                    val owner = owner(ctx, id)
-                    if (owner == null || owner == acc) cancel(ctx, id)
-                }
+                // Only the notification shown for the same account goes.
+                if (acc != null && id != null) cancel(ctx, acc, id)
                 true
             }
             else -> false
         }
-    }
-
-    /** The account a shown call notification belongs to (null: not recorded). */
-    private fun owner(ctx: Context, callId: String): String? {
-        val v = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("o_$callId", null) ?: return null
-        return v.substringBeforeLast('|')
     }
 
     private fun ensureChannel(nm: NotificationManager, res: Context) {
@@ -156,11 +162,14 @@ object IncomingCall {
 
     private fun actionName(action: String) = "com.magnup.app.CALL_" + action.uppercase()
 
-    /** A fresh token for `callId`, valid while the call can ring (plus a margin). */
-    private fun newToken(ctx: Context, callId: String): String {
-        val b = ByteArray(16)
-        SecureRandom().nextBytes(b)
-        val token = b.joinToString("") { "%02x".format(it) }
+    private fun tokenKey(action: String, account: String, callId: String) = "t_$action|${callKey(account, callId)}"
+
+    /**
+     * Fresh tokens for `account`'s call `callId`, one per action, valid while the call can
+     * ring (plus a margin).
+     */
+    private fun newTokens(ctx: Context, account: String, callId: String): Map<String, String> {
+        val rnd = SecureRandom()
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val ed = prefs.edit()
@@ -169,52 +178,83 @@ object IncomingCall {
             val until = (v as? String)?.substringAfterLast('|', "")?.toLongOrNull() ?: 0L
             if (until < now) ed.remove(k)
         }
-        ed.putString("t_$callId", "$token|${now + RING_MS + 120_000L}").apply()
-        return token
+        val out = HashMap<String, String>()
+        for (action in ACTIONS) {
+            val b = ByteArray(16)
+            rnd.nextBytes(b)
+            val token = b.joinToString("") { "%02x".format(it) }
+            ed.putString(tokenKey(action, account, callId), "$token|${now + RING_MS + 120_000L}")
+            out[action] = token
+        }
+        ed.apply()
+        return out
     }
 
-    /** Is `token` the live token of `callId`? Used once: a match removes it. */
-    private fun takeToken(ctx: Context, callId: String, token: String?): Boolean {
+    /**
+     * Is `token` the live `action` token of `account`'s call `callId`? "open" may be used
+     * again while the call rings; "answer" and "decline" once, and they end the call's
+     * tokens (nothing more is done with a call that was answered or declined).
+     */
+    private fun takeToken(ctx: Context, action: String, account: String, callId: String, token: String?): Boolean {
         if (token.isNullOrEmpty()) return false
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val saved = prefs.getString("t_$callId", null) ?: return false
+        val saved = prefs.getString(tokenKey(action, account, callId), null) ?: return false
         val want = saved.substringBefore('|')
         val until = saved.substringAfterLast('|', "").toLongOrNull() ?: 0L
         val ok = MessageDigest.isEqual(want.toByteArray(), token.toByteArray()) && until >= System.currentTimeMillis()
-        if (ok) prefs.edit().remove("t_$callId").commit()
+        if (ok && action != "open") {
+            val ed = prefs.edit()
+            for (a in ACTIONS) ed.remove(tokenKey(a, account, callId))
+            ed.commit()
+        }
         return ok
     }
 
-    private fun intentFor(ctx: Context, action: String, data: Map<String, String?>, code: Int, token: String): PendingIntent {
+    private fun intentFor(ctx: Context, action: String, data: Map<String, String?>, code: Int, token: String, account: String): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java)
             .setAction(actionName(action))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ACTION, action)
             .putExtra(EXTRA_TOKEN, token)
+            .putExtra(EXTRA_ACCOUNT, account)
         for (k in FIELDS) i.putExtra("call_$k", data[k] ?: "")
         return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    fun show(ctx: Context, data: Map<String, String?>, account: String? = null) {
-        // Call ids are numbers; anything else is not a call this app can take.
-        val id = data["call_id"]?.takeIf { it.isNotEmpty() && it.length <= 18 && it.all(Char::isDigit) } ?: return
+    /**
+     * Whether an incoming call can ring here: "ok", "denied" (notifications are off for the
+     * app, or Android 13+ was not given the permission) or "channel" (the "Incoming calls"
+     * category was switched off in the system settings).
+     */
+    fun state(ctx: Context): String {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ) return "denied"
+        if (!nm.areNotificationsEnabled()) return "denied"
+        val ch = nm.getNotificationChannel(CHANNEL)
+        if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) return "channel"
+        return "ok"
+    }
+
+    /** Shows the incoming call notification; false when Android does not let it ring. */
+    fun show(ctx: Context, data: Map<String, String?>, account: String? = null): Boolean {
+        // Call ids are numbers; anything else is not a call this app can take.
+        val id = data["call_id"]?.takeIf { it.isNotEmpty() && it.length <= 18 && it.all(Char::isDigit) } ?: return false
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val res = AppLocale.context(ctx)
         ensureChannel(nm, res)
-        val nid = notifId(id)
+        val acc = account ?: ""
+        val nid = notifId(acc, id)
         val name = data["from_name"]?.takeIf { it.isNotBlank() } ?: data["from"]?.takeIf { it.isNotBlank() } ?: "Magnup"
         val video = data["video"] == "true" || data["video"] == "1"
-        val token = newToken(ctx, id)
-        if (account != null) {
-            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("o_$id", "$account|${System.currentTimeMillis() + RING_MS + 120_000L}").apply()
-        }
-        val open = intentFor(ctx, "open", data, nid * 4, token)
-        val answer = intentFor(ctx, "answer", data, nid * 4 + 1, token)
-        val decline = intentFor(ctx, "decline", data, nid * 4 + 2, token)
+        val tokens = newTokens(ctx, acc, id)
+        val open = intentFor(ctx, "open", data, nid * 4, tokens.getValue("open"), acc)
+        val answer = intentFor(ctx, "answer", data, nid * 4 + 1, tokens.getValue("answer"), acc)
+        val decline = intentFor(ctx, "decline", data, nid * 4 + 2, tokens.getValue("decline"), acc)
 
         fun base(): Notification.Builder = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_magnup)
@@ -257,28 +297,34 @@ object IncomingCall {
             try {
                 nm.notify(nid, n)
             } catch (_: Exception) {
+                return false
             }
         }
+        return state(ctx) == "ok"
     }
 
-    fun cancel(ctx: Context, callId: String) {
+    /** Takes away the notification of `account`'s call `callId` (null: shown without one). */
+    fun cancel(ctx: Context, account: String?, callId: String) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(notifId(callId))
+        nm.cancel(notifId(account ?: "", callId))
     }
 
     /**
-     * The call fields (and "action") of an intent made by [intentFor], or null. Intents
-     * from elsewhere (another app, a web page's intent: link) lack the call's live token
-     * and are ignored, so they cannot answer a call or show the app over the lock screen.
+     * The call fields (and "action", and "account": the account it was shown for) of an
+     * intent made by [intentFor], or null. Intents from elsewhere (another app, a web
+     * page's intent: link) lack the call's live token and are ignored, so they cannot
+     * answer a call or show the app over the lock screen.
      */
     fun fromIntent(ctx: Context, i: Intent?): HashMap<String, String>? {
         val action = i?.getStringExtra(EXTRA_ACTION) ?: return null
         if (action !in ACTIONS || i.action != actionName(action)) return null
         val callId = i.getStringExtra("call_call_id") ?: return null
         if (callId.isEmpty() || !callId.all(Char::isDigit)) return null
-        if (!takeToken(ctx, callId, i.getStringExtra(EXTRA_TOKEN))) return null
+        val account = i.getStringExtra(EXTRA_ACCOUNT) ?: ""
+        if (!takeToken(ctx, action, account, callId, i.getStringExtra(EXTRA_TOKEN))) return null
         val m = HashMap<String, String>()
         m["action"] = action
+        m["account"] = account
         for (k in FIELDS) m[k] = i.getStringExtra("call_$k") ?: ""
         return m
     }

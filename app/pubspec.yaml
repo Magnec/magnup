@@ -1,7 +1,7 @@
 name: magnup
 description: "Magnup: yazılı, sesli ve görüntülü sohbet."
 publish_to: "none"
-version: 4.1.0+30
+version: 4.2.0+31
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

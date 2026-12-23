@@ -305,7 +305,7 @@ class _PasskeysDialogState extends State<_PasskeysDialog> {
   Future<void> _add() async {
     final app = AppScope.of(context);
     final pass = TextEditingController();
-    final name = TextEditingController(text: plat.isWeb ? l10n.pkBrowser : l10n.pkAndroid);
+    final name = TextEditingController(text: plat.isWeb ? l10n.pkBrowser : (plat.isWindows ? l10n.pkWindows : l10n.pkAndroid));
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

@@ -15,6 +15,8 @@ pub(crate) mod later;
 pub mod push;
 #[path = "api_e2ee.rs"]
 pub mod e2ee;
+#[path = "api_e2ee_ch.rs"]
+pub(crate) mod e2ee_ch;
 #[path = "api_inbox.rs"]
 pub(crate) mod inbox;
 #[path = "api_events.rs"]
@@ -43,6 +45,12 @@ pub mod nearby;
 pub(crate) mod safety;
 #[path = "api_ptt.rs"]
 pub mod ptt;
+#[path = "api_channels.rs"]
+pub(crate) mod public_ch;
+#[path = "api_saved.rs"]
+mod saved;
+#[path = "api_media.rs"]
+mod media;
 use crate::db::{self, CachedQuery, Conv};
 use crate::hub::event;
 use crate::util::{self, now_ms};
@@ -338,6 +346,10 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "channel.list" => channel_list(app, conn),
         "channel.join" => channel_join(app, conn, p),
         "channel.part" => channel_part(app, conn, p),
+        // 4.2: public channels for everyone, hiding one, saved messages, the media tab.
+        "channel.hide" => public_ch::hide(app, conn, p),
+        _ if m.starts_with("saved.") => saved::handle(app, conn, m, p),
+        "media.list" => media::list(app, conn, p),
         "channel.topic" => channel_topic(app, conn, p),
         "channel.role" => channel_role(app, conn, p),
         "channel.kick" => channel_kick(app, conn, p, false),
@@ -372,6 +384,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         _ if m.starts_with("inbox.") => inbox::handle(app, conn, m, p),
         "conv.settings" | "conv.disappear" | "e2ee.repair" | "e2ee.resend" => privacy::handle(app, conn, m, p),
         "e2ee.setup" => e2ee::setup(app, conn, p).await,
+        _ if e2ee_ch::handles(m) => e2ee_ch::handle(app, conn, m, p),
         _ if m.starts_with("e2ee.") => e2ee::handle(app, conn, m, p),
         _ if m.starts_with("game.") => games_api::handle(app, conn, m, p),
         _ if m.starts_with("tourney.") => tourney_api::handle(app, conn, m, p),
@@ -405,7 +418,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "audit.list" => audit_list(app, conn, p),
         "account.update" => account_update(app, conn, p),
         _ if m.starts_with("account.") => account::handle(app, conn, m, p).await,
-        "push.register" | "push.unregister" => push::handle(app, conn, m, p),
+        "push.register" | "push.unregister" | "push.status" => push::handle(app, conn, m, p),
         "report.create" | "report.list" | "report.resolve" | "server.rules" | "server.rules.accept" | "server.safety" => {
             moderation::handle(app, conn, m, p)
         }
@@ -1190,6 +1203,7 @@ fn channel_state(c: &Connection, ch: &db::ChannelRow, me: &AuthUser) -> Result<p
             let (mode, roles) = perms::write_rule(c, ch.id)?;
             Some(proto::WriteRule { mode, roles })
         },
+        hidden: db::member_hidden(c, ch.id, me.id)?,
     })
 }
 
@@ -1197,6 +1211,8 @@ fn channel_state(c: &Connection, ch: &db::ChannelRow, me: &AuthUser) -> Result<p
 /// ([`handle_frame`]) and takes the database lock once per channel, so a member of many
 /// busy channels does not hold up everyone else while their state is gathered.
 fn ready_payload(app: &App, user: i64, session: Option<i64>) -> R {
+    // Public channels made or opened up while this person was away (4.2).
+    public_ch::catch_up(app, user)?;
     let (urow, chans) = {
         let c = app.db.lock().unwrap();
         let urow = db::user_by_id(&c, user)?.ok_or_else(|| ApiError::new(code::UNAUTHORIZED, tx!("error.account_not_found")))?;
@@ -1246,6 +1262,7 @@ fn ready_payload(app: &App, user: i64, session: Option<i64>) -> R {
         users.push(u.to_proto(&pu));
     }
     presence.push(presence_of(app, &c, user)?);
+    let stats = public_ch::stats(app, &c, channels.iter().filter(|st| st.channel.private).count())?;
     Ok(json!({
         "user": urow.to_proto(&pu),
         "server": app.info(),
@@ -1267,6 +1284,7 @@ fn ready_payload(app: &App, user: i64, session: Option<i64>) -> R {
         "stations": radio::stations_json(app),
         "privacy": {"calls": db::call_policy(&c, user)?},
         "voice_active": crate::voice::active_for(app, user, session),
+        "stats": stats,
     }))
 }
 
@@ -1526,6 +1544,7 @@ fn channel_join(app: &App, conn: &Conn, p: &Value) -> R {
     }
     let now = now_ms();
     let c = app.db.lock().unwrap();
+    let mut created = false;
     let (ch, fresh) = match db::channel_by_name(&c, name)? {
         Some(ch) => {
             if db::is_banned(&c, ch.id, me.id)? {
@@ -1538,6 +1557,8 @@ fn channel_join(app: &App, conn: &Conn, p: &Value) -> R {
             if fresh {
                 db::add_member(&c, ch.id, me.id, "member", now)?;
             }
+            // Joined by hand: a public channel left earlier is automatic again (4.2).
+            db::set_optout(&c, ch.id, me.id, false)?;
             (ch, fresh)
         }
         None => {
@@ -1562,6 +1583,7 @@ fn channel_join(app: &App, conn: &Conn, p: &Value) -> R {
                 perms::set_write_rule(&c, id, mode, &roles)?;
             }
             crate::audit::log(&c, me.id, "channel.create", Some(name), json!({"kind": kind, "private": p.get("private")}))?;
+            created = true;
             (db::channel_by_id(&c, id)?.expect("just inserted"), true)
         }
     };
@@ -1595,6 +1617,10 @@ fn channel_join(app: &App, conn: &Conn, p: &Value) -> R {
             }
         }
     }
+    // 4.2: a new public channel is in everyone's list (docs/OZELLIKLER-4-2.md).
+    if created {
+        public_ch::on_created(app, &c, &ch, me.id)?;
+    }
     let state = if fresh { channel_state(&c, &ch, &me)? } else { state };
     drop(c);
     if fresh {
@@ -1611,6 +1637,7 @@ fn channel_part(app: &App, conn: &Conn, p: &Value) -> R {
     if !db::remove_member(&c, ch.id, me.id)? {
         return Err(ApiError::new(code::NOT_MEMBER, tx!("error.not_in_channel", channel = ch.name)));
     }
+    public_ch::left(&c, &ch, me.id)?;
     let rest = db::member_ids(&c, ch.id)?;
     drop(c);
     crate::voice::leave_room(app, &ch.name, me.id);
@@ -1676,6 +1703,7 @@ fn channel_kick(app: &App, conn: &Conn, p: &Value, ban: bool) -> R {
     }
     crate::audit::log(&c, me.id, if ban { "ban" } else { "kick" }, Some(&target.username), json!({"channel": ch.name, "reason": reason}))?;
     let was_member = db::remove_member(&c, ch.id, target.id)?;
+    public_ch::left(&c, &ch, target.id)?;
     if !was_member && !ban {
         return Err(ApiError::new(code::NOT_MEMBER, tx!("error.user_not_in_channel", user = target.username, channel = ch.name)));
     }
@@ -1757,6 +1785,7 @@ pub fn post_from_server_extra(app: &App, user: i64, channel: i64, text: &str, ex
     let c = app.db.lock().unwrap();
     let conv = Conv::Channel(channel);
     let now = now_ms();
+    e2ee_ch::plain_refused(&c, conv, extra)?;
     match db::membership(&c, channel, user)? {
         None => return Err(ApiError::new(code::NOT_MEMBER, tx!("error.webhook_channel_gone"))),
         // A moderator's mute holds for a webhook too.
@@ -1782,6 +1811,7 @@ pub fn post_system_channel(app: &App, channel: i64, text: &str, extra: Option<&V
     let c = app.db.lock().unwrap();
     let sys = later::system_account(&c)?;
     let conv = Conv::Channel(channel);
+    e2ee_ch::plain_refused(&c, conv, extra)?;
     let now = now_ms();
     let id = db::insert_message_extra(&c, conv, sys, text, None, None, extra, now)?;
     privacy::on_insert(&c, conv, id, now)?;
@@ -1892,9 +1922,26 @@ pub(crate) fn send_message_ext(app: &App, me: &AuthUser, p: &Value, skip: Option
     moderation::check_verification(app, &c, me.id)?;
     let mut extra = serde_json::Map::new();
     let mut text = text.to_string();
-    if let Some(e) = e2ee {
+    // An end-to-end encrypted channel (4.2, PROTOCOL §39) takes only `e2ee` with `v: 3`:
+    // no plain text (older apps are told to update), nothing the server would have to read.
+    let enc_ch = e2ee_ch::of(&c, conv)?;
+    if let Some(info) = &enc_ch {
+        let Some(e) = e2ee.as_ref().filter(|e| e.get("v").and_then(Value::as_i64) == Some(3)) else {
+            return Err(ApiError::new(code::FORBIDDEN, tx!("error.e2ee_channel_plain")));
+        };
+        if p.get("poll").is_some() || p.get("forward").is_some() || p.get("voice").is_some() || rich.is_some() || add.is_some() {
+            return Err(bad(tx!("error.e2ee_channel_feature")));
+        }
+        let payload = e2ee_ch::check_payload(e, info)?;
+        e2ee_ch::check_device(&c, me.id, payload["d"].as_str().unwrap_or(""))?;
+        extra.insert("e2ee_ch".into(), payload);
+        text.clear();
+    } else if let Some(e) = e2ee {
         // End-to-end encrypted (karar 0043): only in private chats, and the server keeps
         // no readable text.
+        if e.get("v").and_then(Value::as_i64) == Some(3) {
+            return Err(bad(tx!("error.e2ee_channel_not")));
+        }
         if !matches!(conv, Conv::Dm(_)) {
             return Err(bad(tx!("error.e2ee_private_only")));
         }
@@ -2005,7 +2052,7 @@ pub(crate) fn send_message_ext(app: &App, me: &AuthUser, p: &Value, skip: Option
         if !can_see(&c, me, src.conv)? {
             return Err(ApiError::new(code::NOT_FOUND, tx!("error.no_such_message")));
         }
-        if src.extra.as_ref().is_some_and(|x| x.get("e2ee").is_some()) {
+        if db::is_encrypted(src.extra.as_ref()) {
             // The server cannot read it; the app copies the text instead.
             return Err(bad(tx!("error.e2ee_no_forward")));
         }
@@ -2172,6 +2219,19 @@ fn msg_vote(app: &App, conn: &Conn, p: &Value) -> R {
     Ok(json!({ "poll": view_for(me.id) }))
 }
 
+/// A plain-text edit (`msg.edit` without `e2ee`): never of an encrypted message, and never
+/// in an end-to-end encrypted channel, where a message from before encryption was turned
+/// on would otherwise take new plain text the members think is protected (4.2, §39).
+fn plain_edit_allowed(c: &Connection, m: &db::MessageRow) -> Result<(), ApiError> {
+    if db::is_encrypted(m.extra.as_ref()) {
+        return Err(bad(tx!("error.e2ee_edit")));
+    }
+    if e2ee_ch::of(c, m.conv)?.is_some() {
+        return Err(ApiError::new(code::FORBIDDEN, tx!("error.e2ee_channel_edit_plain")));
+    }
+    Ok(())
+}
+
 fn msg_edit(app: &App, conn: &Conn, p: &Value) -> R {
     if let Some(e) = p.get("e2ee").filter(|v| !v.is_null()) {
         return e2ee::edit(app, conn, i(p, "id")?, e);
@@ -2185,6 +2245,7 @@ fn msg_edit(app: &App, conn: &Conn, p: &Value) -> R {
             if m.from_id != me.id || m.deleted {
                 return Err(ApiError::new(code::FORBIDDEN, tx!("error.edit_own_only")));
             }
+            plain_edit_allowed(&c, &m)?;
             let get = |k: &str| p.get(k).or_else(|| p.get("extra").and_then(|x| x.get(k))).is_some_and(|v| !v.is_null());
             let embeds = get("embeds").then_some(rich.0);
             let comps = get("components").then_some(rich.1);
@@ -2206,9 +2267,7 @@ fn msg_edit(app: &App, conn: &Conn, p: &Value) -> R {
     if !can_see(&c, &me, m.conv)? {
         return Err(ApiError::new(code::NOT_MEMBER, tx!("error.not_in_conversation")));
     }
-    if m.extra.as_ref().is_some_and(|x| x.get("e2ee").is_some()) {
-        return Err(bad(tx!("error.e2ee_edit")));
-    }
+    plain_edit_allowed(&c, &m)?;
     db::edit_message(&c, id, text, now)?;
     broadcast_conv(app, &c, m.conv, None, |t| event("message.edited", json!({"id": id, "target": t, "text": text, "edited": now})))?;
     Ok(json!({}))
@@ -2330,11 +2389,17 @@ fn msg_history(app: &App, conn: &Conn, p: &Value) -> R {
     let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, 100) as u32;
     let c = app.db.lock().unwrap();
     let Some(conv) = resolve(&c, &me, target, false)? else { return Ok(json!({ "messages": [] })) };
+    // An encrypted channel's member cannot read what was sent before they joined: those
+    // lines are left out rather than shown as a page of locks (PROTOCOL §39).
+    let hide = match conv {
+        Conv::Channel(ch) if e2ee_ch::of(&c, conv)?.is_some() => e2ee_ch::joined(&c, ch, me.id)?,
+        _ => 0,
+    };
     if let Some(root) = p.get("thread").and_then(Value::as_i64) {
         let root_row = db::message_by_id(&c, root)?
             .filter(|m| m.conv == conv && m.thread.is_none())
             .ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_thread")))?;
-        let rows = db::thread_history(&c, root, before, limit)?;
+        let rows = db::thread_history(&c, root, before, limit, hide)?;
         let name = target_for(&c, conv, me.id)?;
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {
@@ -2342,7 +2407,7 @@ fn msg_history(app: &App, conn: &Conn, p: &Value) -> R {
         }
         return Ok(json!({ "root": message_proto_in(app, &c, &root_row, me.id, name)?, "messages": out }));
     }
-    let rows = db::history(&c, conv, before, limit)?;
+    let rows = db::history(&c, conv, before, limit, hide)?;
     let name = target_for(&c, conv, me.id)?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {

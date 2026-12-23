@@ -87,6 +87,12 @@ class _MagnupAppState extends State<MagnupApp> with WidgetsBindingObserver {
     if (s != AppLifecycleState.inactive) state.setVisible(s == AppLifecycleState.resumed);
   }
 
+  /// 4.2: the theme may follow the system's light/dark mode.
+  @override
+  void didChangePlatformBrightness() {
+    state.setSystemBrightness(WidgetsBinding.instance.platformDispatcher.platformBrightness);
+  }
+
   int _themeSeen = 0;
 
   /// Repaints every widget (including const ones) after a theme change, keeping their state.
@@ -139,8 +145,12 @@ class _MagnupAppState extends State<MagnupApp> with WidgetsBindingObserver {
                 _repaintSoon();
                 WidgetsBinding.instance.addPostFrameCallback((_) => state.localeApplied());
               }
+              // The app's text size multiplies the system's (accessibility settings stay
+              // in force), within limits the layouts were checked with.
+              final mq = MediaQuery.of(context);
+              final scale = (mq.textScaler.scale(16) / 16 * state.textScale).clamp(AppState.minTextScale, 2.0);
               return MediaQuery(
-              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(state.textScale)),
+              data: mq.copyWith(textScaler: TextScaler.linear(scale)),
               // Toasts sit above the Navigator, so they get their own Overlay
               // (tooltips and menus inside them need one).
               child: _RootOverlay(
@@ -160,6 +170,7 @@ class _MagnupAppState extends State<MagnupApp> with WidgetsBindingObserver {
                   const ToastLayer(),
                   const GameAlertLayer(),
                   const CallLayer(),
+                  const PipLayer(),
                 ]),
                 ),
               ),
