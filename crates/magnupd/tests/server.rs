@@ -6965,7 +6965,16 @@ async fn register_mail_arrives_after_disconnect_and_greylisting() {
     let got = mails_to(&mails, "yeni@test.dev", 1).await;
     let code = s.app.mailer().last_code("yeni@test.dev").unwrap();
     assert!(got[0].contains(&code), "the mail carries the code: {}", got[0]);
-    assert!(s.app.mailer().status.lock().unwrap().as_ref().unwrap().ok);
+    // The sink has the mail before the sender has read the final reply and set its status.
+    let mut ok = None;
+    for _ in 0..100 {
+        ok = s.app.mailer().status.lock().unwrap().as_ref().map(|st| st.ok);
+        if ok.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(ok, Some(true), "the mailer reports the delivery");
 
     // Greylisting: the first try is refused, the next one goes through.
     let (port, mails) = smtp_sink(1, Duration::ZERO).await;
