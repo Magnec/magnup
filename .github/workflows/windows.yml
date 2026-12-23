@@ -78,6 +78,10 @@ jobs:
           flutter --version
           flutter pub get
           flutter build windows --release
+      - name: Show the install step on failure
+        if: failure()
+        working-directory: app/build/windows/x64
+        run: cmake -DBUILD_TYPE=Release -P cmake_install.cmake
 
       - name: Check the bundle
         shell: pwsh
