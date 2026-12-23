@@ -119,7 +119,8 @@ endif()
 # `flutter build windows` (.github/workflows/windows.yml), goes next to magnup.exe; the
 # app loads it from there (lib/core/native.dart). MAGNUP_FFI_DLL (environment) may point
 # at it; otherwise the workspace's target folder is used.
-set(MAGNUP_FFI_DLL "$ENV{MAGNUP_FFI_DLL}")
+# Windows paths come with backslashes, which CMake would read as escapes.
+file(TO_CMAKE_PATH "$ENV{MAGNUP_FFI_DLL}" MAGNUP_FFI_DLL)
 if(NOT MAGNUP_FFI_DLL)
   foreach(candidate
       "${CMAKE_CURRENT_SOURCE_DIR}/../../target/x86_64-pc-windows-msvc/release/magnup_ffi.dll"
