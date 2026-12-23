@@ -78,6 +78,13 @@ target_compile_features(firebase_core_plugin PRIVATE cxx_std_17)
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# webview_all_windows still builds with the old /await coroutines; MSVC 14.5x turns
+# their deprecation into an error (STL1011) unless this is defined.
+if(TARGET webview_all_windows_plugin)
+  target_compile_definitions(webview_all_windows_plugin PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
