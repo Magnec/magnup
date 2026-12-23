@@ -15,6 +15,8 @@ name: Windows (Microsoft Store)
 on:
   push:
     tags: ['v*']
+    # Test builds: pushing a branch named ci/windows* makes a test package.
+    branches: ['ci/windows*']
   workflow_dispatch:
 
 permissions:
