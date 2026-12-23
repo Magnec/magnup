@@ -1,7 +1,10 @@
-// "Kaydedilenler": bookmarked messages, stored on this computer (karar 0030).
+// "Kaydedilenler": bookmarked messages (karar 0030). Since 4.2 those of Magnup accounts
+// are kept on their servers too, so every device shows them; encrypted private messages
+// and IRC messages stay on the device (docs/OZELLIKLER-4-2.md).
 
 import 'package:flutter/material.dart';
 
+import '../core/app_state.dart';
 import '../core/models.dart';
 import 'messages.dart';
 import 'scope.dart';
@@ -47,11 +50,37 @@ class _SavedDialogState extends State<_SavedDialog> {
             ]),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 4),
             child: Text(
               l10n.savedHelp,
               style: TextStyle(color: MagnupColors.muted, fontSize: 13),
             ),
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsetsDirectional.fromSTEB(22, 0, 16, 0),
+            dense: true,
+            value: app.savedSync,
+            title: Text(l10n.savedSyncTitle),
+            subtitle: Text(app.savedSync ? l10n.savedSyncOn : l10n.savedSyncOff, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
+            onChanged: (on) async {
+              if (on) {
+                await app.setSavedSync(true);
+                return;
+              }
+              final clear = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.savedSyncOffTitle),
+                  content: Text(l10n.savedSyncOffBody),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.savedSyncKeep)),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.savedSyncClear)),
+                  ],
+                ),
+              );
+              if (clear != null) await app.setSavedSync(false, clearServer: clear);
+            },
           ),
           if (app.saved.isNotEmpty)
             Padding(
@@ -106,7 +135,7 @@ class _SavedTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final m = message;
-    final exists = app.sessions.containsKey(m.accountId);
+    final exists = app.sessions.containsKey(m.accountId) && m.buffer.isNotEmpty;
     return InkWell(
       onTap: exists
           ? () {
@@ -134,7 +163,20 @@ class _SavedTile extends StatelessWidget {
                 ),
               ]),
               const SizedBox(height: 3),
-              Text(m.text, style: const TextStyle(fontSize: 14.5, height: 1.4)),
+              if (m.gone)
+                Text(m.text.isEmpty ? l10n.savedGone : '${m.text}\n${l10n.savedGone}',
+                    style: TextStyle(fontSize: 14.5, height: 1.4, fontStyle: FontStyle.italic, color: MagnupColors.muted))
+              else
+                Text(m.text, style: const TextStyle(fontSize: 14.5, height: 1.4)),
+              if (m.deviceOnly && (app.sessions[m.accountId]?.isMagnup ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Row(children: [
+                    Icon(Icons.smartphone_rounded, size: 13, color: MagnupColors.muted),
+                    const SizedBox(width: 4),
+                    Text(l10n.savedDeviceOnly, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted)),
+                  ]),
+                ),
             ]),
           ),
           IconButton(

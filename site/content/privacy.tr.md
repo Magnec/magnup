@@ -47,7 +47,11 @@ verilere erişemez.
   kaydedilmez.
 - **Uçtan uca şifreleme:** şifrelemeyi açtıysan açık anahtarların, özel anahtarının kurtarma
   şifrenle kilitlenmiş kopyası ve (açtıysan) şifreli geçmiş yedeğin. Sunucu kurtarma şifreni
-  görmez; kopyayı ve yedeği açamaz.
+  görmez; kopyayı ve yedeği açamaz. Şifreli kapalı kanallarda üyelerin cihazlarına giden kanal
+  anahtarları da şifreli olarak, cihaz alana kadar sunucuda bekler; sunucu bunları açamaz.
+- **Kaydedilenler ve kanal tercihleri:** kaydettiğin mesajların numaraları (mesajın kopyası değil;
+  şifreli mesajlar hiç gitmez) ve gizlediğin kanallar, bütün cihazlarında aynı görünsün diye
+  sunucuda saklanır.
 - **Yakındakiler:** internetsiz mesajlaşma için cihazının yakındakiler anahtarına sunucunun
   verdiği 30 günlük sertifika. İnternetsiz iletilen mesajlar telefonlar arasında taşınır.
 - **IRC'de profil resmi:** "IRC ağlarında da paylaş" açıksa profil resmin resmi sunucuda saklanır;
@@ -72,8 +76,11 @@ saklamaz; bildirim adresleri yalnızca hız sınırı için kısa süre bellekte
 Bağlantılar her zaman şifrelidir: sohbet ve dosyalar TLS 1.3, ses ve görüntü DTLS-SRTP. İki taraf da
 uçtan uca şifrelemeyi açtıysa **özel mesajların metni, dosyaları, resimleri ve sesli mesajları**
 gönderenin cihazında şifrelenir ve sunucu tarafından okunamaz ([ayrıntılar](/encryption)).
-**Uçtan uca şifreli olmayanlar:** kanal mesajları, tepkiler, okundu bilgisi, kimin kime ne zaman
-yazdığı ve sesli/görüntülü görüşmeler (sunucu bunları kaydetmeden aktarır). Bunlar sunucuda
+Kapalı kanallarda kanal yöneticisi uçtan uca şifrelemeyi açabilir; o kanalın mesajları ve dosyaları
+da aynı şekilde korunur. **Uçtan uca şifreli olmayanlar:** herkese açık kanalların ve şifreleme
+açılmamış kanalların mesajları, tepkiler, okundu bilgisi, kimin kime ne zaman yazdığı, kanal üyelikleri
+ve sesli/görüntülü görüşmeler (sunucu bunları kaydetmeden aktarır). Görüşme sırasında bağlantı
+kalitesi (gecikme, kayıp) yalnız göstermek için ölçülür ve saklanmaz. Bunlar sunucuda
 uçtan uca şifrelenmeden işlenir; sunucuyu işletenler teknik olarak erişebilir.
 
 ## Neden işliyoruz, hukuki sebebi ne?

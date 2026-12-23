@@ -15,6 +15,7 @@ import 'channel_list_dialog.dart';
 import 'chat_view.dart';
 import 'member_list.dart';
 import 'scope.dart';
+import 'whats_new.dart';
 import 'server_tour.dart';
 import 'search_panel.dart';
 import 'thread_panel.dart';
@@ -68,11 +69,23 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  bool _whatsNewChecked = false;
+
+  /// After an update, once: "What's new" (4.2).
+  void _maybeWhatsNew(AppState app) {
+    if (_whatsNewChecked || app.version.isEmpty || app.showOnboarding || _tourOpen) return;
+    _whatsNewChecked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) maybeShowWhatsNew(context, app);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     _maybeOpenChannelList(context);
     _maybeOpenTour(app);
+    _maybeWhatsNew(app);
     if (app.sessions.isEmpty) return const _Welcome();
 
     // Ctrl+K anywhere on the main screen opens the quick switcher.

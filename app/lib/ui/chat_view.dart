@@ -11,6 +11,8 @@ import '../core/plat/plat.dart' as plat;
 import 'channel_settings_dialog.dart';
 import 'channel_list_dialog.dart';
 import 'command_menu.dart';
+import 'conn_banner.dart';
+import 'media_tab.dart';
 import 'server_dialog.dart';
 import 'irc_text.dart';
 import 'member_menu.dart';
@@ -150,6 +152,7 @@ class _ChatViewState extends State<ChatView> {
                         style: TextStyle(fontSize: phone ? 16.5 : 18, fontWeight: FontWeight.w700)),
                   ),
                   if (s.isMagnup && !b.isChannel && !b.isServer) E2eeLock(session: s, buffer: b),
+                  if (s.isMagnup && b.isChannel && b.e2eeChannel != null) E2eeChannelLock(session: s, buffer: b),
                   if (s.isMagnup && !b.isServer && b.disappear > 0) DisappearChip(session: s, buffer: b),
                 ]),
                 if (!phone || b.voiceRoom || !b.isChannel)
@@ -238,6 +241,11 @@ class _ChatViewState extends State<ChatView> {
               ),
               onSelected: (v) async {
                 switch (v) {
+                  case 'media':
+                    showMediaTab(context, s.info.id, b.name);
+                  case 'hide':
+                    final err = await app.setChannelHidden(s.info.id, b.name, !b.hidden);
+                    if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
                   case 'pinned':
                     final w = MediaQuery.sizeOf(context).width;
                     showPinnedMessages(context, s.info.id, b.name, Offset(w - 8, 56));
@@ -251,6 +259,8 @@ class _ChatViewState extends State<ChatView> {
                     showDisappearPicker(context, s, b);
                   case 'purge':
                     showPurgeDialog(context, s, b);
+                  case 'e2ee_on':
+                    showChannelE2eeEnable(context, s, b);
                   case 'whois':
                     app.whois(s.info.id, b.name);
                     showWhoisDialog(context, s.info.id, b.name);
@@ -330,6 +340,25 @@ class _ChatViewState extends State<ChatView> {
                   ),
                   const PopupMenuDivider(),
                 ],
+                if (s.isMagnup && !b.isServer && app.hasMediaTab(s))
+                  PopupMenuItem(
+                    value: 'media',
+                    child: Row(children: [const Icon(Icons.perm_media_outlined, size: 18), const SizedBox(width: 10), Text(l10n.mediaTitle)]),
+                  ),
+                if (s.isMagnup && b.isChannel && b.joined && app.canHideChannels(s))
+                  PopupMenuItem(
+                    value: 'hide',
+                    child: Row(children: [
+                      Icon(b.hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
+                      const SizedBox(width: 10),
+                      Text(b.hidden ? l10n.sideUnhideChannel : l10n.sideHideChannel),
+                    ]),
+                  ),
+                if (canEnableChannelE2ee(s, b))
+                  PopupMenuItem(
+                    value: 'e2ee_on',
+                    child: Row(children: [const Icon(Icons.lock_outline_rounded, size: 18), const SizedBox(width: 10), Text(l10n.e2eeChTurnOn)]),
+                  ),
                 if (b.isChannel && b.joined) ...[
                   PopupMenuItem(value: 'settings', child: Text(l10n.sideChannelSettings)),
                   PopupMenuItem(value: 'bans', child: Text(s.isMagnup ? l10n.chvBanned : l10n.chsTabBans)),
@@ -366,6 +395,8 @@ class _ChatViewState extends State<ChatView> {
           ]),
         ),
         Divider(height: 1, color: MagnupColors.border),
+        // 4.2: the connection state is always in sight.
+        ConnBanner(session: s),
         if (showBanner)
           _TopicBanner(text: topic, onClose: () => setState(() => _hiddenBanners[key] = b.topic)),
         if (_searching)
@@ -379,7 +410,7 @@ class _ChatViewState extends State<ChatView> {
                 isDense: true,
                 prefixIcon: const Icon(Icons.search, size: 20),
                 hintText: l10n.chvSearchHint,
-                suffixIcon: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: _toggleSearch),
+                suffixIcon: IconButton(tooltip: l10n.commonClose, icon: const Icon(Icons.close, size: 18), onPressed: _toggleSearch),
               ),
             ),
           ),
@@ -540,12 +571,14 @@ class _ChatViewState extends State<ChatView> {
           onCancelEdit: () => setState(() => _editing = null),
           uploading: app.uploading > 0,
           plusItems: [
-            if (s.isMagnup && !b.isServer && (!b.isChannel || s.can(P.polls, b))) (Icons.poll_outlined, l10n.pollTitle, () => showPollDialog(context, s, b)),
+            // Polls and scheduled messages would be plain text on the server: not in an
+            // encrypted channel (4.2).
+            if (s.isMagnup && !b.isServer && b.e2eeChannel == null && (!b.isChannel || s.can(P.polls, b))) (Icons.poll_outlined, l10n.pollTitle, () => showPollDialog(context, s, b)),
             if (s.isMagnup && b.isChannel && b.kind == 'forum') (Icons.post_add_outlined, l10n.forumNewPost, () => showForumPostDialog(context, s, b, b.tags)),
             if (s.isMagnup && s.scheduled.any((x) => (x['target'] as String).toLowerCase() == targetOf(b).toLowerCase()))
               (Icons.event_note_outlined, l10n.laterListTitle, () => showScheduledDialog(context, s.info.id, target: targetOf(b))),
           ],
-          onSchedule: s.isMagnup && !b.isServer ? (text) => scheduleMessage(context, s, b, text) : null,
+          onSchedule: s.isMagnup && !b.isServer && b.e2eeChannel == null ? (text) => scheduleMessage(context, s, b, text) : null,
           onTemplate: s.isMagnup && !b.isServer ? () => showTemplatePicker(context, s.info.id) : null,
           onVoice: s.isMagnup && !b.isServer && (!b.isChannel || s.can(P.voiceMessages, b))
               ? (rec) async {
@@ -1053,7 +1086,7 @@ class _ComposerState extends State<_Composer> {
           Icon(icon, size: 17, color: MagnupColors.accent),
           const SizedBox(width: 8),
           Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: MagnupColors.muted))),
-          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.close, size: 16), onPressed: onClose),
+          IconButton(tooltip: l10n.commonClose, visualDensity: VisualDensity.compact, icon: const Icon(Icons.close, size: 16), onPressed: onClose),
         ]),
       );
 

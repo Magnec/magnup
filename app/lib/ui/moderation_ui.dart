@@ -20,9 +20,12 @@ Map<String, String> get reportReasons => {
 };
 
 /// Report a message (`messageId`) or a person (`user`) to the server's moderators.
-Future<void> showReportDialog(BuildContext context, String accountId, {int? messageId, String? user, String? excerpt}) async {
+/// `encrypted`: the server cannot read the message; its decrypted text goes to the
+/// moderators only if the reporter ticks it (4.2).
+Future<void> showReportDialog(BuildContext context, String accountId, {int? messageId, String? user, String? excerpt, bool encrypted = false}) async {
   final app = AppScope.of(context);
   var reason = 'spam';
+  var share = false;
   final note = TextEditingController();
   final ok = await showDialog<bool>(
     context: context,
@@ -53,6 +56,14 @@ Future<void> showReportDialog(BuildContext context, String accountId, {int? mess
                   onChanged: (v) => set(() => reason = v ?? 'spam'),
                   title: Text(e.value),
                 ),
+              if (encrypted && excerpt != null && excerpt.isNotEmpty)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: share,
+                  onChanged: (v) => set(() => share = v ?? false),
+                  title: Text(l10n.repShareText),
+                ),
               TextField(controller: note, maxLines: 3, maxLength: 1000, decoration: InputDecoration(hintText: l10n.repNote)),
             ]),
           ),
@@ -72,6 +83,7 @@ Future<void> showReportDialog(BuildContext context, String accountId, {int? mess
     if (user != null && messageId == null) 'user': user,
     'reason': reason,
     if (text.isNotEmpty) 'note': text,
+    if (encrypted && share && excerpt != null && excerpt.isNotEmpty) 'excerpt': excerpt,
   });
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.ok ? l10n.repSent : r.message)));

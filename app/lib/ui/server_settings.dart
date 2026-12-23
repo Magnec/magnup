@@ -53,7 +53,7 @@ class _ServerSettings extends StatelessWidget {
                 Icon(Icons.tune_rounded, color: MagnupColors.muted),
                 const SizedBox(width: 10),
                 Expanded(child: Text(l10n.ssTitle(s.info.name), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
               ]),
             ),
             TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [for (final t in tabs) Tab(text: t.$2)]),

@@ -8,6 +8,7 @@ bırakıldı.
 İçindekiler: [Proje sahibinin yapacakları](#proje-sahibinin-yapacaklari) ·
 [Derleme (CI)](#derleme-ci) · [Partner Center'a yükleme](#partner-centera-yukleme) ·
 [Uygulamanın davranışı](#uygulamanin-davranisi) · [Bildirimler (WNS)](#bildirimler-wns) ·
+[Passkey (Windows Hello)](#passkey-windows-hello) ·
 [Sınırlamalar](#sinirlamalar) · [Yalnız Windows'ta denenebilecekler](#yalniz-windowsta-denenebilecekler) ·
 [Dosyalar](#dosyalar)
 
@@ -182,14 +183,42 @@ Magnup sunucusu ──{token: kanal, kind: wns, lang, server…}──► push.m
   yönlendirme izlenmez, kanal başına FCM'deki sınırlar geçerli (5 saniyede bir uyandırma,
   dakikada 20 arama iletisi), WNS erişim anahtarı önbellekte tutulur, 401'de yenilenir.
 
+## Passkey (Windows Hello)
+
+4.2'den (karar 0061 D.8) Windows uygulamasında passkey ile giriş ve passkey ekleme var, Android ve
+web'deki gibi. Sunucu ve protokol aynı (PROTOCOL §27.4).
+
+- **Nerede:** giriş ekranında "Passkey ile giriş yap" (kullanıcı adı boşsa Windows bu sunucu için
+  kayıtlı passkey'leri listeler; iki adımlı girişte kodun yerine de), Hesabım → Passkey'ler →
+  "Passkey ekle" (önce parola, iki adımlı giriş açıksa kod). Önerilen ad "Windows bilgisayar".
+- **Ne açılır:** Windows'un kendi penceresi: Windows Hello (yüz, parmak izi, PIN), bir güvenlik
+  anahtarı (USB/NFC, FIDO2) ya da telefonla (Windows 11'de QR). Kullanıcı doğrulaması her zaman
+  istenir.
+- **Nasıl:** C++ çalıştırıcısındaki `runner/passkeys_win.*`, `magnup/passkeys` kanalında.
+  `webauthn.dll` çalışma anında yüklenir (`LoadLibraryExW`, yalnız System32); yoksa (Windows 10
+  1903 öncesi) `available` 0 döner ve uygulama passkey düğmelerini göstermez, Hesabım "bu cihazda
+  passkey eklenemiyor" der. Arayüz sürümü `WebAuthNGetApiVersionNumber` ile okunur: sürüm 3 ve
+  üstünde "mümkünse bulunabilir (resident) anahtar" (`bPreferResidentKey`), altında sunucu
+  istemedikçe istenmez. Windows çağrıları kullanıcı bitirene kadar bekler; bu yüzden ayrı bir
+  iş parçacığında (COM STA, tarayıcıların yaptığı gibi) çalışır, sonuç pencereye mesajla döner.
+  Aynı anda tek istek ("busy").
+- **Alan adı kuralı (güvenlik):** Windows, bir masaüstü uygulamasının hangi alan adı için passkey
+  istediğini denetlemez. Kuralı uygulama uygular (`app/lib/core/passkey.dart`
+  `bindPasskeyOptions`): sunucunun gönderdiği `rpId`/`rp.id` bağlı sunucunun adı ya da üst alan
+  adı olmalı, değilse istek Windows'a hiç gitmez. Böylece bir sunucu başka bir sunucunun passkey'ini
+  isteyip girişi oraya aktaramaz.
+- **İstemci verisi:** Dart tarafı `clientDataJSON`'u tarayıcının yazdığı gibi kurar
+  (`{"type","challenge","origin","crossOrigin":false}`); köken bağlanılan adrestir
+  (`https://chat.ornek.org`, varsa portuyla), sunucudan gelen bir değer değil. Sunucu
+  (webauthn-rs) onu kendi genel adresiyle karşılaştırır; uygulamada yazılan adres sunucunun genel
+  adresinden farklıysa (ör. başka bir ad ya da port) passkey doğrulanmaz; web uygulamasındaki
+  kuralla aynı.
+- Linux masaüstünde passkey yok (değişmedi).
+
 ## Sınırlamalar
 
 - **Yakındakiler** (Bluetooth, Wi-Fi Direct) yok: Android'e özel.
-- **Passkey** yok: Windows Hello ile WebAuthn (`webauthn.dll`) teknik olarak mümkün ama
-  yerel bir C++ köprüsü ve uygulamanın yalnız bağlı sunucunun alan adı için passkey
-  kullanmasını sağlayan denetim (Android'deki gibi) gerekir; sonraki bir turda. Şimdilik
-  parola ve iki adımlı giriş; Windows'ta passkey ile giriş düğmesi görünmez, passkey
-  ekleme yeri "bu cihazda desteklenmiyor" der.
+- **Passkey** Windows 10 sürüm 1903 ve sonrasında (yukarıda). Daha eskide düğmeler görünmez.
 - **QR tarama** (güvenlik numarası) yok; numara elle karşılaştırılır.
 - **Telsizde genel kısayol** yok: pencere arkadayken bas-konuş tuşu (Linux'taki X11/portal
   yolu) Windows'ta yapılmadı; pencere öndeyken çalışır.
@@ -224,13 +253,23 @@ Bu tur Linux'ta yazıldı; şunlar CI'da ve gerçek bir Windows'ta denenmeli:
 - [ ] Uygulama kapalıyken arama toast'ı çalıyor; Yanıtla aramayı açıyor, Reddet pencere
       açmadan reddediyor; arayan kapatınca toast kalkıyor (`X-WNS-Match` ile silme).
 - [ ] WACK (Windows App Certification Kit) paketi geçiriyor.
+- [ ] Passkey: `runner/passkeys_win.cpp` CI'da derleniyor (`<webauthn.h>`, Windows SDK).
+- [ ] Hesabım → Passkey'ler → "Passkey ekle": Windows Hello penceresi açılıyor, passkey
+      ekleniyor (listede "Windows bilgisayar"); aynı passkey ikinci kez "zaten var" diyor.
+- [ ] Kullanıcı adı yazıp passkey ile giriş; kullanıcı adı boşken giriş (Windows listeden
+      seçtiriyor); iki adımlı girişte kodun yerine passkey.
+- [ ] Pencereyi iptal etmek sessizce dönüyor (hata yazmıyor).
+- [ ] Bir güvenlik anahtarıyla (FIDO2, PIN'li) ekleme ve giriş.
+- [ ] Portlu genel adresli bir sunucuda (`https://…:8443`) ekleme ve giriş.
 
 ## Dosyalar
 
 - Uygulama: `app/windows/` (çalıştırıcı: `runner/windows_shell.*` tepsi/bağlantılar/kanal,
-  `runner/winrt_bridge.*` WNS ve başlangıç görevi, `runner/main.cpp` tek örnek;
+  `runner/winrt_bridge.*` WNS ve başlangıç görevi, `runner/passkeys_win.*` passkey
+  (Windows Hello), `runner/main.cpp` tek örnek;
   `CMakeLists.txt` dll ve eklenti ayarları), `app/lib/core/windows_shell.dart`,
-  `app/lib/core/windows_ops.dart`, `app/pubspec.yaml` → `msix_config`.
+  `app/lib/core/windows_ops.dart`, `app/lib/core/passkey_io.dart` (passkey, Windows kısmı),
+  `app/pubspec.yaml` → `msix_config`.
 - Ağ geçidi: `crates/magnup-push/src/wns.rs`, `main.rs`; `site/install-site.sh` (`--wns`).
 - Sunucu: `crates/magnupd/src/api_push.rs` (`kind: "wns"`).
 - Protokol: `protokol/PROTOCOL.md` §13, §10.3, §37.

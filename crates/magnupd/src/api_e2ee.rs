@@ -150,7 +150,6 @@ pub(crate) fn check_devices(c: &Connection, from: i64, to: i64, payload: &Value)
 /// Edits an encrypted message: new ciphertext replaces the old.
 pub(crate) fn edit(app: &App, conn: &Conn, id: i64, e: &Value) -> R {
     let me = conn.me()?.clone();
-    let payload = check_payload(e)?;
     let now = now_ms();
     let c = app.db.lock().unwrap();
     let m = db::message_by_id(&c, id)?.ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_message")))?;
@@ -158,6 +157,21 @@ pub(crate) fn edit(app: &App, conn: &Conn, id: i64, e: &Value) -> R {
         return Err(ApiError::new(code::FORBIDDEN, tx!("error.edit_own_only")));
     }
     let mut extra = m.extra.clone().unwrap_or_else(|| json!({}));
+    // An encrypted channel's message (4.2, §39): new ciphertext under the sender key.
+    if extra.get("e2ee_ch").is_some() || e.get("v").and_then(Value::as_i64) == Some(3) {
+        let info = super::e2ee_ch::of(&c, m.conv)?.ok_or_else(|| bad(tx!("error.e2ee_channel_not")))?;
+        if extra.get("e2ee_ch").is_none() {
+            return Err(bad(tx!("error.not_encrypted")));
+        }
+        let payload = super::e2ee_ch::check_payload(e, &info)?;
+        super::e2ee_ch::check_device(&c, me.id, payload["d"].as_str().unwrap_or(""))?;
+        extra["e2ee_ch"] = payload;
+        db::edit_message_extra(&c, id, &extra, now)?;
+        let text = crate::i18n::message_text(Some(&extra)).unwrap_or_default();
+        broadcast_conv(app, &c, m.conv, None, |t| event("message.edited", json!({"id": id, "target": t, "text": text, "edited": now, "extra": extra})))?;
+        return Ok(json!({}));
+    }
+    let payload = check_payload(e)?;
     if extra.get("e2ee").is_none() {
         return Err(bad(tx!("error.not_encrypted")));
     }
@@ -186,6 +200,15 @@ fn device_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "spk": {"id": r.get::<_, i64>(4)?, "pub": r.get::<_, String>(5)?, "sig": r.get::<_, String>(6)?},
         "updated": r.get::<_, i64>(7)?,
     }))
+}
+
+/// `{sign, ksig, legacy, devices}` of one user, as `e2ee.devices` and `e2ee.channel` give it.
+pub(crate) fn user_devices(c: &Connection, user: i64) -> Result<Value, ApiError> {
+    let (sign, ksig): (Option<String>, Option<String>) =
+        c.query_row("SELECT e2ee_sign, e2ee_ksig FROM users WHERE id = ?1", [user], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut st = c.prepare_cached("SELECT id, ik, sk, cert, spk_id, spk, spk_sig, updated FROM e2ee_devices WHERE user_id = ?1 ORDER BY created")?;
+    let devices = st.query_map([user], device_json)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"sign": sign, "ksig": ksig, "legacy": legacy(c, user)?, "devices": devices}))
 }
 
 fn otk_count(c: &Connection, device: &str) -> rusqlite::Result<i64> {
@@ -412,11 +435,7 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                     out.insert(n, Value::Null);
                     continue;
                 };
-                let (sign, ksig): (Option<String>, Option<String>) =
-                    c.query_row("SELECT e2ee_sign, e2ee_ksig FROM users WHERE id = ?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                let mut st = c.prepare("SELECT id, ik, sk, cert, spk_id, spk, spk_sig, updated FROM e2ee_devices WHERE user_id = ?1 ORDER BY created")?;
-                let devices = st.query_map([u.id], device_json)?.collect::<rusqlite::Result<Vec<_>>>()?;
-                out.insert(n, json!({"sign": sign, "ksig": ksig, "legacy": legacy(&c, u.id)?, "devices": devices}));
+                out.insert(n, user_devices(&c, u.id)?);
             }
             Ok(json!({"users": out}))
         }

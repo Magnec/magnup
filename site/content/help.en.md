@@ -54,6 +54,30 @@ Channels are chat rooms everyone can see (or that open depending on your role); 
 between two people. Long-press a message (right-click on desktop) to reply, react, edit, pin, start a
 thread or report it.
 
+### Hiding and browsing channels
+
+Every public channel on the server shows up in your list by itself, including new ones. Use **Hide
+channel** in a channel's menu for the ones you don't want; it moves to the **Hidden channels** section at
+the bottom and only notifies you when you're mentioned. **Mute channel** turns its notifications off. To
+see all channels and join private ones, use **Browse channels** in the sidebar. On a phone, long-press a
+channel for its menu.
+
+### Saved messages
+
+Save a message with the bookmark in its menu. With **Keep on all my devices** on, your saved messages show
+up on every device; turn it off to keep them on this device only. End-to-end encrypted messages always stay
+on the device you saved them on.
+
+### Media and files
+
+**Media and files** in the header of a channel or private chat shows the images, files and links shared
+there in one place.
+
+### Adding an event to your calendar
+
+**Add to calendar** on an event card: on desktop and in the browser a .ics file downloads (open it with
+your calendar app); on Android your calendar app opens with the event filled in.
+
 ### Commands
 
 Type `/` in the message box to open the command menu. Some of them: `/dice`, `/poll`, `/game` (open a
@@ -88,6 +112,11 @@ bottom. The frame around a person shows who is speaking.
 
 Use the phone or camera button at the top of a private chat. Choose who can call you in the **Who can
 call me?** setting: everyone, only people you've talked to, or nobody.
+
+### Connection quality and the small window
+
+In a call, the icon next to each person shows the quality of their connection (good, medium, poor). On a
+phone, if you switch to another app during a call, the video keeps playing in a small window.
 
 ### My voice doesn't get through, or there's an echo
 
@@ -150,10 +179,18 @@ A way to check that the person you're talking to really is them. Tap the encrypt
 private chat and open the **Safety number**; compare it with the other person face to face or over
 another channel, or scan the QR code. If it matches, nobody is in between.
 
+### Encrypting a private channel
+
+The manager of an invite-only channel uses **Turn on end-to-end encryption** in the channel menu. Once on,
+it can't be turned off. A lock shows in the channel header; tap it to see who can't read yet and to
+compare safety numbers with members. Newcomers read only messages sent after they joined; people who leave
+can't read later ones. Polls, scheduled messages and bots don't work in an encrypted channel. Public
+channels can't be encrypted.
+
 ### What isn't encrypted?
 
-Channel messages, reactions, read receipts, who wrote to whom and when, and voice and video calls are
-not end-to-end encrypted (the connection is still encrypted). Details are on the
+Public channels and channels without encryption, reactions, read receipts, who wrote to whom and when, and
+voice and video calls are not end-to-end encrypted (the connection is still encrypted). Details are on the
 [encryption page](/encryption).
 
 ### Blocking someone
@@ -167,7 +204,8 @@ you. Use **Report** to send a message that breaks the rules to the moderators.
 
 Turn on **Two-step sign-in** (with an authenticator app) from the *My account* screen. With a
 **passkey** you sign in without a password, using your fingerprint, face or screen lock; if two-step
-sign-in is on, it also replaces the code. Passkeys only work on the server's own domain.
+sign-in is on, it also replaces the code. Passkeys only work on the server's own domain. They work on Android, in the browser and on Windows
+(Windows Hello).
 
 ### Downloading my data
 
@@ -185,6 +223,12 @@ server has its own account; deleting affects only that server.
 
 The app uses your device's language (Turkish or English). To change it, go to *Settings → Language*.
 
+### Theme and text size
+
+With **Follow the system's light / dark mode** on in the theme settings, the app follows your device's dark
+mode. **Text size** makes all text in the app bigger or smaller, on top of your device's own text size
+setting.
+
 ## Games
 
 Backgammon (tavla), chess, okey, 101 okey, Turkish draughts (dama), pişti, batak and King, plus
@@ -197,6 +241,9 @@ finished game move by move.
 
 ### I can't connect
 
+- When there's no connection, the bar at the top of the window shows the reason and the time until the
+  next attempt. The **Connection log** in the server window shows step by step what happened (like IRC):
+  address not found, timeout, certificate problem, login rejected and so on.
 - Check the server's address (e.g. `chat.magnup.com`; `https://` in front is optional).
 - See whether the official server has a problem on the [status page](/en/status).
 - For another server, ask its owner.

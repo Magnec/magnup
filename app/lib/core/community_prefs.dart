@@ -44,16 +44,36 @@ class CommunityPrefs {
   }
 
   /// WebRTC constraints for the microphone.
-  Map<String, dynamic> get micConstraints => {
-        'echoCancellation': echoCancellation,
-        'noiseSuppression': noiseSuppression,
-        'autoGainControl': autoGain,
-        // libwebrtc's older names, still read by flutter_webrtc on desktop and Android.
-        if (!plat.isWeb) ...{
-          'googEchoCancellation': echoCancellation,
-          'googNoiseSuppression': noiseSuppression,
-          'googAutoGainControl': autoGain,
-          'googHighpassFilter': noiseSuppression,
-        },
-      };
+  ///
+  /// flutter_webrtc on Android reads only the old `mandatory` / `optional` form; the flat
+  /// keys above it were ignored there before 4.2, so the settings did nothing on phones (the
+  /// engine's defaults applied whatever was chosen). The desktop reads the flat keys, the
+  /// browser the standard ones.
+  Map<String, dynamic> get micConstraints {
+    String b(bool v) => v ? 'true' : 'false';
+    return {
+      'echoCancellation': echoCancellation,
+      'noiseSuppression': noiseSuppression,
+      'autoGainControl': autoGain,
+      // libwebrtc's older names, read by flutter_webrtc on the desktop.
+      if (!plat.isWeb) ...{
+        'googEchoCancellation': echoCancellation,
+        'googNoiseSuppression': noiseSuppression,
+        'googAutoGainControl': autoGain,
+        'googHighpassFilter': noiseSuppression,
+      },
+      if (plat.isAndroid)
+        'optional': [
+          {'googEchoCancellation': b(echoCancellation)},
+          {'googEchoCancellation2': b(echoCancellation)},
+          {'googDAEchoCancellation': b(echoCancellation)},
+          {'googNoiseSuppression': b(noiseSuppression)},
+          {'googNoiseSuppression2': b(noiseSuppression)},
+          {'googAutoGainControl': b(autoGain)},
+          {'googAutoGainControl2': b(autoGain)},
+          {'googHighpassFilter': b(noiseSuppression)},
+          {'googTypingNoiseDetection': b(noiseSuppression)},
+        ],
+    };
+  }
 }

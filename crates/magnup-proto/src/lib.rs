@@ -108,6 +108,9 @@ pub struct ServerInfo {
     pub source_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// When the server was set up, ms since the epoch (since 4.2; the connection log).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -153,6 +156,25 @@ pub struct Channel {
     /// Telsiz channels (since 3.1): how long clips are kept, in seconds (0: forever).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ptt_ttl: Option<i64>,
+    /// End-to-end encryption of a private channel (since 4.2, PROTOCOL §39): set once a
+    /// manager turned it on; it is never turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2ee: Option<ChannelE2ee>,
+}
+
+/// An end-to-end encrypted channel (since 4.2, PROTOCOL §39).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChannelE2ee {
+    /// The channel's encryption id (random, 22 characters of base64url): what messages
+    /// and sender keys are bound to, so that a rename changes nothing.
+    pub id: String,
+    /// Goes up whenever a member or one of a member's devices leaves: senders then make
+    /// new sender keys (the server refuses messages under an older epoch).
+    pub epoch: i64,
+    /// When it was turned on (ms) and by whom.
+    pub since: i64,
+    #[serde(default)]
+    pub by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -244,6 +266,9 @@ pub struct ChannelState {
     /// Who may write here (since 1.2, karar 0042).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<WriteRule>,
+    /// The member hid the channel from their list (since 4.2, `channel.hide`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 /// "everyone", "managers" (read-only: only those who manage the channel) or "roles".

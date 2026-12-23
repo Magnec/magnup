@@ -310,6 +310,7 @@ pub(super) fn on_new_member(app: &App, user: i64) {
 /// Stores a message from a server-side sender with the database already locked and tells
 /// everyone in the conversation (with phone notifications).
 pub(super) fn post_with(app: &App, c: &Connection, conv: Conv, from: i64, text: &str, extra: Option<Value>) -> Result<i64, ApiError> {
+    super::e2ee_ch::plain_refused(c, conv, extra.as_ref())?;
     let now = now_ms();
     let id = db::insert_message_extra(c, conv, from, text, None, None, extra.as_ref(), now)?;
     super::privacy::on_insert(c, conv, id, now)?;

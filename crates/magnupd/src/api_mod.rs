@@ -105,7 +105,17 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                     Conv::Channel(ch) => Some(ch),
                     Conv::Dm(_) => None,
                 };
-                ("message", Some(id), Some(m.from_id), ch, m.text.chars().take(500).collect::<String>())
+                // The server cannot read an encrypted message: the reporter may share what
+                // their app decrypted (`excerpt`), marked as given by them (4.2).
+                let excerpt = if db::is_encrypted(m.extra.as_ref()) {
+                    match os(p, "excerpt").map(str::trim).filter(|t| !t.is_empty()) {
+                        Some(t) => format!("🔒 {}", t.chars().take(500).collect::<String>()),
+                        None => String::new(),
+                    }
+                } else {
+                    m.text.chars().take(500).collect::<String>()
+                };
+                ("message", Some(id), Some(m.from_id), ch, excerpt)
             } else {
                 let u = user_arg(&c, p)?;
                 ("user", None, Some(u.id), None, String::new())

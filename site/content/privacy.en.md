@@ -46,7 +46,12 @@ check that server's rules and privacy policy. Magnec has no access to data on th
   never stored.
 - **End-to-end encryption:** if you turn encryption on, your public keys, a copy of your private key
   locked with your recovery passphrase and (if you turn it on) your encrypted history backup. The
-  server never sees the passphrase and cannot open the copy or the backup.
+  server never sees the passphrase and cannot open the copy or the backup. In encrypted private
+  channels, the channel keys sent to members' devices wait on the server, encrypted, until the device
+  picks them up; the server cannot open them.
+- **Saved messages and channel preferences:** the numbers of the messages you save (not a copy of the
+  message; encrypted messages are never sent) and the channels you hide are stored on the server so
+  every device of yours shows the same.
 - **Yakındakiler (nearby):** a 30-day certificate the server issues for your device's nearby key, for
   messaging without internet. Messages sent without internet travel between phones.
 - **Profile picture on IRC:** with "Share on IRC networks" on, your picture is stored on the official
@@ -71,8 +76,11 @@ are kept in memory briefly, for rate limiting only.
 Connections are always encrypted: chat and files with TLS 1.3, voice and video with DTLS-SRTP. When
 both people have turned end-to-end encryption on, **the text, files, images and voice messages of
 private chats** are encrypted on the sender's device and cannot be read by the server
-([details](/encryption)). **Not end-to-end encrypted:** channel messages, reactions, read receipts,
-who wrote to whom and when, and voice and video calls (the server relays them without recording).
+([details](/encryption)). In private channels the channel manager can turn on end-to-end encryption; that channel's messages and
+files are then protected the same way. **Not end-to-end encrypted:** messages in public channels and
+in channels without encryption, reactions, read receipts, who wrote to whom and when, channel
+membership, and voice and video calls (the server relays them without recording). During a call the
+connection quality (delay, loss) is measured only to show it and is not stored.
 These are processed on the server without end-to-end encryption; its operators can technically
 access them.
 

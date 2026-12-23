@@ -126,6 +126,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get passkeyWrongAddress => _x(super.passkeyWrongAddress);
   @override
+  String get passkeyOtherServer => _x(super.passkeyOtherServer);
+  @override
   String passkeyFailedCode(Object? name) => _x(super.passkeyFailedCode(name));
   @override
   String get passkeyNotConfiguredAndroid => _x(super.passkeyNotConfiguredAndroid);
@@ -2122,6 +2124,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get updVerifyFailed => _x(super.updVerifyFailed);
   @override
+  String get updNoSignature => _x(super.updNoSignature);
+  @override
+  String get updNoReleaseKey => _x(super.updNoReleaseKey);
+  @override
   String updNoPkexec(Object? kept) => _x(super.updNoPkexec(kept));
   @override
   String updInstallFailed(Object? kept) => _x(super.updInstallFailed(kept));
@@ -2175,8 +2181,6 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get npNothing => _x(super.npNothing);
   @override
   String connConnecting(Object? host) => _x(super.connConnecting(host));
-  @override
-  String connReconnectIn(num count) => _x(super.connReconnectIn(count));
   @override
   String tourneyStarted(Object? name) => _x(super.tourneyStarted(name));
   @override
@@ -2913,6 +2917,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String loginCodeSent(Object? email) => _x(super.loginCodeSent(email));
   @override
   String get loginNewCode => _x(super.loginNewCode);
+  @override
+  String get loginMailDelayed => _x(super.loginMailDelayed);
+  @override
+  String get loginMailFailed => _x(super.loginMailFailed);
   @override
   String get loginNeedEmail => _x(super.loginNeedEmail);
   @override
@@ -4942,6 +4950,14 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String e2eeChangedInfo(Object? name) => _x(super.e2eeChangedInfo(name));
   @override
+  String e2eeKeyRejected(Object? name) => _x(super.e2eeKeyRejected(name));
+  @override
+  String e2eeDowngraded(Object? name) => _x(super.e2eeDowngraded(name));
+  @override
+  String e2eeDowngradeHeld(Object? name) => _x(super.e2eeDowngradeHeld(name));
+  @override
+  String get e2eeUnverifiedSender => _x(super.e2eeUnverifiedSender);
+  @override
   String get e2eeRetrying => _x(super.e2eeRetrying);
   @override
   String get e2eeLockedMsg => _x(super.e2eeLockedMsg);
@@ -5701,4 +5717,206 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String coreConnectFailed(Object? error) => _x(super.coreConnectFailed(error));
   @override
   String get pplPttTtlManagersOnly => _x(super.pplPttTtlManagersOnly);
+  @override
+  String get errPasswordRequired => _x(super.errPasswordRequired);
+  @override
+  String get accPasswordLabel => _x(super.accPasswordLabel);
+  @override
+  String get winTrayOpen => _x(super.winTrayOpen);
+  @override
+  String get winTrayStatus => _x(super.winTrayStatus);
+  @override
+  String get winTrayOnline => _x(super.winTrayOnline);
+  @override
+  String get winTrayQuit => _x(super.winTrayQuit);
+  @override
+  String winTrayTooltipUnread(num count) => _x(super.winTrayTooltipUnread(count));
+  @override
+  String winUnreadCount(num count) => _x(super.winUnreadCount(count));
+  @override
+  String get winStoreOnly => _x(super.winStoreOnly);
+  @override
+  String get pushStatusWns => _x(super.pushStatusWns);
+  @override
+  String pushStatusWnsFailed(Object? error) => _x(super.pushStatusWnsFailed(error));
+  @override
+  String get setWinPushPrivacy => _x(super.setWinPushPrivacy);
+  @override
+  String get setCloseToTray => _x(super.setCloseToTray);
+  @override
+  String get setCloseToTraySub => _x(super.setCloseToTraySub);
+  @override
+  String get setAutostart => _x(super.setAutostart);
+  @override
+  String get setAutostartSub => _x(super.setAutostartSub);
+  @override
+  String get setAutostartUser => _x(super.setAutostartUser);
+  @override
+  String get setAutostartPolicy => _x(super.setAutostartPolicy);
+  @override
+  String get setShareAudioWindows => _x(super.setShareAudioWindows);
+  @override
+  String get voiceErrNoStereoMix => _x(super.voiceErrNoStereoMix);
+  @override
+  String connConnectedTo(Object? address) => _x(super.connConnectedTo(address));
+  @override
+  String connTls(Object? host, Object? tls) => _x(super.connTls(host, tls));
+  @override
+  String get connTlsWeb => _x(super.connTlsWeb);
+  @override
+  String get connPlain => _x(super.connPlain);
+  @override
+  String connSigningInAs(Object? user) => _x(super.connSigningInAs(user));
+  @override
+  String get connNeedLogin => _x(super.connNeedLogin);
+  @override
+  String connServerVersion(Object? name, Object? version) => _x(super.connServerVersion(name, version));
+  @override
+  String connServerCreated(String date) => _x(super.connServerCreated(date));
+  @override
+  String connStatsUsers(int users, int online) => _x(super.connStatsUsers(users, online));
+  @override
+  String connStatsChannels(int channels, int public) => _x(super.connStatsChannels(channels, public));
+  @override
+  String connStatsJoined(int count) => _x(super.connStatsJoined(count));
+  @override
+  String connMotdStart(Object? name) => _x(super.connMotdStart(name));
+  @override
+  String get connMotdEnd => _x(super.connMotdEnd);
+  @override
+  String get connNoMotd => _x(super.connNoMotd);
+  @override
+  String get connRulesHint => _x(super.connRulesHint);
+  @override
+  String connReconnectAttempt(num count, int attempt) => _x(super.connReconnectAttempt(count, attempt));
+  @override
+  String connErrDns(Object? host) => _x(super.connErrDns(host));
+  @override
+  String get connErrTimeout => _x(super.connErrTimeout);
+  @override
+  String get connErrRefused => _x(super.connErrRefused);
+  @override
+  String get connErrNetwork => _x(super.connErrNetwork);
+  @override
+  String get connErrCertificate => _x(super.connErrCertificate);
+  @override
+  String get connErrTls => _x(super.connErrTls);
+  @override
+  String get connErrProtocol => _x(super.connErrProtocol);
+  @override
+  String get connErrVersion => _x(super.connErrVersion);
+  @override
+  String get connErrAuth => _x(super.connErrAuth);
+  @override
+  String get connErrClosed => _x(super.connErrClosed);
+  @override
+  String connBannerConnecting(Object? host) => _x(super.connBannerConnecting(host));
+  @override
+  String connBannerRetry(int seconds, int attempt) => _x(super.connBannerRetry(seconds, attempt));
+  @override
+  String connBannerOffline(Object? host) => _x(super.connBannerOffline(host));
+  @override
+  String get connRetryNow => _x(super.connRetryNow);
+  @override
+  String get connShowLog => _x(super.connShowLog);
+  @override
+  String get savedSyncTitle => _x(super.savedSyncTitle);
+  @override
+  String get savedSyncOn => _x(super.savedSyncOn);
+  @override
+  String get savedSyncOff => _x(super.savedSyncOff);
+  @override
+  String get savedSyncOffTitle => _x(super.savedSyncOffTitle);
+  @override
+  String get savedSyncOffBody => _x(super.savedSyncOffBody);
+  @override
+  String get savedSyncKeep => _x(super.savedSyncKeep);
+  @override
+  String get savedSyncClear => _x(super.savedSyncClear);
+  @override
+  String get savedGone => _x(super.savedGone);
+  @override
+  String get savedDeviceOnly => _x(super.savedDeviceOnly);
+  @override
+  String sideHiddenChannels(int count) => _x(super.sideHiddenChannels(count));
+  @override
+  String get sideHideChannel => _x(super.sideHideChannel);
+  @override
+  String get sideUnhideChannel => _x(super.sideUnhideChannel);
+  @override
+  String get sideMuteChannel => _x(super.sideMuteChannel);
+  @override
+  String get sideUnmuteChannel => _x(super.sideUnmuteChannel);
+  @override
+  String get sideBrowseChannels => _x(super.sideBrowseChannels);
+  @override
+  String get mediaTitle => _x(super.mediaTitle);
+  @override
+  String get mediaTabMedia => _x(super.mediaTabMedia);
+  @override
+  String get mediaTabFiles => _x(super.mediaTabFiles);
+  @override
+  String get mediaTabLinks => _x(super.mediaTabLinks);
+  @override
+  String get mediaEmpty => _x(super.mediaEmpty);
+  @override
+  String get mediaMore => _x(super.mediaMore);
+  @override
+  String get mediaE2eeNote => _x(super.mediaE2eeNote);
+  @override
+  String get evAddToCalendar => _x(super.evAddToCalendar);
+  @override
+  String evCalendarSaved(Object? path) => _x(super.evCalendarSaved(path));
+  @override
+  String get evCalendarDownloaded => _x(super.evCalendarDownloaded);
+  @override
+  String get evCalendarFailed => _x(super.evCalendarFailed);
+  @override
+  String get tpSystem => _x(super.tpSystem);
+  @override
+  String get tpSystemSub => _x(super.tpSystemSub);
+  @override
+  String tpSystemOn(Object? light, Object? dark) => _x(super.tpSystemOn(light, dark));
+  @override
+  String get tpTextSizeHelp => _x(super.tpTextSizeHelp);
+  @override
+  String tpTextSizeValue(int percent) => _x(super.tpTextSizeValue(percent));
+  @override
+  String wnTitle(Object? release) => _x(super.wnTitle(release));
+  @override
+  String get wnBlog => _x(super.wnBlog);
+  @override
+  String get wnOk => _x(super.wnOk);
+  @override
+  String get wnSettings => _x(super.wnSettings);
+  @override
+  String get wn42Windows => _x(super.wn42Windows);
+  @override
+  String get wn42Calls => _x(super.wn42Calls);
+  @override
+  String get wn42ChannelE2ee => _x(super.wn42ChannelE2ee);
+  @override
+  String get wn42Channels => _x(super.wn42Channels);
+  @override
+  String get wn42ConnLog => _x(super.wn42ConnLog);
+  @override
+  String get wn42Saved => _x(super.wn42Saved);
+  @override
+  String get wn42Media => _x(super.wn42Media);
+  @override
+  String get wn42Calendar => _x(super.wn42Calendar);
+  @override
+  String get wn42Theme => _x(super.wn42Theme);
+  @override
+  String get wn42Text => _x(super.wn42Text);
+  @override
+  String a11yUnread(int count) => _x(super.a11yUnread(count));
+  @override
+  String get a11yMention => _x(super.a11yMention);
+  @override
+  String get a11yHidden => _x(super.a11yHidden);
+  @override
+  String get a11yPlay => _x(super.a11yPlay);
+  @override
+  String get a11yPause => _x(super.a11yPause);
 }

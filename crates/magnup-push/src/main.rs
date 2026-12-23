@@ -327,6 +327,11 @@ async fn wake(State(g): State<Arc<Gate>>, ConnectInfo(peer): ConnectInfo<SocketA
     if is_wns {
         return wake_wns(&g, token, call, &lang, &server, &server_name).await;
     }
+    // 4.2: without a Firebase key the gateway cannot reach any phone; 503 tells the server
+    // (and through it the apps) that call pushes cannot ring, instead of a passing error.
+    if g.account.is_none() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "fcm"})));
+    }
     let access = match g.access_token().await {
         Ok(t) => t,
         Err(e) => {
@@ -473,12 +478,19 @@ async fn wake_wns(g: &Gate, channel: &str, call: Option<(serde_json::Map<String,
     }
 }
 
+async fn status(State(g): State<Arc<Gate>>) -> Json<Value> {
+    Json(json!({"fcm": g.account.is_some(), "wns": g.wns.is_some(), "version": env!("CARGO_PKG_VERSION")}))
+}
+
 fn app(g: Arc<Gate>) -> Router {
     Router::new()
         .route("/v1/wake", post(wake))
         .route("/", get(|| async { "magnup-push: Magnup telefon ve Windows bildirimleri için ağ geçidi (mesaj içeriği taşımaz; gelen aramada yalnızca arayanın adı geçer). https://magnup.com\n" }))
         // The status page on magnup.com checks this from the visitor's browser (karar 0060).
         .route("/health", get(|| async { ([(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], "ok") }))
+        // 4.2: what the gateway can deliver; servers show it to the apps ("calls cannot
+        // ring on this server's phones": no Firebase key).
+        .route("/v1/status", get(status))
         .with_state(g)
 }
 
@@ -766,6 +778,24 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app(g).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
         let r = reqwest::Client::new().post(format!("http://{addr}/v1/wake")).json(&json!({"token": "https://a.notify.windows.com/?t=1", "kind": "wns"})).send().await.unwrap();
         assert_eq!(r.status(), 503);
+    }
+
+    /// 4.2: without a Firebase key a phone wake-up is 503 `fcm` (the server tells the apps
+    /// that call pushes cannot ring), and `/v1/status` says what the gateway can deliver.
+    #[tokio::test]
+    async fn status_and_fcm_off_without_a_key() {
+        let g = Arc::new(gate());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app(g).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
+        let c = reqwest::Client::new();
+        let r = c.post(format!("http://{addr}/v1/wake")).json(&json!({"token": "fcm-telefon"})).send().await.unwrap();
+        assert_eq!(r.status(), 503);
+        assert_eq!(r.json::<Value>().await.unwrap()["error"], "fcm");
+        let st: Value = c.get(format!("http://{addr}/v1/status")).send().await.unwrap().json().await.unwrap();
+        assert_eq!(st["fcm"], false);
+        assert_eq!(st["wns"], false);
+        assert!(st["version"].is_string());
     }
 
     fn gate() -> Gate {

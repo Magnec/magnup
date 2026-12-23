@@ -8,6 +8,9 @@ extension WindowsOps on AppState {
   /// Called from [AppState.start] on Windows, after the accounts are loaded.
   Future<void> windowsStart() async {
     if (!plat.isWindows) return;
+    // Whether Windows has its WebAuthn API (passkeys, Windows Hello); before the login
+    // screen asks.
+    await passkeysInit();
     winShell.onLink = windowsLink;
     winShell.onMenu = _windowsMenu;
     final links = await winShell.init();

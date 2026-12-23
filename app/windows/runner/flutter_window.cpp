@@ -29,6 +29,7 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   shell_ = std::make_unique<WindowsShell>(flutter_controller_->engine()->messenger(), GetHandle());
   shell_->SetLaunchLinks(links_, start_hidden_);
+  passkeys_ = std::make_unique<Passkeys>(flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   // Started in the tray: the window stays hidden until the tray icon or a link opens it.
@@ -45,6 +46,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  passkeys_ = nullptr;
   shell_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -60,6 +62,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // The shell first: closing hides to the tray before Flutter sees WM_CLOSE.
   if (shell_) {
     std::optional<LRESULT> handled = shell_->HandleMessage(hwnd, message, wparam, lparam);
+    if (handled) {
+      return *handled;
+    }
+  }
+  if (passkeys_) {
+    std::optional<LRESULT> handled = passkeys_->HandleMessage(hwnd, message, wparam, lparam);
     if (handled) {
       return *handled;
     }

@@ -239,7 +239,8 @@ class Mobile {
     required void Function(bool transient) onFocusLost,
     required void Function() onFocusGained,
     void Function()? onNetChanged,
-    void Function(CallPush p, String action)? onCallAction,
+    void Function(CallPush p, String action, String? shownFor)? onCallAction,
+    void Function(bool on)? onPip,
   }) {
     if (!isAndroid) return;
     _ch.setMethodCallHandler((call) async {
@@ -256,7 +257,10 @@ class Mobile {
         case 'call.action':
           final a = call.arguments;
           final p = a is Map ? CallPush.fromMap(a) : null;
-          if (p != null) onCallAction?.call(p, '${(a as Map)['action'] ?? 'open'}');
+          if (p != null) onCallAction?.call(p, '${(a as Map)['action'] ?? 'open'}', _shownFor(a));
+        case 'pip.changed':
+          final a = call.arguments;
+          onPip?.call(a is Map && a['on'] == true);
       }
       return null;
     });
@@ -275,21 +279,42 @@ class Mobile {
     }
   }
 
-  /// The app was opened by the incoming call notification: which call and which button
-  /// ('answer', 'decline', or 'open' for the notification itself). Asked once at start.
-  Future<(CallPush, String)?> callLaunch() async {
+  /// The app was opened by the incoming call notification: which call, which button
+  /// ('answer', 'decline', or 'open' for the notification itself) and the account the
+  /// notification was shown for. Asked once at start.
+  Future<(CallPush, String, String?)?> callLaunch() async {
     final a = await _invoke<Map<dynamic, dynamic>>('call.launch');
     final p = CallPush.fromMap(a);
-    return p == null ? null : (p, '${a!['action'] ?? 'open'}');
+    return p == null ? null : (p, '${a!['action'] ?? 'open'}', _shownFor(a));
+  }
+
+  /// The account the Android side showed a call notification for (4.2). Only in its own
+  /// token-checked intents, never in a push (so not part of [CallPush]).
+  static String? _shownFor(Map<dynamic, dynamic> a) {
+    final v = a['account'];
+    return v is String && v.isNotEmpty ? v : null;
   }
 
   /// Rings with the full-screen call notification (a call that arrived over the open
   /// connection while the app is in the background); the same call from a push replaces it.
   /// `account` lets only that account's call_end take the notification away.
-  Future<void> callShow(CallPush p, {String? account}) => _invoke<void>('call.show', {...p.toMap(), if (account != null) 'account': account});
+  /// Returns whether Android let it ring (false: notifications are off for the app).
+  Future<bool> callShow(CallPush p, {String? account}) async => await _invoke<bool>('call.show', {...p.toMap(), if (account != null) 'account': account}) ?? false;
 
-  /// Takes the incoming call notification away (answered, declined, ended).
-  Future<void> callCancel(int id) => _invoke<void>('call.cancel', {'id': id});
+  /// Can an incoming call notification ring at all (4.2)? "ok", "denied" (notifications
+  /// are off for Magnup, or Android 13+ was not given the permission), "channel" (the
+  /// "Incoming calls" category is off). An older Android side answers nothing: "ok".
+  Future<String> notificationState() async => await _invoke<String>('notif.state') ?? 'ok';
+
+  /// Picture in picture (4.2): while on, leaving the app (home button, gesture) shrinks it
+  /// into a small window instead of hiding it.
+  Future<void> setPip(bool on) => _invoke<void>('pip.auto', {'on': on});
+
+  /// Opens Magnup's notification settings.
+  Future<void> openNotificationSettings() => _invoke<void>('notif.open');
+
+  /// Takes `account`'s incoming call notification away (answered, declined, ended).
+  Future<void> callCancel(int id, {String? account}) => _invoke<void>('call.cancel', {'id': id, if (account != null) 'account': account});
 
   /// While a call rings or runs, the app may show over the lock screen and wake it.
   Future<void> lockScreen(bool on) => _invoke<void>('lockscreen', {'on': on});

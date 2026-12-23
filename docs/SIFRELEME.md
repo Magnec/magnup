@@ -1,4 +1,4 @@
-# Uçtan uca şifreleme (özel mesajlar)
+# Uçtan uca şifreleme (özel mesajlar ve kapalı kanallar)
 
 Sürüm: 4.1.0 (yayımlanmadı) · Kararlar: [0043](kararlar/0043-tur-11-kapsami.md) (ilk aşama, 1.3),
 [0047 §7](kararlar/0047-tur-15-komutlar-botlar-sifreleme.md) (ikinci aşama, 1.6),
@@ -6,7 +6,8 @@ Sürüm: 4.1.0 (yayımlanmadı) · Kararlar: [0043](kararlar/0043-tur-11-kapsami
 ayrıntılar [GUVENLIK.md](GUVENLIK.md))
 
 Magnup sunucularındaki **özel mesajlar**, iki taraf da şifrelemeyi açmışsa uçtan uca
-şifrelenir. Mesaj gönderenin cihazında şifrelenir, alıcının cihazlarında açılır. Sunucu
+şifrelenir. 4.2'den beri yöneticisinin açtığı **kapalı kanallar** da (aşağıda "Kanallarda uçtan
+uca şifreleme"). Mesaj gönderenin cihazında şifrelenir, alıcının cihazlarında açılır. Sunucu
 (chat.magnup.com dahil) içeriği okuyamaz; yalnızca kimin kime ne zaman yazdığını görür.
 
 1.6 ile gelenler: **dosyalar, resimler ve sesli mesajlar da şifreli**, **ileri gizlilik**
@@ -60,7 +61,7 @@ Magnup sunucularındaki **özel mesajlar**, iki taraf da şifrelemeyi açmışsa
 
 | Şifrelenir | Şifrelenmez |
 |---|---|
-| Özel mesajların metni (konu dizisi yanıtları dahil), düzenlemeleri | Kanal mesajları (kanallar herkese açık ya da çok kişilik) |
+| Özel mesajların metni (konu dizisi yanıtları dahil), düzenlemeleri | Şifreleme açılmamış kanalların mesajları (4.2'den beri kapalı kanallarda açılabilir) |
 | Özel mesajlardaki dosyalar, resimler, sesli mesajlar: içerik, ad, tür, boyut, önizleme, sesli mesajın süresi | Tepkiler, okundu bilgisi, kimin kime yazdığı, zaman |
 | Şifreli geçmiş yedeği | Şifreli bir ekin sunucudaki (şifreli) boyutu |
 | | IRC ağlarındaki mesajlar (IRC'de karşılığı yok) |
@@ -302,7 +303,7 @@ silinir, geri yüklemede süresi geçmiş kayıtlar atlanır.
 - **Oturum onarımı** (2.0) yalnızca gönderen cihaz mesajı hâlâ deposunda tutuyorsa ve
   çevrimiçi olduğunda işe yarar. Bir cihaz durumunu tamamen kaybederse (uygulama verisi
   silinirse) yeni bir cihaz olarak kaydolur; eski mesajlar yedekten gelir.
-- **Kanallar** uçtan uca şifreli değildir.
+- **Kanallar** yalnızca yöneticisi açtıysa (4.2, kapalı kanallar) uçtan uca şifrelidir; herkese açık kanallar hiçbir zaman.
 - Güvenlik numarası karşılaştırılmadıkça hesap imza anahtarını sunucu dağıtır (ilk
   görüşte güven). Doğrulanmış biri için değişiklik uyarıyla gösterilir.
 - **İmzasız ilk aşama anahtarı** (karşı taraf 4.1'den önceki bir uygulamayla kurduysa ya
@@ -337,3 +338,170 @@ v2 mesajda sunucu yalnızca biçimi ve şunu denetler: `d` gönderenin cihazıd�
 yalnızca iki kişinin cihazlarınadır. Şifreli mesajlar iletilemez (`forward` →
 `bad_request`). Şema 23 (2.0): `e2ee_history.expires`, `messages.expires`. Veritabanı şeması 18: `users.e2ee_sign`, `sessions.e2ee_v`,
 `e2ee_devices`, `e2ee_otks`, `e2ee_history` (şema 13: `users.e2ee_key`, `users.e2ee_backup`).
+
+## Kanallarda uçtan uca şifreleme (4.2)
+
+Karar: [0061 §B](kararlar/0061-surum-4-2-0.md). Protokol: PROTOCOL §39. Kod:
+`app/lib/core/e2ee_protocol.dart` (`SenderKey`), `app/lib/core/e2ee_channels.dart` (akış),
+`crates/magnupd/src/api_e2ee_ch.rs` (sunucu).
+
+### Kullanıcı için
+
+- **Kim açar:** kapalı (davetli) bir **yazı** kanalının yöneticisi, kanal menüsünden
+  "Uçtan uca şifrelemeyi aç". Onay penceresi ne değişeceğini yazar. Herkese açık kanallarda,
+  sesli/forum/sahne/telsiz kanallarında ve 500'den fazla üyesi olan kanallarda açılamaz.
+- **Kapatılamaz.** Şifresiz bir kanal isteyen yeni bir kanal açar. Kanal da kapalı kalır
+  (herkese açılamaz).
+- **Kilit:** kanal başlığında yeşil kilit (bu cihazda şifreleme kilitliyse gri). Dokununca
+  ne korunduğu, kimin ne zaman açtığı, **henüz okuyamayan üyeler** (hiçbir cihazında
+  şifreleme yok) ve her üyeyle **güvenlik numarası** karşılaştırma (özel mesajlardakiyle
+  aynı numara ve QR).
+- **Yeni üye** yalnızca katıldıktan sonra gönderilenleri okur. Sunucu, şifreli satırları
+  katılmadan öncesinden geçmişte hiç göstermez.
+- **Ayrılan, atılan, yasaklanan** ya da cihazı silinen kişi sonraki mesajları okuyamaz.
+- **Açılamayan satır:** "Gönderenin anahtarı bekleniyor…" (anahtar henüz gelmedi; gelince
+  satır kendiliğinden açılır), "Siz katılmadan önce gönderilmiş" (hiç açılmaz), "Bu cihaz
+  eklenmeden önce" (şifreli geçmiş yedeğinden gelebilir), kilitliyse "kilidi açın".
+- **Yazmak için** bu cihazda uçtan uca şifrelemenin kurulu ve kilidinin açık olması gerekir;
+  değilse mesaj gitmez, nedeni yazılır. Dosyalar ve sesli mesajlar da cihazda şifrelenir.
+- **Çalışmayanlar:** arama, sunucunun bağlantı önizlemesi, anket, iletme (ileti metni yeni
+  ve şifreli bir mesaj olarak gider), zamanlanmış mesaj, botlar ve bot komutları, web
+  kancaları, Lua betikleri, mağaza botları (seviye vb.), "medya ve dosyalar"ın sunucu kısmı,
+  kaydedilenlerin sunucu kopyası. @bahsetmeler sunucuda bildirim üretmez (metni okuyamaz);
+  telefon bildirimi "Şifreli mesaj" der.
+- **Şikâyet:** moderatörler mesajı göremez. Şikâyet penceresinde "Çözülmüş metni paylaş"
+  işaretlenirse metin şikâyete eklenir (🔒 işaretiyle; sunucu doğruluğunu denetleyemez).
+  Özel mesajlarda da aynı.
+- **Eski uygulamalar (4.1):** şifreli mesajların yerine "Bu kanal uçtan uca şifreli…
+  güncelleyin" yazısını görür, kanala düz metin yazamaz (sunucu reddeder).
+
+### Neden bu tasarım
+
+Seçenekler (proje sahibiyle konuşuldu, karar 0061 §B):
+
+1. **Signal'in "gönderen anahtarları" (seçildi).** Her cihazın kanal için bir simetrik zincir
+   anahtarı ve bir imza anahtarı olur; mesaj bir kez şifrelenir, boyutu üye sayısıyla
+   büyümez. Anahtarlar özel mesajlarda zaten kurulu olan X3DH + Double Ratchet oturumlarıyla
+   dağıtılır: yeni bir kriptografik ilkel, yeni bir anahtar türü ya da yeni bir doğrulama
+   yolu yok; güvenlik numarası aynen kullanılır. WhatsApp ve Signal grupları da böyle.
+2. **MLS (RFC 9420).** Üye değişiminde daha ucuz yeniden anahtarlama ve daha güçlü sonradan
+   güvenlik (post-compromise security) sağlar; ama Dart'ta olgun bir uygulaması yok, kendimiz
+   yazmamız gerekirdi (TreeKEM, commit/proposal, epoch geçişleri, sunucuda sıralama). Bu
+   boyutta bir kanalda (≤ 500 üye) gönderen anahtarlarının bedeli kabul edilebilir; kendi
+   yazacağımız bir MLS'in hata riski çok daha büyük. 5.x'te yeniden bakılabilir.
+3. **Her mesajı her cihaza ayrı ratchet ile göndermek** (özel mesajlardaki gibi): 500 üye ×
+   birkaç cihaz zarf; mesaj boyutu sınırını (64 KiB) aşar.
+
+**Kapatılamaması:** şifreleme kapatılabilseydi sunucu (ya da ele geçirilmiş bir yönetici
+hesabı) kanalı sessizce düz metne düşürebilirdi; üyeler kilide güvenip yazmaya devam ederdi.
+Özel mesajlarda da şifreleme kapatılamaz. Şifresiz kanal isteyen yenisini açar (eski
+mesajlar zaten sunucuda okunamaz).
+
+### Yapı (teknik)
+
+Yalnızca projede zaten kullanılan ilkeller: HMAC-SHA256, HKDF-SHA256, AES-256-GCM, Ed25519
+(Dart `cryptography` paketi) ve özel mesajların X3DH/Double Ratchet oturumları.
+
+**Gönderen anahtarı** (cihaz × kanal): `id` (12 rastgele bayt, base64url), `ep` (oluşturulduğu
+dönem), zincir anahtarı `ck` (32 rastgele bayt), sıradaki mesaj numarası `n`, imza anahtarı
+(32 baytlık rastgele Ed25519 tohumu; diğer üyeler yalnızca açık yarısını alır).
+
+**Mesaj `i`:**
+
+```
+mk_i = HMAC(ck_i, 0x01)            ck_{i+1} = HMAC(ck_i, 0x02)
+anahtar ‖ nonce = HKDF(mk_i, tuz = 0×32, "MagnupChannelMessage", 44)
+ad = "magnup-ch-v1" ‖ lp(kanal kimliği) ‖ lp(gönderen, küçük harf) ‖ lp(gönderen cihaz)
+     ‖ lp(anahtar kimliği) ‖ u32(dönem) ‖ u32(i)
+c  = AES-256-GCM(anahtar, nonce, gövde, ad)
+s  = Ed25519(imza anahtarı, "magnup-ch-sig-v1" ‖ ad ‖ c)
+```
+
+- Her mesaj anahtarı bir kez kullanılır ve nonce ondan türer; aynı anahtar altında nonce
+  tekrarı olamaz. `lp` = 1 bayt uzunluk + UTF-8.
+- `ad` mesajı kanala (yeniden adlandırmadan etkilenmeyen rastgele şifreleme kimliği),
+  gönderene, cihaza, anahtara, döneme ve numaraya bağlar: sunucu bir mesajı başka kanala,
+  başka gönderene ya da başka numaraya taşıyamaz.
+- **İmza** önce denetlenir. Zincir anahtarı bütün üyelerde olduğu için imza olmadan bir üye
+  başkası adına mesaj yazabilirdi; imza anahtarının özel yarısı yalnız gönderen cihazdadır.
+- Alıcı mesajı kopya üzerinde açar; başarısızsa durum değişmez. Atlanan numaraların
+  anahtarları saklanır (bir adımda en çok 1000 ileri, anahtar başına en çok 2000), kullanılan
+  anahtar silinir: aynı mesaj ikinci kez açılmaz (tekrar oynatma), zincir geri sarılamaz
+  (ileri gizlilik: bugünkü durumu ele geçiren dünkü mesajları açamaz).
+- Gövde özel mesajlardakiyle aynı JSON: `{t, a?, vo?}`; ekler aynı dosya şifrelemesiyle
+  (yukarıda "Ekler"), anahtarları gövdede.
+
+**Dağıtım:** gönderen, mesajdan önce `e2ee.channel` ile üyelerin cihazlarını alır, her cihazın
+hesap imzalı sertifikasını denetler (kendi cihazlarım kendi hesap anahtarımı taşımalı;
+başkalarınınki ilk görüşte güvenle not edilir ve güvenlik numarasıyla doğrulanır), anahtarı
+henüz almamış her cihaza dağıtım mesajını (`{t: "skey", ch, u, d, k, ep, i, ck, sp}`; zincir
+anahtarı **şu anki** numarasıyla) o cihazla olan Double Ratchet oturumunda şifreler
+(`e2ee.skey.send`). Alıcı bunu yalnızca gönderenin doğrulanmış cihazıyla olan oturumda
+açılırsa ve içindeki kanal/gönderen/cihaz/anahtar/dönem sunucunun satırıyla aynıysa kabul
+eder. Kendi diğer cihazlarım da aynı yolla alır (kendi mesajlarımı okurlar).
+
+**Yeni anahtar** (eski anahtar artık kullanılmaz; yeni anahtar yalnızca o an üye olan
+cihazlara gider) şu durumlarda yapılır: dönem değişti; uygulama bir üyenin ayrıldığını gördü
+(`member.left`); anahtarı almış bir cihaz artık listede yok; anahtar 7 günlük; 5000 mesaj
+şifrelendi; bu cihazın kimliği değişti. Yeni katılan için yeni anahtar gerekmez: o, zinciri
+katıldığı andaki haliyle alır ve öncesini türetemez.
+
+**Dönem (sunucu):** bir üye kanaldan çıkınca (ayrılma, atılma, yasaklanma, `VIEW` kaybı, hesap
+silme) ya da bir üyenin bir cihazı silinince veritabanı tetikleyicisi dönemi bir artırır ve
+ayrılanı bekleyen anahtarları siler. Sunucu eski dönemle gelen mesajı ve anahtarı reddeder
+(`conflict`); uygulama yeni anahtar yapıp bir kez daha gönderir. Böylece olayı kaçırmış bir
+uygulama da eski anahtarla yazmaya devam edemez. Dönem bir güvenlik garantisi değil
+(sunucu artırmayabilir), uygulamanın kendi denetimlerine (yukarıdaki liste) eklenen bir
+emniyettir.
+
+**Saklama:** kendi anahtarım, başkalarının anahtarları (cihaz başına son 4) ve açılan
+mesajlar özel mesajlardaki şifreli depoda (masaüstü/Android'de uygulama klasöründe,
+tarayıcıda localStorage'da; anahtarlıktaki rastgele anahtarla AES-256-GCM). Zincir ilerleyince
+durum mesaj gitmeden diske yazılır. Açılan kanal mesajları **şifreli geçmiş yedeğine**
+`p: "#<kanal kimliği>"` ile girer; aynı hesabın yeni cihazı kurtarma şifresiyle açınca
+bunları geri yükler (kendi okuduğu mesajlar; başkasına bir şey vermez).
+
+### Neler korunur, neler korunmaz
+
+| Korunur (sunucu göremez) | Korunmaz (sunucu görür) |
+|---|---|
+| Mesaj metni, düzenlemeler, konu dizisi yanıtları | Kimin üye olduğu, kimin hangi cihazları olduğu |
+| Dosyaların içeriği, adı, türü, boyutu, önizlemesi; sesli mesajın süresi ve dalgası | Kimin ne zaman yazdığı, hangi mesaja yanıt verdiği, hangi konuya yazdığı |
+| Kimin yazdığının doğrulanması (imza; başka üye taklit edemez) | Tepkiler (emoji), sabitlemeler, silmeler, okundu ve yazıyor bilgisi |
+| Ayrılandan sonraki mesajlar; katılmadan önceki mesajlar | Şifreli dosyanın (şifreli) boyutu, mesaj uzunluğu yaklaşık olarak |
+| | Kanalın adı, konusu, ayarları; şifrelemeyi kimin ne zaman açtığı |
+
+### Tehdit modeli ve bilinen sınırlar
+
+- **Sunucu (ya da onu ele geçiren)** içerik okuyamaz, mesaj uyduramaz, başkası adına
+  yazamaz, mesajı kanallar arasında taşıyamaz. Ama **üyeliği sunucu yönetir**: kendi
+  hesabını (ya da bir sahte cihazı olan birini) kanala üye yaparsa, gönderenler ona da
+  anahtar verir. Sahte cihaz hesap imzası olmadan eklenemez (özel mesajlardaki gibi);
+  sahte bir *üye* ise kanalda görünür bir katılım satırıyla, üye listesinde ve kilit
+  ayrıntısında görünür. Güvenlik numarası karşılaştırılmamış üyelerin hesap anahtarlarını
+  sunucu dağıtır (ilk görüşte güven). Signal'in sunucu tarafından imzalanmayan grup
+  üyeliği (zkgroup) gibi bir koruma yok.
+- **Sonradan güvenlik sınırlı:** bir üyenin cihazı ele geçirilirse, saldırgan o cihazın
+  gördüğü anahtarlarla, bir sonraki yeni anahtara kadar (en geç 7 gün ya da bir üye
+  değişikliği) mesajları okuyabilir. MLS'te bu daha kısadır.
+- **Ayrılma anlıktır ama yenileme tembeldir:** ayrılan kişi kendi cihazında o ana kadar
+  aldığı zincir anahtarlarını tutar; sonraki mesajlar yeni anahtarla gittiği için onları
+  okuyamaz. Bir gönderen ayrılmadan sonra hiç yazmadıysa eski anahtarı da kullanılmaz.
+- **Kimin kime anahtar verdiği** (hangi cihazdan hangi cihaza, ne zaman) sunucuda görünür;
+  başlık şifreleme ya da gizli gönderen yok.
+- **Anahtar gelmezse:** gönderenin dağıtımı bir cihaza ulaşmazsa (ör. o anda listede
+  yoksa) o cihaz o anahtarla gönderilen mesajları açamaz; anahtar yeniden istenemez
+  (özel mesajlardaki "oturum onarımı" kanallarda yok). Gönderen bir sonraki mesajında
+  eksik cihaza anahtarı yine şu anki numarayla verir; arada kalan mesajlar o cihazda
+  açılmaz (aynı hesabın başka cihazından yedekle gelebilir).
+- **Yöneticinin uyarısı:** şifrelemeyi kurmamış ya da 4.2 öncesi uygulama kullanan üyeler
+  kanalı okuyamaz, yazamaz. Kilit ayrıntısı bunları listeler.
+- **Bağlantı önizlemesini uygulama alırsa** (ayara bağlı), bağlantının sahibi okuyanın IP
+  adresini görür; bu, özel mesajlardaki gibidir.
+- Moderasyon içeriğe dayanamaz: otomatik moderasyon ve kelime filtreleri şifreli mesajlara
+  uygulanmaz; moderatör yine mesaj silebilir, toplu silebilir, üye atabilir, susturabilir.
+- Testler: `app/test/e2ee_channels_test.dart` (şifreleme/çözme, zincir, imza, bağlam,
+  sıra dışı mesaj, tekrar, katılmadan öncesi, yenilemeden sonra ileri gizlilik, ayrılan
+  üye, çoklu cihaz), `crates/magnupd/tests/server.rs` (`e2ee_channels_flag_rules_plaintext_and_rekey`),
+  `crates/magnupd/src/db.rs` (şema 37 ve dönem tetikleyicileri). Kriptografi bağımsız bir
+  uygulamayla (ör. Python) karşılaştırılarak test vektörüne bağlanmadı.

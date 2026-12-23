@@ -48,14 +48,18 @@ class AppearanceSection extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.format_size),
             title: Text(l10n.tpTextSize),
-            subtitle: Slider(
-              value: app.textScale,
-              min: 0.85,
-              max: 1.3,
-              divisions: 9,
-              label: '%${(app.textScale * 100).round()}',
-              onChanged: app.setTextScale,
-            ),
+            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Slider(
+                value: app.textScale,
+                min: AppState.minTextScale,
+                max: AppState.maxTextScale,
+                divisions: 15,
+                label: '%${(app.textScale * 100).round()}',
+                semanticFormatterCallback: (v) => l10n.tpTextSizeValue((v * 100).round()),
+                onChanged: app.setTextScale,
+              ),
+              Text(l10n.tpTextSizeHelp, style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
+            ]),
             trailing: Text('%${(app.textScale * 100).round()}', style: const TextStyle(fontWeight: FontWeight.w600)),
           ),
           Divider(height: 1, color: MagnupColors.border),
@@ -88,6 +92,20 @@ class AppearanceSection extends StatelessWidget {
         ]),
       ]),
       const SizedBox(height: 12),
+      // 4.2: light or dark with the system.
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.brightness_auto_outlined),
+          title: Text(l10n.tpSystem),
+          subtitle: Text(
+            app.themeSystem ? l10n.tpSystemOn(_themeName(app, app.themeLightId), _themeName(app, app.themeDarkId)) : l10n.tpSystemSub,
+            style: TextStyle(color: MagnupColors.muted, fontSize: 12.5),
+          ),
+          value: app.themeSystem,
+          onChanged: app.setThemeSystem,
+        ),
+      ),
+      const SizedBox(height: 12),
       ThemeGallery(app: app),
       const SizedBox(height: 28),
       _Heading(l10n.tpOther),
@@ -103,6 +121,8 @@ class AppearanceSection extends StatelessWidget {
     ]);
   }
 }
+
+String _themeName(AppState app, String id) => app.allThemes.where((t) => t.id == id).firstOrNull?.name ?? id;
 
 class _FontCard extends StatelessWidget {
   const _FontCard({required this.name, required this.family, required this.selected, required this.onTap});
@@ -313,7 +333,7 @@ class ThemeGallery extends StatelessWidget {
       for (final t in app.allThemes)
         ThemeCard(
           palette: t,
-          selected: app.themeId == t.id,
+          selected: app.themeSystem ? (t.id == app.themeLightId || t.id == app.themeDarkId) : app.themeId == t.id,
           compact: compact,
           width: cw,
           onTap: () => app.setTheme(t),

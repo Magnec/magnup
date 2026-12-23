@@ -124,6 +124,20 @@ void main() {
     expect(app.call?.accountId, 'a');
   });
 
+  test('the notification names its account (two accounts on one server, 4.2)', () {
+    final app = app41();
+    app.sessions['a'] = account('a', 'one.example');
+    app.sessions['b'] = account('b', 'one.example');
+    // Shown by the app for account b (a call over the connection: no mac); then opened.
+    app.handleCallPush(const CallPush(type: 'call', callId: 6, from: 'x', server: 'https://one.example'), 'open', shownFor: 'b');
+    expect(app.call?.accountId, 'b');
+    // An account the app does not have falls back to the saved addresses.
+    final app2 = app41();
+    app2.sessions['a'] = account('a', 'one.example');
+    app2.handleCallPush(const CallPush(type: 'call', callId: 7, from: 'x', server: 'https://one.example'), 'open', shownFor: 'zz');
+    expect(app2.call?.accountId, 'a');
+  });
+
   test('a push for a server we do not know is ignored', () {
     final app = app41();
     app.sessions['a'] = account('a', 'one.example');

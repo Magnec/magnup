@@ -370,7 +370,7 @@ async fn chat_in_channels_and_private() {
     assert_eq!(p["user"]["display_name"], "Mavis ☕");
 
     // Messages outside your channels are refused.
-    b.ok("channel.join", json!({"name": "#gizli"})).await;
+    b.ok("channel.join", json!({"name": "#gizli", "private": true})).await;
     assert_eq!(a.err("msg.send", json!({"target": "#gizli", "text": "x"})).await, "not_member");
     assert_eq!(a.err("msg.history", json!({"target": "#gizli"})).await, "not_member");
 }
@@ -392,11 +392,12 @@ async fn channels_roles_and_moderation() {
     assert_eq!(st["state"]["channel"]["name"], "#Sohbet");
     let st = b.ok("channel.join", json!({"name": "#sohbet"})).await; // case-insensitive
     assert_eq!(st["state"]["role"], "member");
-    assert_eq!(st["state"]["members"].as_array().unwrap().len(), 2);
+    // Since 4.2 everyone online is in a new public channel at once.
+    assert_eq!(st["state"]["members"].as_array().unwrap().len(), 5);
     c.ok("channel.join", json!({"name": "#sohbet"})).await;
     m.ok("channel.join", json!({"name": "#sohbet"})).await;
     let list = owner.ok("channel.list", json!({})).await;
-    assert!(list["channels"].as_array().unwrap().iter().any(|ch| ch["name"] == "#Sohbet" && ch["members_count"] == 4));
+    assert!(list["channels"].as_array().unwrap().iter().any(|ch| ch["name"] == "#Sohbet" && ch["members_count"] == 5));
 
     // Topic: members cannot, the manager can.
     assert_eq!(b.err("channel.topic", json!({"name": "#sohbet", "topic": "x"})).await, "forbidden");
@@ -596,7 +597,7 @@ async fn search_respects_membership() {
     let mut c = s.user("Pixel").await;
     a.ok("msg.send", json!({"target": "#genel", "text": "Kayıt ekranı yarın açılıyor"})).await;
     b.ok("msg.send", json!({"target": "#genel", "text": "ŞİFRE sıfırlama da çalışıyor mu?"})).await;
-    b.ok("channel.join", json!({"name": "#gizli"})).await;
+    b.ok("channel.join", json!({"name": "#gizli", "private": true})).await;
     b.ok("msg.send", json!({"target": "#gizli", "text": "gizli kayıt notu"})).await;
     a.ok("msg.send", json!({"target": "@Pixel", "text": "kayıt kodunu özelden attım"})).await;
     let del = a.ok("msg.send", json!({"target": "#genel", "text": "silinecek kayıt"})).await["message"]["id"].as_i64().unwrap();
@@ -1442,8 +1443,12 @@ async fn channels_for_everyone_and_who_may_write() {
     let r = owner.ok("channel.perms", json!({"name": "#duyuru"})).await;
     assert!(r["overrides"].as_array().unwrap().is_empty(), "{r}");
 
-    // Without "add everyone" a new channel has only its creator.
-    owner.ok("channel.join", json!({"name": "#ozel-oda"})).await;
+    // Since 4.2 a public channel is in the list of everyone online even without "add
+    // everyone"; a private one has only its creator.
+    owner.ok("channel.join", json!({"name": "#acik-oda"})).await;
+    let st = owner.ok("channel.join", json!({"name": "#acik-oda"})).await;
+    assert_eq!(st["state"]["members"].as_array().unwrap().len(), 3);
+    owner.ok("channel.join", json!({"name": "#ozel-oda", "private": true})).await;
     let st = owner.ok("channel.join", json!({"name": "#ozel-oda"})).await;
     assert_eq!(st["state"]["members"].as_array().unwrap().len(), 1);
 }
@@ -3305,8 +3310,8 @@ async fn community_welcome() {
     let mut yeni = s.user("Yenigelen").await;
     let dm = yeni.event_where("message.new", |d| d["message"]["extra"]["welcome"] == "Yenigelen").await;
     assert_eq!(dm["message"]["text"], "👋 Hoş geldin @Yenigelen! #tanisma kanalında kendini tanıt.");
-    let joined = yeni.event("channel.joined").await;
-    assert_eq!(joined["state"]["channel"]["name"], "#tanisma");
+    // Since 4.2 the public intro channel is already in the newcomer's list.
+    yeni.ok("msg.history", json!({"target": "#tanisma"})).await;
     let st = yeni.ok("server.rules", json!({})).await;
     assert_eq!(st["welcome"]["pending"], true);
     let wg = yeni.ok("welcome.get", json!({})).await;
@@ -5029,6 +5034,8 @@ async fn telsiz_channel_floor_and_clips() {
     let st = ece.ok("ptt.state", json!({"target": "#telsiz"})).await;
     assert_eq!((st["ttl"].as_i64(), st["max_ms"].as_i64(), st["can_talk"].as_bool(), st["can_cut"].as_bool()), (Some(300), Some(60_000), Some(true), Some(false)));
     assert!(st["speaker"].is_null());
+    // Since 4.2 public channels are joined automatically: Ece leaves this one.
+    ece.ok("channel.part", json!({"name": "#kisa"})).await;
     assert_eq!(ece.err("ptt.state", json!({"target": "#kisa"})).await, "not_member");
     deniz.ok("channel.join", json!({"name": "#yazi2"})).await;
     assert_eq!(deniz.err("ptt.talk", json!({"target": "#yazi2"})).await, "bad_request");
@@ -6248,6 +6255,32 @@ async fn panel_backups_owner_controls_deletion() {
     assert!(l.iter().any(|b| b["name"] == auto_name.as_str()));
 }
 
+/// Many "back up now" at once still stop at the limit of backups made by hand (TUR-24).
+#[tokio::test]
+async fn panel_backups_manual_limit_holds_under_concurrency() {
+    let s = start("open").await;
+    let _owner = s.user("Ayse").await;
+    let cem = s.user("Cem").await;
+    give(&s.app, uid(&s, "Cem"), "admin");
+    let http = reqwest::Client::new();
+    let mut tasks = Vec::new();
+    for _ in 0..16 {
+        let (http, url, token) = (http.clone(), format!("{}/api/admin/backups", s.base), cem.token.clone());
+        tasks.push(tokio::spawn(async move { http.post(url).bearer_auth(token).send().await.unwrap().status().as_u16() }));
+    }
+    let mut ok = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            200 => ok += 1,
+            403 => {}
+            other => panic!("status {other}"),
+        }
+    }
+    assert_eq!(ok, 10);
+    let manual = std::fs::read_dir(s._dir.path().join("backups")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains("-manual")).count();
+    assert_eq!(manual, 10);
+}
+
 /// The panel's file list gives admins no link to files in private messages (or not sent
 /// yet); the owner still gets them.
 #[tokio::test]
@@ -6460,8 +6493,9 @@ async fn owner_only_settings_add_everyone_and_bot_commands() {
     assert_eq!(r.status(), 403);
     assert_ne!(s.app.settings().push_gateway, "https://kotu.example");
 
-    // A member's "add everyone" is ignored; an admin's works.
-    dila.ok("channel.join", json!({"name": "#herkes-gelsin", "add_everyone": true})).await;
+    // A member's "add everyone" is ignored (since 4.2 a public channel reaches everyone
+    // online anyway, and the others when they log in); an admin's works.
+    dila.ok("channel.join", json!({"name": "#herkes-gelsin", "add_everyone": true, "private": true})).await;
     let ch = magnupd::db::channel_by_name(&s.app.db.lock().unwrap(), "#herkes-gelsin").unwrap().unwrap().id;
     assert_eq!(magnupd::db::member_count(&s.app.db.lock().unwrap(), ch).unwrap(), 1);
     cem.ok("channel.join", json!({"name": "#duyuru-odasi", "add_everyone": true})).await;
@@ -6948,6 +6982,25 @@ async fn register_mail_arrives_after_disconnect_and_greylisting() {
     assert!(r["token"].is_string());
 }
 
+/// Code mails waiting to be tried again are capped per server (TUR-24): beyond the cap a
+/// code mail gets one try only; when the waiting ones are done, retries come back.
+#[tokio::test]
+async fn code_mail_retries_are_capped() {
+    let s = start("open").await;
+    let (port, _mails) = smtp_sink(usize::MAX, Duration::ZERO).await;
+    mail_to_sink(&s, port);
+    s.app.set_mail_task_limit(1);
+    let mut c = s.client().await;
+    let r = c.ok("auth.register", json!({"username": "Bir", "email": "bir@test.dev", "password": "parola123"})).await;
+    assert_eq!(r["mail"], "retrying", "{r}");
+    let r = c.ok("auth.register", json!({"username": "Iki", "email": "iki@test.dev", "password": "parola123"})).await;
+    assert_eq!(r["mail"], "failed", "no retries beyond the cap: {r}");
+    // The first one gives up after its tries (4 × 300 ms); then there is room again.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let r = c.ok("auth.register", json!({"username": "Ucuncu", "email": "ucuncu@test.dev", "password": "parola123"})).await;
+    assert_eq!(r["mail"], "retrying", "{r}");
+}
+
 /// `auth.resend` (the app's "send again", and what it sends after a login of an unchecked
 /// account) mails a new code; a retry of a code that was replaced in the meantime is
 /// dropped, and a mail server that refuses for good is not asked again.
@@ -7061,4 +7114,260 @@ async fn review41_unverified_login_by_email_gets_a_code() {
     let mut c = s.client().await;
     let r = c.ok("auth.resend", json!({"username": "kimse@test.dev"})).await;
     assert_eq!(r, json!({}));
+}
+
+/// 4.2 (docs/OZELLIKLER-4-2.md): every public channel in everyone's list, leaving and
+/// hiding one, the counts for the connection log, saved messages and the media tab.
+#[tokio::test]
+async fn public_channels_hiding_saved_messages_media_and_stats() {
+    let s = start("open").await;
+    let mut owner = s.user("Patron").await;
+    owner.ok("channel.join", json!({"name": "#sohbet"})).await;
+    owner.ok("channel.join", json!({"name": "#gizli", "private": true})).await;
+    owner.ok("msg.send", json!({"target": "#sohbet", "text": "eski mesaj"})).await;
+
+    // A newcomer finds the public channels (already read), not the private one.
+    let ayse = s.user("Ayse").await;
+    let token = ayse.token.clone();
+    drop(ayse);
+    let mut a = s.client().await;
+    a.ok("auth.resume", json!({"token": token})).await;
+    let ready = a.event("ready").await;
+    let names: Vec<&str> = ready["channels"].as_array().unwrap().iter().map(|c| c["channel"]["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"#sohbet") && names.contains(&"#genel"), "{names:?}");
+    assert!(!names.contains(&"#gizli"));
+    let sohbet = ready["channels"].as_array().unwrap().iter().find(|c| c["channel"]["name"] == "#sohbet").unwrap();
+    assert_eq!(sohbet["unread"], 0);
+    assert!(sohbet.get("hidden").is_none());
+    assert_eq!(ready["stats"]["users"], 2);
+    assert!(ready["stats"]["online"].as_u64().unwrap() >= 1);
+    assert_eq!(ready["stats"]["public_channels"], 2);
+    assert!(ready["server"]["created"].as_i64().unwrap() > 0);
+    assert!(ready["server"]["features"].as_array().unwrap().iter().any(|f| f == "public_channels"));
+    owner.event_where("member.joined", |d| d["channel"] == "#sohbet" && d["user"]["username"] == "Ayse").await;
+
+    // A public channel made while she is online is in her list at once.
+    owner.ok("channel.join", json!({"name": "#yeni"})).await;
+    let j = a.event_where("channel.joined", |d| d["state"]["channel"]["name"] == "#yeni").await;
+    assert_eq!(j["state"]["members"].as_array().unwrap().len(), 2);
+    owner.ok("channel.join", json!({"name": "#gizli2", "private": true})).await;
+
+    // Leaving keeps her out, also after logging in again, until she joins herself.
+    a.ok("channel.part", json!({"name": "#yeni"})).await;
+    let mut a2 = s.client().await;
+    a2.ok("auth.resume", json!({"token": token})).await;
+    let ready = a2.event("ready").await;
+    assert!(!ready["channels"].as_array().unwrap().iter().any(|c| c["channel"]["name"] == "#yeni" || c["channel"]["name"] == "#gizli2"));
+    // Still in the channel list to join from.
+    let list = a2.ok("channel.list", json!({})).await;
+    assert!(list["channels"].as_array().unwrap().iter().any(|c| c["name"] == "#yeni"));
+    a2.ok("channel.join", json!({"name": "#yeni"})).await;
+    a2.ok("channel.part", json!({"name": "#yeni"})).await;
+    a2.ok("channel.join", json!({"name": "#yeni"})).await;
+
+    // Hiding: kept a member, every device hears it, `ready` says it.
+    assert_eq!(a2.err("channel.hide", json!({"name": "#gizli", "hidden": true})).await, "not_member");
+    let r = a2.ok("channel.hide", json!({"name": "#sohbet", "hidden": true})).await;
+    assert_eq!(r["hidden"], true);
+    assert_eq!(a.event("channel.hidden").await["name"], "#sohbet");
+    let mut a3 = s.client().await;
+    a3.ok("auth.resume", json!({"token": token})).await;
+    let ready = a3.event("ready").await;
+    let sohbet = ready["channels"].as_array().unwrap().iter().find(|c| c["channel"]["name"] == "#sohbet").unwrap();
+    assert_eq!(sohbet["hidden"], true);
+    a3.ok("channel.hide", json!({"name": "#sohbet", "hidden": false})).await;
+
+    // Saved messages live on the server, follow edits and go when the message goes.
+    let m = owner.ok("msg.send", json!({"target": "#sohbet", "text": "kaydet beni https://magnup.com/blog."})).await["message"]["id"].as_i64().unwrap();
+    let r = a3.ok("saved.add", json!({"id": m, "created": 1000})).await;
+    assert_eq!(r["item"]["message"]["text"], "kaydet beni https://magnup.com/blog.");
+    assert_eq!(r["item"]["created"], 1000);
+    assert_eq!(a.event("saved.added").await["item"]["message_id"], m);
+    a3.ok("saved.add", json!({"id": m})).await;
+    assert_eq!(a3.err("saved.add", json!({"id": 999999})).await, "not_found");
+    let g = owner.ok("msg.send", json!({"target": "#gizli", "text": "sır"})).await["message"]["id"].as_i64().unwrap();
+    assert_eq!(a3.err("saved.add", json!({"id": g})).await, "not_found");
+    // An encrypted message is not saved on the server, not even as a reference.
+    let enc = owner.ok("msg.send", json!({"target": "#sohbet", "text": "şifreli"})).await["message"]["id"].as_i64().unwrap();
+    s.app.db.lock().unwrap().execute("UPDATE messages SET extra = '{\"e2ee\":{}}' WHERE id = ?1", [enc]).unwrap();
+    assert_eq!(a3.err("saved.add", json!({"id": enc})).await, "bad_request");
+    let list = a3.ok("saved.list", json!({})).await;
+    assert_eq!(list["saved"].as_array().unwrap().len(), 1);
+    assert_eq!(list["more"], false);
+    owner.ok("msg.edit", json!({"id": m, "text": "düzenlendi https://magnup.com/blog"})).await;
+    let list = a3.ok("saved.list", json!({})).await;
+    assert_eq!(list["saved"][0]["message"]["text"], "düzenlendi https://magnup.com/blog");
+
+    // The media tab: links and files, page by page; not for those outside.
+    let links = a3.ok("media.list", json!({"target": "#sohbet", "kind": "links"})).await;
+    assert_eq!(links["items"][0]["url"], "https://magnup.com/blog");
+    assert_eq!(links["items"][0]["message_id"], m);
+    let http = reqwest::Client::new();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    for i in 0..3 {
+        let r: Value = http
+            .post(format!("{}/api/upload", s.base))
+            .bearer_auth(&owner.token)
+            .header("content-type", if i == 2 { "application/pdf" } else { "image/png" })
+            .header("x-filename", if i == 2 { "belge.pdf" } else { "resim.png" })
+            .body(if i == 2 { b"%PDF-1.4 deneme".to_vec() } else { png.clone() })
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        owner.ok("msg.send", json!({"target": "#sohbet", "text": "", "attachments": [r["attachment"]["id"]]})).await;
+    }
+    let page = a3.ok("media.list", json!({"target": "#sohbet", "kind": "media", "limit": 1})).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["more"], true);
+    let page2 = a3.ok("media.list", json!({"target": "#sohbet", "kind": "media", "limit": 5, "before": page["before"]})).await;
+    assert_eq!(page2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page2["more"], false);
+    assert_eq!(page2["items"][0]["attachment"]["mime"], "image/png");
+    let files = a3.ok("media.list", json!({"target": "#sohbet", "kind": "files"})).await;
+    assert_eq!(files["items"][0]["attachment"]["name"], "belge.pdf");
+    assert_eq!(a3.err("media.list", json!({"target": "#gizli", "kind": "media"})).await, "not_member");
+    assert_eq!(a3.err("media.list", json!({"target": "#sohbet", "kind": "x"})).await, "bad_request");
+
+    owner.ok("msg.delete", json!({"id": m})).await;
+    let list = a3.ok("saved.list", json!({})).await;
+    assert_eq!(list["saved"][0]["gone"], true);
+    assert!(list["saved"][0].get("message").is_none());
+    a3.ok("saved.remove", json!({"id": m})).await;
+    assert_eq!(a.event("saved.removed").await["message_id"], m);
+    assert!(a3.ok("saved.list", json!({})).await["saved"].as_array().unwrap().is_empty());
+    a3.ok("saved.clear", json!({})).await;
+}
+
+/// End-to-end encrypted private channels (4.2, karar 0061 §B, PROTOCOL §39): only managers
+/// of private text channels turn it on, for good; plain text is refused (older apps get a
+/// text instead of ciphertext); sender keys go only to members' devices; the epoch goes up
+/// when a member or a member's device goes, and older epochs are refused.
+#[tokio::test]
+async fn e2ee_channels_flag_rules_plaintext_and_rekey() {
+    const VIEW: u64 = 1;
+    const SEND: u64 = 2;
+    let s = start("open").await;
+    let mut a = s.user("Asli").await;
+    let mut b = s.user("Baran").await;
+    let mut k = s.user("Kerem").await;
+    let uid = |n: &str| magnupd::db::user_by_name(&s.app.db.lock().unwrap(), n).unwrap().unwrap().id;
+    let key = |c: char| -> String { format!("{}=", c.to_string().repeat(43)) };
+    let sig = |c: char| -> String { format!("{}==", c.to_string().repeat(86)) };
+    for (cl, c, dev) in [(&mut a, 'A', "asli-telefon-0001"), (&mut b, 'B', "baran-telefon-001"), (&mut k, 'K', "kerem-telefon-001")] {
+        cl.ok("e2ee.setup", json!({"key": key(c), "backup": "{}", "sign": key('S')})).await;
+        cl.ok("e2ee.device.publish", json!({"id": dev, "ik": key(c), "sk": key('T'), "cert": sig('C'), "spk": {"id": 1, "pub": key('P'), "sig": sig('G')}})).await;
+    }
+    a.ok("channel.join", json!({"name": "#acik"})).await;
+    a.ok("channel.join", json!({"name": "#gizli", "private": true})).await;
+    for n in ["Baran", "Kerem"] {
+        a.ok("channel.perms.set", json!({"name": "#gizli", "kind": "user", "target": uid(n), "allow": VIEW | SEND})).await;
+    }
+    b.event_where("channel.joined", |j| j["state"]["channel"]["name"] == "#gizli").await;
+    k.event_where("channel.joined", |j| j["state"]["channel"]["name"] == "#gizli").await;
+    b.ok("msg.send", json!({"target": "#gizli", "text": "şifresiz, açmadan önce"})).await;
+
+    // Who may turn it on, where, and how.
+    assert_eq!(a.err("channel.e2ee.enable", json!({"name": "#acik", "confirm": "#acik"})).await, "bad_request");
+    assert_eq!(b.err("channel.e2ee.enable", json!({"name": "#gizli", "confirm": "#gizli"})).await, "forbidden");
+    assert_eq!(a.err("channel.e2ee.enable", json!({"name": "#gizli"})).await, "bad_request");
+    let r = a.ok("channel.e2ee.enable", json!({"name": "#gizli", "confirm": "#GIZLI"})).await;
+    let info = r["channel"]["e2ee"].clone();
+    assert_eq!(info["epoch"], 1);
+    assert_eq!(info["by"], "Asli");
+    let ch = info["id"].as_str().unwrap().to_string();
+    assert_eq!(ch.len(), 22);
+    let up = b.event_where("channel.updated", |e| e["channel"]["name"] == "#gizli").await;
+    assert_eq!(up["channel"]["e2ee"]["id"], ch.as_str());
+    let sys = b.event_where("message.new", |e| e["message"]["extra"]["system"]["kind"] == "e2ee").await;
+    assert!(sys["message"]["text"].as_str().unwrap().contains("Asli"));
+    assert_eq!(a.err("channel.e2ee.enable", json!({"name": "#gizli", "confirm": "#gizli"})).await, "conflict");
+    // It stays private and stays on: there is no method to turn it off.
+    assert_eq!(a.err("channel.update", json!({"name": "#gizli", "private": false})).await, "bad_request");
+    assert_eq!(a.err("channel.perms.set", json!({"name": "#gizli", "kind": "role", "target": 1, "allow": VIEW})).await, "bad_request");
+    a.ok("channel.update", json!({"name": "#gizli", "topic": "konu"})).await;
+
+    // Plain text (an app before 4.2), polls, scheduled messages and bots' paths are refused.
+    assert_eq!(b.err("msg.send", json!({"target": "#gizli", "text": "merhaba"})).await, "forbidden");
+    let at = magnupd::util::now_ms() + 120_000;
+    assert_eq!(b.err("msg.schedule", json!({"target": "#gizli", "text": "sonra", "at": at})).await, "forbidden");
+    let pay = |dev: &str, ep: i64, i: i64| json!({"v": 3, "ch": ch, "d": dev, "k": "anahtar-bir", "ep": ep, "i": i, "c": "U0lGUkVMSQ==", "s": sig('Z')});
+    let mut poll = json!({"target": "#gizli", "text": "", "e2ee": pay("baran-telefon-001", 1, 0)});
+    poll["poll"] = json!({"question": "?", "options": ["a", "b"]});
+    assert_eq!(b.err("msg.send", poll).await, "bad_request");
+
+    // Ciphertext under the channel's id and epoch, from one of the sender's devices.
+    let m = b.ok("msg.send", json!({"target": "#gizli", "text": "görmezden gelinir", "e2ee": pay("baran-telefon-001", 1, 0)})).await;
+    let mid = m["message"]["id"].as_i64().unwrap();
+    assert_eq!(m["message"]["extra"]["e2ee_ch"]["k"], "anahtar-bir");
+    assert!(m["message"]["extra"].get("e2ee").is_none(), "4.1 apps must not take it for a private message");
+    assert!(m["message"]["text"].as_str().unwrap().contains("4.2"), "older apps read an update notice: {m}");
+    let stored: String = s.app.db.lock().unwrap().query_row("SELECT text FROM messages WHERE id = ?1", [mid], |r| r.get(0)).unwrap();
+    assert_eq!(stored, "");
+    let mut other = pay("baran-telefon-001", 1, 1);
+    other["ch"] = json!("baska-bir-kanal-kimligi");
+    assert_eq!(b.err("msg.send", json!({"target": "#gizli", "e2ee": other})).await, "bad_request");
+    assert_eq!(b.err("msg.send", json!({"target": "#gizli", "e2ee": pay("asli-telefon-0001", 1, 1)})).await, "bad_request");
+    assert_eq!(b.err("msg.send", json!({"target": "#acik", "e2ee": pay("baran-telefon-001", 1, 1)})).await, "bad_request");
+    // The server cannot read it: no forwarding, no saving on the server, no search hit.
+    assert_eq!(a.err("msg.send", json!({"target": "#acik", "text": "", "forward": mid})).await, "bad_request");
+    assert_eq!(a.err("saved.add", json!({"id": mid})).await, "bad_request");
+    // Edits are ciphertext too.
+    assert_eq!(b.err("msg.edit", json!({"id": mid, "text": "düz"})).await, "bad_request");
+    b.ok("msg.edit", json!({"id": mid, "e2ee": pay("baran-telefon-001", 1, 2)})).await;
+    let ed = a.event_where("message.edited", |e| e["id"] == mid).await;
+    assert_eq!(ed["extra"]["e2ee_ch"]["i"], 2);
+    // A report carries only what the reporter chose to share.
+    a.ok("report.create", json!({"message": mid, "reason": "spam", "excerpt": "çözülmüş metin"})).await;
+    let ex: String = s.app.db.lock().unwrap().query_row("SELECT excerpt FROM reports ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(ex, "🔒 çözülmüş metin");
+
+    // Who the keys go to, in one snapshot.
+    let snap = b.ok("e2ee.channel", json!({"name": "#gizli"})).await;
+    assert_eq!(snap["id"], ch.as_str());
+    assert_eq!(snap["members"].as_object().unwrap().len(), 3);
+    assert_eq!(snap["members"]["Kerem"]["devices"][0]["id"], "kerem-telefon-001");
+    // Sender keys only to members' devices, under the current epoch.
+    let send = |keys: Value, epoch: i64| json!({"channel": "#gizli", "device": "baran-telefon-001", "key": "anahtar-bir", "epoch": epoch, "keys": keys});
+    b.ok("e2ee.skey.send", send(json!({"asli-telefon-0001": "QUJD", "kerem-telefon-001": "QUJD"}), 1)).await;
+    k.event_where("e2ee.skeys", |e| e["channel"] == "#gizli").await;
+    let w = k.ok("e2ee.skeys", json!({})).await;
+    assert_eq!(w["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(w["keys"][0]["from"], "Baran");
+    assert_eq!(w["keys"][0]["ch"], ch.as_str());
+    let kid = w["keys"][0]["id"].clone();
+    // A device that is not the caller's cannot acknowledge it away; the owner can.
+    assert_eq!(a.ok("e2ee.skeys.ack", json!({"ids": [kid]})).await["deleted"], 0);
+    assert_eq!(k.ok("e2ee.skeys.ack", json!({"ids": [kid]})).await["deleted"], 1);
+    assert!(k.ok("e2ee.skeys", json!({})).await["keys"].as_array().unwrap().is_empty());
+    b.ok("e2ee.skey.send", send(json!({"kerem-telefon-001": "REVG"}), 1)).await;
+
+    // Kerem is removed: the epoch goes up, keys waiting for him go, the old epoch is refused.
+    a.ok("channel.kick", json!({"name": "#gizli", "user": "Kerem"})).await;
+    assert_eq!(b.ok("e2ee.channel", json!({"name": "#gizli"})).await["epoch"], 2);
+    let waiting: i64 = s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM e2ee_skeys WHERE device = 'kerem-telefon-001'", [], |r| r.get(0)).unwrap();
+    assert_eq!(waiting, 0);
+    assert_eq!(b.err("msg.send", json!({"target": "#gizli", "e2ee": pay("baran-telefon-001", 1, 3)})).await, "conflict");
+    assert_eq!(b.err("e2ee.skey.send", send(json!({"asli-telefon-0001": "QUJD"}), 1)).await, "conflict");
+    assert_eq!(b.err("e2ee.skey.send", send(json!({"kerem-telefon-001": "QUJD"}), 2)).await, "bad_request");
+    b.ok("msg.send", json!({"target": "#gizli", "e2ee": pay("baran-telefon-001", 2, 0)})).await;
+    assert_eq!(k.err("e2ee.channel", json!({"name": "#gizli"})).await, "not_member");
+    // A member's device goes: the epoch goes up again.
+    a.ok("e2ee.device.remove", json!({"id": "asli-telefon-0001"})).await;
+    assert_eq!(b.ok("e2ee.channel", json!({"name": "#gizli"})).await["epoch"], 3);
+
+    // A newcomer's history leaves out the encrypted lines from before they joined (they
+    // could not read them); the plain lines from before encryption stay as they were.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let st = k.ok("channel.join", json!({"name": "#gizli"})).await;
+    assert_eq!(st["state"]["channel"]["e2ee"]["id"], ch.as_str());
+    let h = k.ok("msg.history", json!({"target": "#gizli"})).await;
+    let msgs = h["messages"].as_array().unwrap();
+    assert!(msgs.iter().all(|m| m["extra"].get("e2ee_ch").is_none()), "{h}");
+    assert!(msgs.iter().any(|m| m["text"] == "şifresiz, açmadan önce"));
+    let h = b.ok("msg.history", json!({"target": "#gizli"})).await;
+    assert_eq!(h["messages"].as_array().unwrap().iter().filter(|m| m["extra"].get("e2ee_ch").is_some()).count(), 2);
 }

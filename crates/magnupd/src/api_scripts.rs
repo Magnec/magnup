@@ -647,7 +647,7 @@ fn may_see(app: &App, s: &ScriptRow, event: &str, row: &db::MessageRow, from_bot
 /// `dm` (only that script: never a conversation between two people). Encrypted messages
 /// cannot be read by the server and reach no script.
 pub(crate) fn on_message(app: &Arc<App>, row: &db::MessageRow, from_bot: bool, writing: Option<u8>) {
-    if row.deleted || row.extra.as_ref().is_some_and(|x| x.get("e2ee").is_some()) {
+    if row.deleted || db::is_encrypted(row.extra.as_ref()) {
         return;
     }
     let depth = chain_of(app, row.conv, from_bot, writing);

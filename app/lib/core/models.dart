@@ -400,6 +400,9 @@ class Buffer {
   /// For channels: still joined. A kicked or parted channel stays open but inactive.
   bool joined = true;
 
+  /// Magnup (4.2): the member hid this channel from the list (`channel.hide`).
+  bool hidden = false;
+
   /// A Magnup voice room (kind "voice" or "stage").
   bool voiceRoom = false;
 
@@ -413,6 +416,9 @@ class Buffer {
 
   /// A verified person's safety number changed: warn in the conversation.
   bool identityWarning = false;
+
+  /// Magnup channel (4.2): end-to-end encrypted, `{id, epoch, since, by}`; null if not.
+  Map<String, dynamic>? e2eeChannel;
 
   /// Magnup (karar 0048 §G): the disappearing-message timer in seconds (0 off), how long
   /// the server keeps messages here (days, 0 forever; null not asked yet) and whether
@@ -608,6 +614,16 @@ class AccountSession {
   int? reconnectIn;
   String? nick;
 
+  /// The connection log (4.2): tries since the last good connection, when the next one
+  /// starts, why the last one failed (already worded), and the server's counts (`ready.stats`).
+  int reconnectAttempt = 0;
+  DateTime? reconnectAt;
+  String? lastError;
+  Map<String, dynamic>? serverStats;
+
+  /// Saved messages of this account came from the server at least once (4.2).
+  bool savedSynced = false;
+
   /// IRC: our user modes ("iwxo") and whether we are an IRC operator.
   String ircModes = '';
   bool ircOper = false;
@@ -774,16 +790,45 @@ class SavedMessage {
     required this.text,
     required this.time,
     this.msgid,
-  });
+    DateTime? savedAt,
+    this.deviceOnly = false,
+    this.gone = false,
+  }) : savedAt = savedAt ?? time;
 
   final String accountId, network, buffer, from, text;
   final DateTime time;
   final String? msgid;
 
+  /// When it was saved (the list is newest first).
+  final DateTime savedAt;
+
+  /// Kept on this device only (4.2): end-to-end encrypted messages, IRC, or saved while
+  /// saving on the server was off or not offered by the server.
+  final bool deviceOnly;
+
+  /// The server says the message was deleted or can no longer be read.
+  final bool gone;
+
+  /// The Magnup message id, when this is a Magnup message.
+  int? get serverId => msgid == null ? null : int.tryParse(msgid!);
+
   bool matches(String account, String buf, ChatLine l) =>
       accountId == account &&
       buffer.toLowerCase() == buf.toLowerCase() &&
       (msgid != null && l.msgid != null ? msgid == l.msgid : (from == (l.from ?? '') && text == l.text && time == l.time));
+
+  SavedMessage copyWith({bool? deviceOnly, bool? gone}) => SavedMessage(
+        accountId: accountId,
+        network: network,
+        buffer: buffer,
+        from: from,
+        text: text,
+        time: time,
+        msgid: msgid,
+        savedAt: savedAt,
+        deviceOnly: deviceOnly ?? this.deviceOnly,
+        gone: gone ?? this.gone,
+      );
 
   Map<String, dynamic> toJson() => {
         'account': accountId,
@@ -793,10 +838,14 @@ class SavedMessage {
         'text': text,
         'time': time.millisecondsSinceEpoch,
         'msgid': msgid,
+        'saved_at': savedAt.millisecondsSinceEpoch,
+        if (deviceOnly) 'device_only': true,
+        if (gone) 'gone': true,
       };
 
   static SavedMessage? fromJson(Map<String, dynamic> j) {
     try {
+      final saved = (j['saved_at'] as num?)?.toInt();
       return SavedMessage(
         accountId: j['account'] as String,
         network: j['network'] as String? ?? '',
@@ -805,6 +854,9 @@ class SavedMessage {
         text: j['text'] as String? ?? '',
         time: DateTime.fromMillisecondsSinceEpoch((j['time'] as num).toInt()),
         msgid: j['msgid'] as String?,
+        savedAt: saved == null ? null : DateTime.fromMillisecondsSinceEpoch(saved),
+        deviceOnly: j['device_only'] as bool? ?? false,
+        gone: j['gone'] as bool? ?? false,
       );
     } catch (_) {
       return null;
@@ -840,9 +892,17 @@ class ThreadState {
 
 /// A one-to-one call on a Magnup server, ringing or in progress.
 class CallInfo {
-  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing'});
+  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing', DateTime? since})
+      : since = since ?? DateTime.now(),
+        seen = since ?? DateTime.now();
   final String accountId;
   final int id;
+
+  /// When the app first heard of it, and when its server last confirmed it (`call.ringing`
+  /// or `call.state` for it). A call whose end the app missed (the connection was down
+  /// when it ended) must not keep the line busy (4.2, karar 0061 §A.3).
+  final DateTime since;
+  DateTime seen;
 
   /// The other person.
   final String peer;

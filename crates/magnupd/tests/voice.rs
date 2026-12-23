@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer};
 use str0m::media::{Direction, Frequency, MediaKind, MediaTime};
 use str0m::net::{Protocol, Receive};
+use str0m::rtp::VideoOrientation;
 use str0m::{Candidate, Event, Input, Output, Rtc};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -89,6 +90,9 @@ struct RtcPeer {
     restart: mpsc::Sender<()>,
     reoffers: mpsc::Receiver<String>,
     reanswers: mpsc::Sender<String>,
+    /// Camera frames received, and how many of them carried a 90° rotation (CVO).
+    video: Arc<AtomicUsize>,
+    rotated: Arc<AtomicUsize>,
 }
 
 fn spawn_rtc() -> (RtcPeer, String) {
@@ -166,7 +170,7 @@ fn spawn_rtc() -> (RtcPeer, String) {
             let _ = rtc.handle_input(Input::Timeout(Instant::now()));
         }
     });
-    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx }, offer_sdp)
+    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx, video: Default::default(), rotated: Default::default() }, offer_sdp)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -754,6 +758,8 @@ fn spawn_app_peer(video: bool, hold: Duration) -> (RtcPeer, String, Value) {
     let (ans_tx, ans_rx) = mpsc::channel::<String>();
     let received = Arc::new(AtomicUsize::new(0));
     let got = received.clone();
+    let (video_in, rotated) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (got_video, got_rotated) = (video_in.clone(), rotated.clone());
     let (restart_tx, _restart_rx) = mpsc::channel::<()>();
     let (_reoffer_tx, reoffer_rx) = mpsc::channel::<String>();
     let (reans_tx, _reans_rx) = mpsc::channel::<String>();
@@ -791,7 +797,8 @@ fn spawn_app_peer(video: bool, hold: Duration) -> (RtcPeer, String, Value) {
                     // spans packets and goes through the pacer.
                     let mut data = vec![0u8; 3000];
                     data[0] = if frame % 30 == 0 { 0x10 } else { 0x11 };
-                    let _ = w.write(pt, now, MediaTime::new(vts, Frequency::NINETY_KHZ), data);
+                    // A phone held upright: its camera tags the pictures as turned 90°.
+                    let _ = w.video_orientation(VideoOrientation::Deg90).write(pt, now, MediaTime::new(vts, Frequency::NINETY_KHZ), data);
                 }
                 vts += 3000;
                 frame += 1;
@@ -807,6 +814,11 @@ fn spawn_app_peer(video: bool, hold: Duration) -> (RtcPeer, String, Value) {
                     Output::Event(Event::MediaData(d)) => {
                         if d.params.spec().codec == str0m::format::Codec::Opus {
                             got.fetch_add(1, Ordering::SeqCst);
+                        } else {
+                            got_video.fetch_add(1, Ordering::SeqCst);
+                            if d.ext_vals.video_orientation == Some(VideoOrientation::Deg90) {
+                                got_rotated.fetch_add(1, Ordering::SeqCst);
+                            }
                         }
                     }
                     Output::Event(_) => {}
@@ -822,7 +834,7 @@ fn spawn_app_peer(video: bool, hold: Duration) -> (RtcPeer, String, Value) {
             let _ = rtc.handle_input(Input::Timeout(Instant::now()));
         }
     });
-    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx }, offer_sdp, labels)
+    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx, video: video_in, rotated }, offer_sdp, labels)
 }
 
 /// 4.0.1 (karar 0054 §2): "a call ends as soon as the other side answers", voice and
@@ -1156,4 +1168,149 @@ async fn r1_ice_tcp_first_frame_and_address_cap() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut again = tokio::net::TcpStream::connect(media).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_millis(300), again.read(&mut buf)).await.is_err(), "closed ones free their place");
+}
+
+// ------------------------------------------------------------------ 4.2 (karar 0061 §A)
+
+/// A phone camera showed sideways on the desktop: libwebrtc on a phone does not turn its
+/// pictures when the other side accepts the video-orientation extension, it tags them
+/// (CVO), and the SFU forwarded the frames without the tag. The extension is offered on
+/// the viewer's lines and the tag reaches the viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_cameras_rotation_reaches_the_viewer() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    a.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    let (ra, offer, labels) = spawn_app_peer(true, Duration::ZERO);
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer, "tracks": labels})).await;
+    let sdp = ans["sdp"].as_str().unwrap().to_string();
+    assert!(sdp.contains("urn:3gpp:video-orientation"), "the server accepts the rotation tag: {sdp}");
+    // Lost video packets are asked for again (NACK) and resent on their own stream (RTX);
+    // Opus may carry in-band FEC; both directions estimate bandwidth (transport-cc).
+    for want in ["nack", "rtx/90000", "useinbandfec=1", "transport-cc"] {
+        assert!(sdp.contains(want), "{want}: {sdp}");
+    }
+    ra.offers.send(sdp).unwrap();
+    a.ok("voice.media", json!({"room": "#oda", "camera": true})).await;
+    b.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    let (rb, offer, labels) = spawn_app_peer(false, Duration::ZERO);
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer, "tracks": labels})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    // The server's offer of Ayşe's lines to Burak carries the extension too.
+    let mut offered = false;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && rb.rotated.load(Ordering::SeqCst) < 10 {
+        for (peer, rtc) in [(&mut a, &ra), (&mut b, &rb)] {
+            for off in peer.take_events("voice.offer").await {
+                let sdp = off["sdp"].as_str().unwrap();
+                if sdp.contains("m=video") && sdp.contains("urn:3gpp:video-orientation") {
+                    offered = true;
+                }
+                rtc.offers.send(sdp.to_string()).unwrap();
+            }
+            while let Ok(ans) = rtc.answers.try_recv() {
+                peer.ok("voice.answer", json!({"room": "#oda", "sdp": ans})).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(offered, "the viewer's video lines offer the rotation extension");
+    let (got, rot) = (rb.video.load(Ordering::SeqCst), rb.rotated.load(Ordering::SeqCst));
+    assert!(rot >= 10, "Burak gets Ayşe's camera with its rotation: {rot} of {got} frames");
+    assert_eq!(got, rot, "every forwarded frame keeps the tag");
+}
+
+/// A push gateway without a Firebase key (4.2 gateway: `/v1/status` says `fcm: false`,
+/// wake-ups are 503): the apps hear that a call cannot ring their phone while it is
+/// closed, and the caller hears that the callee's phone cannot be rung.
+async fn gateway_without_fcm() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+    use axum::{extract::State, routing::{get, post}};
+    type Hits = Arc<std::sync::Mutex<Vec<Value>>>;
+    let hits: Hits = Default::default();
+    async fn wake(State(h): State<Hits>, body: axum::body::Bytes) -> (axum::http::StatusCode, axum::Json<Value>) {
+        h.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+        (axum::http::StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": "fcm"})))
+    }
+    let r = axum::Router::new()
+        .route("/v1/wake", post(wake))
+        .route("/v1/status", get(|| async { axum::Json(json!({"fcm": false, "wns": false, "version": "4.2.0"})) }))
+        .with_state(hits.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    (format!("http://{addr}"), hits)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn apps_hear_when_call_pushes_cannot_ring() {
+    let s = start_voice(|_| {}).await;
+    let (gw, _hits) = gateway_without_fcm().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+    assert_eq!(b.ok("push.status", json!({})).await["call_push"], "none");
+    let r = b.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak"})).await;
+    assert!(r["call_push"].is_string(), "{r}");
+    let mut seen = Value::Null;
+    for _ in 0..100 {
+        seen = b.ok("push.status", json!({})).await;
+        if seen["call_push"] == "no_fcm" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(seen["call_push"], "no_fcm", "{seen}");
+    assert_eq!(seen["registered"], true);
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Burak's app is closed and his only phone cannot be woken: the call still starts
+    // (it rings his other devices if any come online), but the caller is told.
+    let r = a.ok("call.start", json!({"user": "burak"})).await;
+    assert_eq!(r["online"], false);
+    assert_eq!(r["push"], false, "{r}");
+    a.ok("call.end", json!({"id": r["id"]})).await;
+    // With the app open the call rings over the connection as always.
+    let mut b = resume(&s, &btoken).await;
+    wait_event(&mut b, "ready").await;
+    let r = a.ok("call.start", json!({"user": "burak"})).await;
+    assert_eq!(r["online"], true);
+    assert_eq!(wait_event(&mut b, "call.ringing").await["id"], r["id"]);
+}
+
+/// 4.2: everyone in a room hears how well each participant's link works (`voice.quality`),
+/// and `voice.state` carries it from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_room_hears_each_connections_quality() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    a.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer_a})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    b.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer_b})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    let started = Instant::now();
+    {
+        let mut pairs = [(&mut a, &ra, "#oda"), (&mut b, &rb, "#oda")];
+        relay_until(&mut pairs, || started.elapsed() > Duration::from_secs(5)).await;
+    }
+    let q = a.take_events("voice.quality").await;
+    assert!(q.iter().any(|e| e["room"] == "#oda" && e["user"] == "burak" && e["quality"] == "good"), "{q:?}");
+    assert!(q.iter().any(|e| e["user"] == "ayse"), "one's own link too: {q:?}");
+    // A state sent after that carries the level.
+    a.take_events("voice.state").await;
+    b.ok("voice.mute", json!({"room": "#oda", "muted": true})).await;
+    let st = wait_event(&mut a, "voice.state").await;
+    let burak = st["participants"].as_array().unwrap().iter().find(|p| p["user"] == "burak").unwrap().clone();
+    assert_eq!(burak["quality"], "good", "{st}");
 }

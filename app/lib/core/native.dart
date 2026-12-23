@@ -61,11 +61,17 @@ class NativeCore {
     final p = dataDir.toNativeUtf8();
     try {
       final r = _init(p);
+      wasRunning = r == 1;
       return r == 0 || r == 1;
     } finally {
       malloc.free(p);
     }
   }
+
+  /// The core was already running in this process when [init] was called: this Dart side
+  /// is a new one (Android: the app's screen was rebuilt while the process lived on), and
+  /// the core's connections and queued events belong to the one before.
+  bool wasRunning = false;
 
   /// Runs one command and returns the decoded reply.
   Map<String, dynamic> call(Map<String, dynamic> command) {

@@ -7,6 +7,9 @@ import 'package:flutter/material.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import 'buffer_list.dart' show ChannelTile;
+import 'channel_list_dialog.dart';
+import 'e2ee_ui.dart' show canEnableChannelE2ee, showChannelE2eeEnable;
+import 'media_tab.dart';
 import 'magnup_people.dart' show PermissionOverrides, showMagnupChannelSettings;
 import 'scope.dart';
 import 'purge_ui.dart';
@@ -17,6 +20,9 @@ import '../l10n/l10n.dart';
 
 final Set<String> _collapsed = {};
 
+/// Servers whose "Hidden channels" section is open (closed by default).
+final Set<String> _hiddenOpen = {};
+
 List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool Function(String) isSel, void Function(String) open) {
   final app = AppScope.of(context);
   final arrange = s.can(P.manageChannel);
@@ -26,7 +32,12 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
       return p != 0 ? p : a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
   final known = {for (final c in s.categories) c.id};
-  List<Buffer> inCat(int? id) => channels.where((b) => id == null ? (b.category == null || !known.contains(b.category)) : b.category == id).toList();
+  // Hidden channels (4.2) stay out of their category, unless open on screen.
+  final hidden = channels.where((b) => b.hidden && b.joined).toList();
+  List<Buffer> inCat(int? id) => channels
+      .where((b) => !(b.hidden && b.joined) || isSel(b.name))
+      .where((b) => id == null ? (b.category == null || !known.contains(b.category)) : b.category == id)
+      .toList();
 
   Widget tile(Buffer b, int? cat, List<Buffer> siblings) {
     final plain = b.voiceRoom
@@ -36,6 +47,9 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
     final child = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapUp: (d) => _channelMenu(context, s, b, d.globalPosition),
+      // Phones have no right click: a long press opens the same menu (people who arrange
+      // channels drag them with it instead).
+      onLongPressStart: arrange ? null : (d) => _channelMenu(context, s, b, d.globalPosition),
       child: plain,
     );
     if (!arrange) return child;
@@ -69,6 +83,8 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
       onAdd: s.state == ConnState.connected && !s.authRequired ? () => showCreateChannelDialog(context, s) : null,
       onNewCategory: arrange ? () => _categoryDialog(context, s) : null,
       onDrop: arrange ? (name) => _move(context, s, name, null) : null,
+      // The channel list is always one click away (4.2).
+      onBrowse: s.state == ConnState.connected && !s.authRequired ? () => showChannelListDialog(context, s.info.id) : null,
     ),
   ];
   final loose = inCat(null);
@@ -111,6 +127,23 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
       }
     }
   }
+  if (hidden.isNotEmpty) {
+    final key = s.info.id;
+    final open = _hiddenOpen.contains(key);
+    out.add(_Header(
+      title: l10n.sideHiddenChannels(hidden.length).toUpperCase(),
+      folded: !open,
+      onToggle: () {
+        open ? _hiddenOpen.remove(key) : _hiddenOpen.add(key);
+        app.changed();
+      },
+    ));
+    if (open) {
+      for (final b in hidden) {
+        out.add(Opacity(opacity: 0.7, child: tile(b, b.category, hidden)));
+      }
+    }
+  }
   return out;
 }
 
@@ -123,6 +156,10 @@ Future<void> _channelMenu(BuildContext context, AccountSession s, Buffer b, Offs
     position: RelativeRect.fromRect(pos & const Size(1, 1), Offset.zero & overlay.size),
     items: [
       PopupMenuItem(value: 'settings', child: Text(s.can(P.manageChannel) ? l10n.sideChannelSettings : l10n.sideChannelInfo)),
+      if (b.joined && app.canHideChannels(s)) PopupMenuItem(value: 'hide', child: Text(b.hidden ? l10n.sideUnhideChannel : l10n.sideHideChannel)),
+      if (b.joined) PopupMenuItem(value: 'mute', child: Text(app.notifyLevel(s.info.id, b) == 'none' ? l10n.sideUnmuteChannel : l10n.sideMuteChannel)),
+      if (b.joined && !b.voiceRoom && app.hasMediaTab(s)) PopupMenuItem(value: 'media', child: Text(l10n.mediaTitle)),
+      if (canEnableChannelE2ee(s, b)) PopupMenuItem(value: 'e2ee_on', child: Text(l10n.e2eeChTurnOn)),
       if (canPurge(s, b)) PopupMenuItem(value: 'purge', child: Text(l10n.sidePurge, style: TextStyle(color: MagnupColors.danger))),
       if (b.joined && !b.voiceRoom) PopupMenuItem(value: 'leave', child: Text(l10n.cmdLeaveDesc)),
     ],
@@ -131,8 +168,17 @@ Future<void> _channelMenu(BuildContext context, AccountSession s, Buffer b, Offs
   switch (choice) {
     case 'settings':
       await showMagnupChannelSettings(context, s.info.id, b.name);
+    case 'hide':
+      final err = await app.setChannelHidden(s.info.id, b.name, !b.hidden);
+      if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    case 'mute':
+      app.setNotifyLevel(s.info.id, b.name, app.notifyLevel(s.info.id, b) == 'none' ? 'mentions' : 'none');
+    case 'media':
+      await showMediaTab(context, s.info.id, b.name);
     case 'purge':
       await showPurgeDialog(context, s, b);
+    case 'e2ee_on':
+      await showChannelE2eeEnable(context, s, b);
     case 'leave':
       app.closeBuffer(s.info.id, b.name);
   }
@@ -155,7 +201,7 @@ Future<void> _move(BuildContext context, AccountSession s, String name, int? cat
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.title, this.folded = false, this.dot = false, this.onToggle, this.onAdd, this.onNewCategory, this.onMenu, this.onDrop});
+  const _Header({required this.title, this.folded = false, this.dot = false, this.onToggle, this.onAdd, this.onNewCategory, this.onMenu, this.onDrop, this.onBrowse});
 
   final String title;
   final bool folded;
@@ -165,6 +211,7 @@ class _Header extends StatelessWidget {
   final VoidCallback? onNewCategory;
   final void Function(Offset)? onMenu;
   final void Function(String)? onDrop;
+  final VoidCallback? onBrowse;
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +227,14 @@ class _Header extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: dot ? MagnupColors.text : MagnupColors.muted, letterSpacing: 0.4)),
               ),
+              if (onBrowse != null)
+                IconButton(
+                  tooltip: l10n.sideBrowseChannels,
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.travel_explore, color: MagnupColors.muted),
+                  onPressed: onBrowse,
+                ),
               if (onNewCategory != null)
                 IconButton(
                   tooltip: l10n.sideNewCategory,
@@ -247,7 +302,7 @@ Future<void> _categoryMenu(BuildContext context, AccountSession s, MCategory c, 
                 padding: const EdgeInsetsDirectional.fromSTEB(24, 16, 12, 8),
                 child: Row(children: [
                   Expanded(child: Text(l10n.sideCategoryPerms(c.name), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
                 ]),
               ),
               Divider(height: 1, color: MagnupColors.border),
@@ -379,7 +434,8 @@ Future<void> showCreateChannelDialog(BuildContext context, AccountSession s, {in
                     title: Text(l10n.sideSecret),
                     subtitle: Text(l10n.sideSecretSub, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
                   ),
-                  if (!private)
+                  // Since 4.2 every public channel is in everyone's list anyway.
+                  if (!private && !((s.serverInfo?['features'] as List?)?.contains('public_channels') ?? false))
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       value: addEveryone,

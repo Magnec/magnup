@@ -27,12 +27,16 @@ class Mobile {
     required void Function(bool transient) onFocusLost,
     required void Function() onFocusGained,
     void Function()? onNetChanged,
-    void Function(CallPush p, String action)? onCallAction,
+    void Function(CallPush p, String action, String? shownFor)? onCallAction,
+    void Function(bool on)? onPip,
   }) {}
-  Future<(CallPush, String)?> callLaunch() async => null;
-  Future<void> callShow(CallPush p, {String? account}) async {}
+  Future<(CallPush, String, String?)?> callLaunch() async => null;
+  Future<bool> callShow(CallPush p, {String? account}) async => false;
+  Future<String> notificationState() async => 'ok';
+  Future<void> setPip(bool on) async {}
+  Future<void> openNotificationSettings() async {}
   Future<void> syncCallKeys() async {}
-  Future<void> callCancel(int id) async {}
+  Future<void> callCancel(int id, {String? account}) async {}
   Future<void> lockScreen(bool on) async {}
   Future<void> proximity(bool on) async {}
   Future<bool> fullScreenAllowed() async => true;

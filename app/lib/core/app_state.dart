@@ -32,6 +32,7 @@ import '../ui/game_kit.dart' show GameSounds;
 import 'irc_format.dart';
 import 'voice.dart';
 import 'windows_shell.dart';
+import 'passkey.dart' show passkeysInit;
 import 'ptt_queue.dart';
 import '../ui/voice_recorder.dart' show pcmPeak, voiceSampleRate, waveformBars, wavFile;
 import '../ui/theme.dart';
@@ -41,6 +42,7 @@ part 'magnup_ops.dart';
 part 'magnup_commands.dart';
 part 'ptt.dart';
 part 'windows_ops.dart';
+part 'magnup_v42.dart';
 
 class AppState extends ChangeNotifier {
   NativeCore? _core;
@@ -107,6 +109,22 @@ class AppState extends ChangeNotifier {
   String themeId = themeNight.id;
   final List<Palette> customThemes = [];
 
+  /// 4.2: follow the system's light/dark mode with [themeLightId] and [themeDarkId].
+  bool themeSystem = false;
+  String themeLightId = themeDay.id;
+  String themeDarkId = themeNight.id;
+
+  /// The system's light/dark mode, kept up to date by the app (main.dart).
+  Brightness systemBrightness = PlatformDispatcher.instance.platformBrightness;
+
+  /// 4.2: saved messages of Magnup accounts are kept on their servers too; accounts whose
+  /// device list was already sent there once.
+  bool savedSync = true;
+  final Set<String> savedMigrated = {};
+
+  /// 4.2: the last version whose "What's new" was shown ('' on a fresh install).
+  String whatsNewSeen = '';
+
   /// 'modern' or 'klasik' (mIRC style single-line messages).
   String layout = 'modern';
   bool monoFont = false;
@@ -148,6 +166,20 @@ class AppState extends ChangeNotifier {
   /// the connection yet (`call.ringing`).
   CallInfo? _pushCall;
 
+  /// How long a ringing call waits after `ready` for its server to repeat it (4.0 servers
+  /// send `call.ringing` / `call.state ringing` right after `ready` for every call that
+  /// still rings), and how long any call may ring at most (the server's 45 s and a margin).
+  /// Changed by tests.
+  @visibleForTesting
+  static Duration callConfirmWait = const Duration(seconds: 6);
+  @visibleForTesting
+  static Duration callRingLimit = const Duration(seconds: 60);
+
+  /// What the account's server said about ringing this phone while the app is closed
+  /// (`push.register` / `push.status`, 4.2): "ok", "no_gateway", "no_fcm", "unreachable",
+  /// "unknown"; missing when the server is older or the phone is not registered.
+  final Map<String, String> callPushState = {};
+
   /// The Magnup thread open in the side panel.
   ThreadState? openThread;
   int threadFocusTick = 0;
@@ -160,7 +192,11 @@ class AppState extends ChangeNotifier {
   }
 
   String? get fontFamily => fontName == 'Roboto' ? null : fontName;
+
+  /// The app's text size on top of the system's (4.2: a wider range, for low vision).
   double textScale = 1.0;
+  static const minTextScale = 0.85;
+  static const maxTextScale = 1.6;
 
   /// Bumped on every theme change so the whole widget tree repaints.
   int themeSerial = 0;
@@ -585,6 +621,15 @@ class AppState extends ChangeNotifier {
       for (final s in sessions.values) {
         _loadHistory(s);
       }
+      if (core.wasRunning) {
+        // A new Dart side in a process whose core kept running (Android rebuilt the app's
+        // screen): what the core queued and the connections it holds were the old side's.
+        // Reconnect, so `ready` and everything after it reaches this side.
+        core.poll();
+        for (final s in sessions.values) {
+          _call({'cmd': 'disconnect', 'id': s.info.id});
+        }
+      }
       for (final s in sessions.values) {
         if (s.info.autoconnect) await connect(s.info.id);
       }
@@ -600,7 +645,8 @@ class AppState extends ChangeNotifier {
           onFocusLost: ptt.focusLost,
           onFocusGained: ptt.focusGained,
           onNetChanged: voice.networkChanged,
-          onCallAction: (p, action) => handleCallPush(p, action),
+          onCallAction: (p, action, shownFor) => handleCallPush(p, action, shownFor: shownFor),
+          onPip: pipChanged,
         );
         mobile.onCallPush = (p) => handleCallPush(p, 'ring');
         _callKeysFrom(await loadCreds());
@@ -609,7 +655,7 @@ class AppState extends ChangeNotifier {
         _updateService();
         // Started by the incoming call notification (karar 0053 §B.5).
         final launch = await mobile.callLaunch();
-        if (launch != null) handleCallPush(launch.$1, launch.$2, launched: true);
+        if (launch != null) handleCallPush(launch.$1, launch.$2, launched: true, shownFor: launch.$3);
       }
       _timer = Timer.periodic(const Duration(milliseconds: 50), (_) => _poll());
       Timer.periodic(const Duration(seconds: 3), (_) => _refreshNowPlaying());
@@ -680,6 +726,7 @@ class AppState extends ChangeNotifier {
     if (!isPhone && a == null && pushMode != 'off' && !wnsAsked) return;
     final creds = await loadCreds();
     if (a == null || pushMode == 'off') {
+      callPushState.remove(s.info.id);
       if (creds.containsKey(s.info.id)) {
         await mreq(s.info.id, 'push.unregister');
         await saveCred(s.info.id, null);
@@ -694,6 +741,12 @@ class AppState extends ChangeNotifier {
     final r = await mreq(s.info.id, 'push.register', {...a.toParams(), 'call_key': callKey});
     if (!r.ok) return;
     final mac = r.r['call_mac'] == true;
+    final cp = r.r['call_push'];
+    if (cp is String) {
+      callPushState[s.info.id] = cp;
+    } else {
+      callPushState.remove(s.info.id);
+    }
     await saveCred(s.info.id, {
       'server': s.info.magnup!.server,
       'name': s.network ?? s.info.name,
@@ -708,6 +761,22 @@ class AppState extends ChangeNotifier {
     } else {
       callMacAccounts.remove(s.info.id);
     }
+  }
+
+  /// Asks each connected Magnup server again whether it can ring this phone while the app
+  /// is closed (Settings → Phone shows the answer).
+  Future<void> refreshCallPush() async {
+    for (final s in sessions.values) {
+      if (!s.isMagnup || s.state != ConnState.connected || s.nick == null) continue;
+      final r = await mreq(s.info.id, 'push.status');
+      final cp = r.ok ? r.r['call_push'] : null;
+      if (cp is String && cp != 'none') {
+        callPushState[s.info.id] = cp;
+      } else if (r.ok) {
+        callPushState.remove(s.info.id);
+      }
+    }
+    notifyListeners();
   }
 
   Future<void> setPushMode(String mode, {String? distributor}) async {
@@ -761,7 +830,29 @@ class AppState extends ChangeNotifier {
   }
 
   /// Called by the voice controller when joining or leaving a room.
-  void voiceChanged() => _updateService();
+  void voiceChanged() {
+    unawaited(_updateService());
+    _updatePip();
+  }
+
+  /// Android (4.2, karar 0061 §A.4): leaving the app during a call with pictures keeps them
+  /// playing in a small window (picture in picture). [inPip] while that window shows.
+  bool inPip = false;
+  bool _pipWanted = false;
+
+  void _updatePip() {
+    if (!isPhone) return;
+    final want = voice.active && voice.status == 'connected' && voice.feeds.isNotEmpty;
+    if (want == _pipWanted) return;
+    _pipWanted = want;
+    unawaited(mobile.setPip(want));
+  }
+
+  void pipChanged(bool on) {
+    if (on == inPip) return;
+    inPip = on;
+    notifyListeners();
+  }
 
   /// Android: the screen share needs a "mediaProjection" service running before the
   /// capture starts (after the consent dialog). Waits until the service is told.
@@ -816,6 +907,15 @@ class AppState extends ChangeNotifier {
           if (p != null) customThemes.add(p);
         }
         themeId = j['theme'] as String? ?? themeNight.id;
+        final ts = j['theme_system'] as Map<String, dynamic>? ?? const {};
+        themeSystem = ts['on'] as bool? ?? false;
+        themeLightId = ts['light'] as String? ?? themeDay.id;
+        themeDarkId = ts['dark'] as String? ?? themeNight.id;
+        savedSync = j['saved_sync'] as bool? ?? true;
+        savedMigrated
+          ..clear()
+          ..addAll((j['saved_migrated'] as List<dynamic>? ?? []).cast<String>());
+        whatsNewSeen = j['whats_new'] as String? ?? (j.containsKey('onboarded') ? '4.1.0' : '');
         layout = j['layout'] as String? ?? 'modern';
         monoFont = j['mono'] as bool? ?? false;
         final v = j['voice'] as Map<String, dynamic>? ?? const {};
@@ -858,7 +958,7 @@ class AppState extends ChangeNotifier {
         e2eeSkipped
           ..clear()
           ..addAll((j['e2ee_skipped'] as List<dynamic>? ?? []).cast<String>());
-        textScale = (j['text_scale'] as num? ?? 1.0).toDouble().clamp(0.85, 1.3);
+        textScale = (j['text_scale'] as num? ?? 1.0).toDouble().clamp(minTextScale, maxTextScale);
         localeTag = j['locale'] as String?;
         onboarded = j['onboarded'] as bool? ?? false;
         toured
@@ -876,7 +976,7 @@ class AppState extends ChangeNotifier {
         _ircAvatarFor = pr['irc_avatar_for'] as String?;
         railLayout = ServerLayout.fromJson(j['rail']);
       }
-      MagnupColors.palette = allThemes.firstWhere((t) => t.id == themeId, orElse: () => themeNight);
+      MagnupColors.palette = allThemes.firstWhere((t) => t.id == _activeThemeId, orElse: () => themeNight);
     } catch (_) {}
   }
 
@@ -896,6 +996,10 @@ class AppState extends ChangeNotifier {
         'nudges': nudgesEnabled,
         'highlight_words': highlightWords,
         'theme': themeId,
+        'theme_system': {'on': themeSystem, 'light': themeLightId, 'dark': themeDarkId},
+        'saved_sync': savedSync,
+        'saved_migrated': savedMigrated.toList(),
+        'whats_new': whatsNewSeen,
         'custom_themes': customThemes.map((t) => t.toJson()).toList(),
         'layout': layout,
         'mono': monoFont,
@@ -949,18 +1053,61 @@ class AppState extends ChangeNotifier {
 
   /// Applies a palette. With persist=false it is only a live preview (theme editor).
   void setTheme(Palette p, {bool persist = true}) {
-    MagnupColors.palette = p;
-    if (persist) {
+    if (persist && themeSystem) {
+      // Following the system: the pick fills the light or the dark place, and the one
+      // for the system's mode is shown.
+      if (p.dark) {
+        themeDarkId = p.id;
+      } else {
+        themeLightId = p.id;
+      }
+      themeId = p.id;
+      _savePrefs();
+      p = allThemes.firstWhere((t) => t.id == _activeThemeId, orElse: () => p);
+    } else if (persist) {
       themeId = p.id;
       _savePrefs();
     }
+    MagnupColors.palette = p;
     themeSerial++;
     notifyListeners();
   }
 
+  /// "What's new" of [v] was shown (or this is a fresh install of it).
+  void setWhatsNewSeen(String v) {
+    whatsNewSeen = v;
+    _savePrefs();
+  }
+
   /// Restores the saved theme after a cancelled preview.
   void restoreTheme() {
-    setTheme(allThemes.firstWhere((t) => t.id == themeId, orElse: () => themeNight), persist: false);
+    setTheme(allThemes.firstWhere((t) => t.id == _activeThemeId, orElse: () => themeNight), persist: false);
+  }
+
+  /// The theme to show now: the chosen one, or the light/dark one for the system's mode.
+  String get _activeThemeId => themeSystem ? (systemBrightness == Brightness.dark ? themeDarkId : themeLightId) : themeId;
+
+  /// "Follow the system" on or off (4.2). Turning it on keeps the current theme in the
+  /// place for its own mode.
+  void setThemeSystem(bool on) {
+    themeSystem = on;
+    if (on) {
+      final cur = allThemes.firstWhere((t) => t.id == themeId, orElse: () => themeNight);
+      if (cur.dark) {
+        themeDarkId = cur.id;
+      } else {
+        themeLightId = cur.id;
+      }
+    }
+    _savePrefs();
+    setTheme(allThemes.firstWhere((t) => t.id == _activeThemeId, orElse: () => themeNight), persist: false);
+  }
+
+  /// The system switched between light and dark (or the app just started).
+  void setSystemBrightness(Brightness b) {
+    if (systemBrightness == b) return;
+    systemBrightness = b;
+    if (themeSystem) setTheme(allThemes.firstWhere((t) => t.id == _activeThemeId, orElse: () => themeNight), persist: false);
   }
 
   Palette get currentTheme => MagnupColors.palette;
@@ -1083,26 +1230,36 @@ class AppState extends ChangeNotifier {
   void toggleSaved(String accountId, String buffer, ChatLine l) {
     final i = saved.indexWhere((m) => m.matches(accountId, buffer, l));
     if (i >= 0) {
-      saved.removeAt(i);
-    } else {
-      final net = sessions[accountId]?.info.name ?? '';
-      saved.insert(0, SavedMessage(
-        accountId: accountId,
-        network: net,
-        buffer: buffer,
-        from: l.from ?? '',
-        text: l.text,
-        time: l.time,
-        msgid: l.msgid,
-      ));
-      if (saved.length > 500) saved.removeLast();
+      removeSaved(saved[i]);
+      return;
     }
+    final s = sessions[accountId];
+    final net = s?.info.name ?? '';
+    // Encrypted messages never go to the server, nor do IRC ones (4.2).
+    final toServer = s != null && savedOnServer(s) && l.msgid != null && int.tryParse(l.msgid!) != null && l.extra?['e2ee'] is! Map && l.extra?['e2ee_ch'] is! Map;
+    final m = SavedMessage(
+      accountId: accountId,
+      network: net,
+      buffer: buffer,
+      from: l.from ?? '',
+      text: l.text,
+      time: l.time,
+      msgid: l.msgid,
+      savedAt: DateTime.now(),
+      deviceOnly: !toServer,
+    );
+    saved.insert(0, m);
+    if (saved.length > 1000) saved.removeLast();
+    if (toServer) unawaited(_savedPush(s, m));
     _savePrefs();
     notifyListeners();
   }
 
   void removeSaved(SavedMessage m) {
     saved.remove(m);
+    final s = sessions[m.accountId];
+    final id = m.serverId;
+    if (s != null && id != null && !m.deviceOnly && savedOnServer(s)) unawaited(mreq(s.info.id, 'saved.remove', {'id': id}));
     _savePrefs();
     notifyListeners();
   }
@@ -1163,7 +1320,7 @@ class AppState extends ChangeNotifier {
   void _sendLocale(AccountSession s) => unawaited(mreq(s.info.id, 'account.update', {'locale': L10n.tag}));
 
   void setTextScale(double v) {
-    textScale = v.clamp(0.85, 1.3);
+    textScale = v.clamp(minTextScale, maxTextScale);
     _savePrefs();
     notifyListeners();
   }
@@ -1316,7 +1473,7 @@ class AppState extends ChangeNotifier {
     // Back in front while a call rings: the ringing card takes over from the notification.
     final c = call;
     if (visible && isPhone && c != null && c.incoming && c.state == 'ringing' && _pushAction == null) {
-      unawaited(mobile.callCancel(c.id));
+      unawaited(mobile.callCancel(c.id, account: c.accountId));
       if (_ringTimer == null) _startRing();
     }
   }
@@ -2111,15 +2268,20 @@ class AppState extends ChangeNotifier {
       }
       case 'Connected': {
         s.state = ConnState.connected;
+        s.reconnectAt = null;
       }
       case 'Reconnecting': {
         s.state = ConnState.reconnecting;
         s.reconnectIn = (k['in_secs'] as num?)?.toInt();
-        _addLine(s, server, ChatLine.plain(LineKind.server, l10n.connReconnectIn(s.reconnectIn ?? 0)));
+        s.reconnectAttempt++;
+        s.reconnectAt = DateTime.now().add(Duration(seconds: s.reconnectIn ?? 0));
+        _addLine(s, server, ChatLine.plain(LineKind.server, l10n.connReconnectAttempt(s.reconnectIn ?? 0, s.reconnectAttempt)));
       }
       case 'Disconnected': {
         s.state = ConnState.disconnected;
         s.latencyMs = null;
+        s.reconnectAt = null;
+        s.reconnectAttempt = 0;
         for (final b in s.buffers.values) {
           if (b.isChannel) b.joined = false;
         }

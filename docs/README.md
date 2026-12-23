@@ -43,6 +43,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [PERFORMANS.md](PERFORMANS.md) | Sunucu akıcılığı (3.0, 3.2): ölçümler, veritabanı kilidi ve iş parçacığı kuralları, dizinler, dakika işleri, hazır deyim önbelleği | Güncel |
 | [TEMIZLIK-3-2.md](TEMIZLIK-3-2.md) | 3.2 kod temizliği: silinen kod ve bağımlılıklar, hız ölçümleri, bakılıp bırakılanlar | Güncel |
 | [GUVENLIK.md](GUVENLIK.md) | Güvenlik ve gizlilik (2.0): süreli mesajlar, mesaj saklama, passkey, oturum onarımı, QR ile güvenlik numarası | Güncel |
+| [OZELLIKLER-4-2.md](OZELLIKLER-4-2.md) | 4.2: IRC'deki gibi bağlantı kaydı, herkese açık kanallar herkesin listesinde (gizleme, sessize alma, kanal listesi), kaydedilenler sunucuda, Medya ve dosyalar, takvime ekleme, Neler yeni, sistemi izleyen tema, yazı boyutu ve ekran okuyucu | Güncel |
 | [SURUM-IMZA.md](SURUM-IMZA.md) | Sürüm imzası (4.1): Ed25519 anahtarı, paketleme betikleri, güncelleyicinin denetimi | Güncel |
 | [YAKINDAKILER.md](YAKINDAKILER.md) | Yakındakiler (internetsiz yakın mesajlaşma: aynı Wi-Fi, Bluetooth, Wi-Fi Direct, elden ele) ve Güvendeyim yoklaması (3.1): kullanım, tasarım, tehdit modeli, sınırlar | Güncel (3.1, hazırlanıyor) |
 | [SUNUCU-KURULUM.md](SUNUCU-KURULUM.md) | Sunucu nasıl kurulur | — |

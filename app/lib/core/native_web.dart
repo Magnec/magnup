@@ -58,6 +58,7 @@ class _Conn {
   final List<String> _queue = [];
   Timer? _idle;
   DateTime _started = DateTime.now();
+  bool _opened = false;
 
   void start() {
     _stopped = false;
@@ -89,7 +90,16 @@ class _Conn {
     _started = DateTime.now();
     final ws = web.WebSocket(_url);
     _ws = ws;
+    _opened = false;
     ws.onopen = ((web.Event _) {
+      _opened = true;
+      // The connection log (4.2): a browser does not tell the address it reached nor the
+      // TLS version and cipher it chose, only whether the address is wss://.
+      core._magnup(acc.id, {
+        'type': 'Server',
+        'ev': 'client.connected',
+        'd': {'host': Uri.tryParse(_url)?.host ?? acc.server, 'address': _url, 'tls': null, 'web': true, 'secure': _url.startsWith('wss://')},
+      });
       // The app's language: the server builds its texts in it (docs/COK-DIL.md §4).
       _send(null, 'hello', {'protocol': 'magnup/1', 'client': 'Magnup Web $_version', 'locale': L10n.tag});
       if (token != null) _send(null, 'auth.resume', {'token': token, 'locale': L10n.tag});
@@ -106,7 +116,15 @@ class _Conn {
       if (!data.isA<JSString>()) return;
       _frame(jsonDecode((data as JSString).toDart) as Map<String, dynamic>);
     }).toJS;
-    ws.onclose = ((web.CloseEvent _) => _closed()).toJS;
+    ws.onclose = ((web.CloseEvent e) {
+      if (!_stopped) {
+        // A socket that never opened: the browser hides why (no address, refused,
+        // certificate); one that was open was closed by the server or the network.
+        final reason = e.reason.isNotEmpty ? e.reason : (e.code == 1006 ? '' : '${e.code}');
+        core._magnup(acc.id, {'type': 'Server', 'ev': 'client.error', 'd': {'kind': _opened ? 'closed' : 'network', 'message': reason}});
+      }
+      _closed();
+    }).toJS;
   }
 
   void _touch() {
@@ -194,6 +212,8 @@ class _Conn {
       case 'hello' when ok:
         core._magnup(acc.id, {'type': 'Server', 'ev': 'hello', 'd': r});
         if (token == null) core._magnup(acc.id, {'type': 'AuthRequired', 'reason': 'login'});
+      case 'hello':
+        core._magnup(acc.id, {'type': 'Server', 'ev': 'client.error', 'd': {'kind': 'version', 'message': (err as Map?)?['msg'] ?? ''}});
       case 'auth.resume':
         if (ok) {
           core._status(acc.id, {'status': 'Connected'});
@@ -201,6 +221,8 @@ class _Conn {
           token = null;
           core._magnup(acc.id, {'type': 'Token', 'token': null});
           core._magnup(acc.id, {'type': 'AuthRequired', 'reason': err?['msg'] ?? ''});
+        } else {
+          core._magnup(acc.id, {'type': 'Server', 'ev': 'client.error', 'd': {'kind': 'auth', 'message': err?['msg'] ?? ''}});
         }
       case 'auth.verify' || 'auth.login' || 'auth.register' when ok:
         final t = (r as Map?)?['token'] as String?;
@@ -274,6 +296,9 @@ class NativeCore {
   final List<_Account> _accounts = [];
   final Map<String, _Conn> _conns = {};
   final List<Map<String, dynamic>> _events = [];
+
+  /// Always a fresh start in a browser tab.
+  bool wasRunning = false;
 
   bool init(String dataDir) {
     final raw = plat.readText('accounts.json');

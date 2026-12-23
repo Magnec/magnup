@@ -1799,7 +1799,7 @@
   "settings.who": "Who",
   "settings.who_2": "Who",
   "settings.who_can_join": "Who can join?",
-  "settings.who_can_open_channels": ". Who can open channels is set on the <a href=\"#roles\">Roles</a> page.",
+  "settings.who_can_open_channels": ". Since 4.2 every public channel is in everyone's list anyway; this list also creates channels that do not exist yet. Who can open channels is set on the <a href=\"#roles\">Roles</a> page: a new public channel reaches everyone's list, so give it to roles you trust.",
   "settings.who_can_use": "Who can use it",
   "settings.who_did_what_when": "Who did what, and when. Newest first.",
   "settings.who_username": "Who (username)",

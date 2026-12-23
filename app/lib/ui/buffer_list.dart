@@ -520,7 +520,20 @@ class ChannelTile extends StatelessWidget {
     final hasDraft = !selected && app.draftOf(accountId, b.name).isNotEmpty;
     final dim = (b.isChannel && !b.joined) || muted;
     final bold = b.unread > 0 && !muted;
-    return Padding(
+    // Screen readers hear the name, the unread count and the state in one go (4.2).
+    final spoken = [
+      b.name,
+      if (b.unread > 0) l10n.a11yUnread(b.unread),
+      if (b.highlighted && b.unread > 0) l10n.a11yMention,
+      if (muted) l10n.blMuted,
+      if (b.hidden) l10n.a11yHidden,
+    ].join(', ');
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: spoken,
+      onTap: onTap,
+      child: ExcludeSemantics(child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: Material(
         color: selected ? MagnupColors.accent.withValues(alpha: 0.16) : Colors.transparent,
@@ -576,18 +589,25 @@ class ChannelTile extends StatelessWidget {
                 Text('${b.members.length}',
                     style: TextStyle(fontSize: 13, color: selected ? MagnupColors.text : MagnupColors.muted)),
               if (selected)
-                InkWell(
-                  onTap: onClose,
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(start: 8),
-                    child: Icon(Icons.close, size: 16, color: MagnupColors.muted),
+                Tooltip(
+                  message: l10n.chvCloseWindow,
+                  child: Semantics(
+                    button: true,
+                    label: l10n.chvCloseWindow,
+                    child: InkWell(
+                      onTap: onClose,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 8),
+                        child: Icon(Icons.close, size: 16, color: MagnupColors.muted),
+                      ),
+                    ),
                   ),
                 ),
             ]),
           ),
         ),
       ),
-    );
+    )));
   }
 }
 

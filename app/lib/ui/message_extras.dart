@@ -108,7 +108,7 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
       constraints: const BoxConstraints(maxWidth: 420),
       decoration: BoxDecoration(color: MagnupColors.panel2, borderRadius: BorderRadius.circular(24), border: Border.all(color: MagnupColors.border)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        IconButton.filled(
+        IconButton.filled(tooltip: _playing ? l10n.a11yPause : l10n.a11yPlay, 
           onPressed: _toggle,
           style: IconButton.styleFrom(backgroundColor: MagnupColors.accent),
           icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white),

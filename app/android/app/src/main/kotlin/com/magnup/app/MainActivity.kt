@@ -1,17 +1,18 @@
 package com.magnup.app
 
 import android.Manifest
-import android.app.NotificationManager
+import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Rational
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -39,16 +40,24 @@ import io.flutter.plugin.common.MethodChannel
  *  - call.launch -> {action, type, call_id, from, from_name, video, server} | null: the app was
  *    opened by the incoming call notification; asked once by the Flutter side at start.
  *    While it runs, a notification button calls `call.action {…}` back instead.
- *  - call.show {type, call_id, …, account?} / call.cancel {id}: the incoming call notification
+ *  - call.show {type, call_id, …, account?} / call.cancel {id, account?}: the incoming call notification
  *  - call.keys {keys: {account: call key}}: the call keys call pushes are checked with (4.1)
  *  - lockscreen {on}: show over the lock screen and turn the screen on (a call rings/runs)
  *  - proximity {on}: earpiece audio calls turn the screen off near the ear
  *  - fsi.allowed -> bool / fsi.ask: Android 14+ full-screen intent permission
+ *  - pip.auto {on}: picture in picture when leaving the app during a call with pictures;
+ *    calls back `pip.changed {on}` (4.2)
+ *  - notif.state -> "ok" | "denied" | "channel" / notif.open: can an incoming call ring at
+ *    all (notification permission, the "Incoming calls" category); opens their settings (4.2)
  *  - perm.bluetooth -> granted: asks for BLUETOOTH_CONNECT (headsets in calls, Android 12+)
  *  - task.back: back behind other apps (declined from the notification)
  *  - calls back `net.changed` when the phone's default network changes (Wi-Fi ↔ mobile)
  *
  * and `magnup/nearby` + `magnup/nearby/events`: Yakındakiler (karar 0051 §A, NearbyTransport).
+ *
+ * Since 4.2 the Flutter engine belongs to the process ([AppEngine]), not to this activity:
+ * when the activity is destroyed (swiped away from the recent apps) Dart keeps running and
+ * the channel keeps answering the methods that need no window ([AppEngine.common]).
  */
 class MainActivity : FlutterActivity() {
     private var nearby: NearbyTransport? = null
@@ -56,11 +65,54 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var launchCall: HashMap<String, String>? = null
     private var proximity: PowerManager.WakeLock? = null
-    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** A call with pictures runs: leaving the app shrinks it into a small window (4.2). */
+    private var pipWanted = false
+
+    private fun pipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < 26) return null
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16))
+        // Android 12+: enters by itself when the person leaves (smooth, from the gesture).
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipWanted).setSeamlessResizeEnabled(true)
+        return b.build()
+    }
+
+    private fun setPip(on: Boolean) {
+        pipWanted = on
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                pipParams()?.let { setPictureInPictureParams(it) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Android 8–11: the person pressed home or switched apps during a call with pictures. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipWanted && Build.VERSION.SDK_INT in 26..30 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                pipParams()?.let { enterPictureInPictureMode(it) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        channel?.invokeMethod("pip.changed", mapOf("on" to isInPictureInPictureMode))
+    }
+
+    /** The process's engine (4.2): it outlives this activity, see [AppEngine]. */
+    override fun provideFlutterEngine(context: Context): FlutterEngine = AppEngine.get(context)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Dart starts only when the activity first shows the engine (onStart): if it is
+        // already running, the app was open before (swiped away, or rotated) and asks for
+        // no launch call; a notification button is then passed on at once.
+        val wasRunning = AppEngine.running()
         super.onCreate(savedInstanceState)
-        IncomingCall.fromIntent(this, intent)?.let { onCallIntent(it, running = false) }
+        IncomingCall.fromIntent(this, intent)?.let { onCallIntent(it, running = wasRunning) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -71,7 +123,7 @@ class MainActivity : FlutterActivity() {
 
     /** Opened by the incoming call notification (or one of its buttons). */
     private fun onCallIntent(call: HashMap<String, String>, running: Boolean) {
-        call["call_id"]?.let { IncomingCall.cancel(this, it) }
+        call["call_id"]?.let { IncomingCall.cancel(this, call["account"], it) }
         showOverLock(true)
         // Only once: a later recreation of the activity must not answer again.
         intent?.removeExtra(IncomingCall.EXTRA_ACTION)
@@ -109,43 +161,16 @@ class MainActivity : FlutterActivity() {
         nearby?.stop()
         proximity?.let { if (it.isHeld) it.release() }
         proximity = null
-        netCallback?.let {
-            try {
-                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
-            } catch (_: Exception) {
-            }
-        }
-        netCallback = null
         channel = null
+        val engine = flutterEngine
+        engine?.let {
+            MethodChannel(it.dartExecutor.binaryMessenger, "magnup/nearby").setMethodCallHandler(null)
+            EventChannel(it.dartExecutor.binaryMessenger, "magnup/nearby/events").setStreamHandler(null)
+        }
         super.onDestroy()
-    }
-
-    /** Tells the Flutter side when the default network changes, so a call repairs itself. */
-    private fun watchNetwork(ch: MethodChannel) {
-        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            private var current: Network? = null
-            private var first = true
-
-            override fun onAvailable(network: Network) {
-                val changed = !first && network != current
-                first = false
-                current = network
-                if (changed) runOnUiThread { ch.invokeMethod("net.changed", null) }
-            }
-
-            override fun onLost(network: Network) {
-                if (network == current) {
-                    current = null
-                    runOnUiThread { ch.invokeMethod("net.changed", null) }
-                }
-            }
-        }
-        try {
-            cm.registerDefaultNetworkCallback(cb)
-            netCallback = cb
-        } catch (_: Exception) {
-        }
+        // The engine stays (the Dart side keeps the connections and rings incoming calls):
+        // its channel now answers without this activity.
+        if (engine != null && AppEngine.running()) AppEngine.headless(applicationContext, engine)
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -154,32 +179,19 @@ class MainActivity : FlutterActivity() {
         nearby = n
         MethodChannel(engine.dartExecutor.binaryMessenger, "magnup/nearby").setMethodCallHandler { call, result -> n.handle(call, result) }
         EventChannel(engine.dartExecutor.binaryMessenger, "magnup/nearby/events").setStreamHandler(n)
-        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "magnup/android")
+        val channel = AppEngine.channel(engine)
         this.channel = channel
-        watchNetwork(channel)
+        AppEngine.watchNetwork(this, engine)
         MagnupService.onPttStop = { runOnUiThread { channel.invokeMethod("ptt.stop", null) } }
         channel.setMethodCallHandler { call, result ->
+            if (AppEngine.common(this, call, result)) return@setMethodCallHandler
             when (call.method) {
                 "call.launch" -> {
                     result.success(launchCall)
                     launchCall = null
                 }
-                "call.show" -> {
-                    val m = HashMap<String, String?>()
-                    for (k in IncomingCall.FIELDS) m[k] = call.argument<Any>(k)?.toString()
-                    IncomingCall.show(this, m, call.argument<String>("account"))
-                    result.success(true)
-                }
-                "call.keys" -> {
-                    val keys = HashMap<String, String>()
-                    (call.argument<Map<*, *>>("keys") ?: emptyMap<Any, Any>()).forEach { (k, v) ->
-                        if (k is String && v is String) keys[k] = v
-                    }
-                    IncomingCall.setKeys(this, keys)
-                    result.success(true)
-                }
-                "call.cancel" -> {
-                    call.argument<Any>("id")?.let { IncomingCall.cancel(this, it.toString()) }
+                "pip.auto" -> {
+                    setPip(call.argument<Boolean>("on") == true)
                     result.success(true)
                 }
                 "lockscreen" -> {
@@ -201,10 +213,6 @@ class MainActivity : FlutterActivity() {
                         proximity = null
                     }
                     result.success(true)
-                }
-                "fsi.allowed" -> {
-                    val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                    result.success(if (Build.VERSION.SDK_INT >= 34) nm.canUseFullScreenIntent() else true)
                 }
                 "fsi.ask" -> {
                     try {
@@ -234,25 +242,6 @@ class MainActivity : FlutterActivity() {
                     moveTaskToBack(true)
                     result.success(true)
                 }
-                "service.start" -> {
-                    val i = Intent(this, MagnupService::class.java)
-                        .putExtra("title", call.argument<String>("title") ?: "Magnup")
-                        .putExtra("text", call.argument<String>("text") ?: "")
-                        .putExtra("voice", call.argument<Boolean>("voice") ?: false)
-                        .putExtra("screen", call.argument<Boolean>("screen") ?: false)
-                        .putExtra("nearby", call.argument<Boolean>("nearby") ?: false)
-                        .putExtra("ptt", call.argument<Boolean>("ptt") ?: false)
-                    try {
-                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.success(false)
-                    }
-                }
-                "service.stop" -> {
-                    stopService(Intent(this, MagnupService::class.java))
-                    result.success(true)
-                }
                 "battery.ask" -> {
                     try {
                         startActivity(
@@ -263,11 +252,6 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.success(false)
                     }
-                }
-                "sdk" -> result.success(Build.VERSION.SDK_INT)
-                "locale" -> {
-                    AppLocale.set(this, call.argument<String>("tag"))
-                    result.success(true)
                 }
                 "screenAudio.start" -> {
                     if (Build.VERSION.SDK_INT < 29) result.success("api") else result.success(ScreenAudio.start(this))
@@ -316,9 +300,20 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
-                "battery.ignored" -> {
-                    val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-                    result.success(pm.isIgnoringBatteryOptimizations(packageName))
+                // 4.2: "Add to calendar" opens the calendar app's new event screen, filled in.
+                "calendar.insert" -> {
+                    val i = Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, (call.argument<Number>("begin") ?: 0).toLong())
+                        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, (call.argument<Number>("end") ?: 0).toLong())
+                        .putExtra(android.provider.CalendarContract.Events.TITLE, call.argument<String>("title") ?: "")
+                        .putExtra(android.provider.CalendarContract.Events.DESCRIPTION, call.argument<String>("description") ?: "")
+                        .putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, call.argument<String>("location") ?: "")
+                    try {
+                        startActivity(i)
+                        result.success(true)
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        result.success(false)
+                    }
                 }
                 else -> result.notImplemented()
             }

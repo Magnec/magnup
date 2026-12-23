@@ -140,18 +140,98 @@ fn tls_connector() -> tokio_rustls::TlsConnector {
     tokio_rustls::TlsConnector::from(Arc::new(config))
 }
 
-async fn open(ep: &Endpoint) -> Result<Box<dyn Io>, String> {
-    let tcp = tokio::time::timeout(Duration::from_secs(15), tokio::net::TcpStream::connect((ep.host.as_str(), ep.port)))
+/// Why a connection failed, for the connection log (4.2): `kind` is one of `dns`,
+/// `timeout`, `refused`, `network`, `certificate`, `tls`, `protocol`, `version`, `auth`,
+/// `closed`; the app words it in its language and shows `msg` as the detail.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConnError {
+    pub kind: &'static str,
+    pub msg: String,
+}
+
+impl ConnError {
+    fn new(kind: &'static str, msg: impl Into<String>) -> ConnError {
+        ConnError { kind, msg: msg.into() }
+    }
+}
+
+impl From<ConnError> for String {
+    fn from(e: ConnError) -> String {
+        e.msg
+    }
+}
+
+/// An open connection and what the log says about it.
+struct Opened {
+    io: Box<dyn Io>,
+    addr: std::net::SocketAddr,
+    /// (protocol version, key exchange group, cipher suite), e.g. ("TLSv1.3", "X25519",
+    /// "TLS_AES_256_GCM_SHA384").
+    tls: Option<(String, String, String)>,
+}
+
+/// rustls' names in the form IRC servers and browsers print: `TLSv1_3` → `TLSv1.3`,
+/// `TLS13_AES_128_GCM_SHA256` → `TLS_AES_128_GCM_SHA256`.
+fn tls_names(version: &str, group: &str, suite: &str) -> (String, String, String) {
+    let v = version.replace('_', ".");
+    let s = suite.strip_prefix("TLS13_").map(|r| format!("TLS_{r}")).unwrap_or_else(|| suite.to_string());
+    (v, group.to_ascii_uppercase(), s)
+}
+
+/// Sorts a TLS failure: a certificate the app does not trust, or anything else.
+fn tls_error(e: &std::io::Error) -> ConnError {
+    let text = e.to_string();
+    let kind = if text.to_ascii_lowercase().contains("certificate") { "certificate" } else { "tls" };
+    ConnError::new(kind, text)
+}
+
+async fn open(ep: &Endpoint) -> Result<Opened, ConnError> {
+    // The name first, so that "address not found" is told apart from a dead server.
+    let addrs: Vec<std::net::SocketAddr> = tokio::time::timeout(Duration::from_secs(10), tokio::net::lookup_host((ep.host.as_str(), ep.port)))
         .await
-        .map_err(|_| "bağlantı zaman aşımına uğradı".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| ConnError::new("dns", ep.host.clone()))?
+        .map_err(|e| ConnError::new("dns", format!("{}: {e}", ep.host)))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(ConnError::new("dns", ep.host.clone()));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut last = ConnError::new("timeout", ep.host.clone());
+    let mut tcp = None;
+    for addr in &addrs {
+        match tokio::time::timeout_at(deadline, tokio::net::TcpStream::connect(addr)).await {
+            Err(_) => {
+                last = ConnError::new("timeout", addr.to_string());
+                break;
+            }
+            Ok(Err(e)) => {
+                let kind = if e.kind() == std::io::ErrorKind::ConnectionRefused { "refused" } else { "network" };
+                last = ConnError::new(kind, format!("{addr}: {e}"));
+            }
+            Ok(Ok(t)) => {
+                tcp = Some((t, *addr));
+                break;
+            }
+        }
+    }
+    let Some((tcp, addr)) = tcp else { return Err(last) };
     let _ = tcp.set_nodelay(true);
     if !ep.tls {
-        return Ok(Box::new(tcp));
+        return Ok(Opened { io: Box::new(tcp), addr, tls: None });
     }
-    let name = rustls::pki_types::ServerName::try_from(ep.host.clone()).map_err(|e| e.to_string())?;
-    let tls = tls_connector().connect(name, tcp).await.map_err(|e| format!("TLS: {e}"))?;
-    Ok(Box::new(tls))
+    let name = rustls::pki_types::ServerName::try_from(ep.host.clone()).map_err(|e| ConnError::new("tls", e.to_string()))?;
+    let tls = tokio::time::timeout_at(deadline + Duration::from_secs(10), tls_connector().connect(name, tcp))
+        .await
+        .map_err(|_| ConnError::new("timeout", format!("TLS {addr}")))?
+        .map_err(|e| tls_error(&e))?;
+    let info = {
+        let (_, conn) = tls.get_ref();
+        let version = conn.protocol_version().map(|v| format!("{v:?}")).unwrap_or_default();
+        let group = conn.negotiated_key_exchange_group().map(|g| format!("{:?}", g.name())).unwrap_or_default();
+        let suite = conn.negotiated_cipher_suite().map(|s| format!("{:?}", s.suite())).unwrap_or_default();
+        tls_names(&version, &group, &suite)
+    };
+    Ok(Opened { io: Box::new(tls), addr, tls: Some(info) })
 }
 
 const BACKOFF_START: u64 = 2;
@@ -173,7 +253,7 @@ pub(crate) async fn supervise(shared: Arc<Shared>, emit: Emit, status: StatusEmi
         let result = session(&shared, &emit, &status, rx, &mut stop).await;
         *shared.handle.lock().unwrap() = None;
         if let Err(e) = result {
-            emit(MagnupEvent::Server { ev: "client.error".into(), d: json!({ "message": e }) });
+            emit(MagnupEvent::Server { ev: "client.error".into(), d: json!({ "message": e.msg, "kind": e.kind }) });
         }
         if *stop.borrow() {
             break;
@@ -198,12 +278,18 @@ async fn session(
     status: &StatusEmit,
     mut rx: mpsc::UnboundedReceiver<Out>,
     stop: &mut watch::Receiver<bool>,
-) -> Result<(), String> {
-    let ep = shared.config.lock().unwrap().endpoint()?;
-    let io = open(&ep).await?;
+) -> Result<(), ConnError> {
+    let ep = shared.config.lock().unwrap().endpoint().map_err(|e| ConnError::new("dns", e))?;
+    let opened = open(&ep).await?;
     let scheme = if ep.tls { "wss" } else { "ws" };
     let url = format!("{scheme}://{}/ws", ep.host_header());
-    let (mut ws, _) = tokio_tungstenite::client_async(url, io).await.map_err(|e| e.to_string())?;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::client_async(url, opened.io))
+        .await
+        .map_err(|_| ConnError::new("timeout", "WebSocket"))?
+        .map_err(|e| ConnError::new("protocol", e.to_string()))?;
+    // The connection log (4.2): where we are connected and how it is encrypted.
+    let tls = opened.tls.as_ref().map(|(v, g, s)| json!({"version": v, "group": g, "cipher": s}));
+    emit(MagnupEvent::Server { ev: "client.connected".into(), d: json!({"address": opened.addr.to_string(), "host": ep.host, "tls": tls}) });
 
     // Wire id → (UI request id, method)
     let mut pending: HashMap<u64, (Option<u64>, String)> = HashMap::new();
@@ -220,7 +306,7 @@ async fn session(
         hp["locale"] = l.into();
     }
     let hello = send(&mut pending, None, "hello", hp);
-    ws.send(hello).await.map_err(|e| e.to_string())?;
+    ws.send(hello).await.map_err(|e| ConnError::new("closed", e.to_string()))?;
     let token = shared.token.lock().unwrap().clone();
     if let Some(t) = &token {
         let mut p = json!({ "token": t });
@@ -228,7 +314,7 @@ async fn session(
             p["locale"] = l.into();
         }
         let f = send(&mut pending, None, "auth.resume", p);
-        ws.send(f).await.map_err(|e| e.to_string())?;
+        ws.send(f).await.map_err(|e| ConnError::new("closed", e.to_string()))?;
     }
 
     let mut last_seen = tokio::time::Instant::now();
@@ -239,15 +325,15 @@ async fn session(
     let result = loop {
         tokio::select! {
             frame = ws.next() => {
-                let Some(frame) = frame else { break Ok(()) };
+                let Some(frame) = frame else { break Err(ConnError::new("closed", "")) };
                 let frame = match frame {
                     Ok(f) => f,
-                    Err(e) => break Err(e.to_string()),
+                    Err(e) => break Err(ConnError::new("closed", e.to_string())),
                 };
                 last_seen = tokio::time::Instant::now();
                 let text = match frame {
                     WsMessage::Text(t) => t.to_string(),
-                    WsMessage::Close(_) => break Ok(()),
+                    WsMessage::Close(f) => break Err(ConnError::new("closed", f.map(|f| f.reason.to_string()).unwrap_or_default())),
                     _ => continue,
                 };
                 let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
@@ -267,6 +353,8 @@ async fn session(
                             emit(MagnupEvent::AuthRequired { reason: "login".into() });
                         }
                     }
+                    // The server does not speak our protocol (version mismatch).
+                    "hello" => break Err(ConnError::new("version", err.get("msg").and_then(Value::as_str).unwrap_or("").to_string())),
                     "auth.resume" => {
                         if ok {
                             status(crate::manager::ConnStatus::Connected);
@@ -275,7 +363,7 @@ async fn session(
                             emit(MagnupEvent::Token { token: None });
                             emit(MagnupEvent::AuthRequired { reason: err.get("msg").and_then(Value::as_str).unwrap_or("").to_string() });
                         } else {
-                            break Err(format!("oturum açılamadı: {err}"));
+                            break Err(ConnError::new("auth", err.get("msg").and_then(Value::as_str).unwrap_or("").to_string()));
                         }
                     }
                     "auth.verify" | "auth.login" | "auth.register" if ok => {
@@ -309,7 +397,7 @@ async fn session(
                 let Some(Out::Request { req, m, p }) = out else { break Ok(()) };
                 let f = send(&mut pending, req, &m, p);
                 if let Err(e) = ws.send(f).await {
-                    break Err(e.to_string());
+                    break Err(ConnError::new("closed", e.to_string()));
                 }
             }
             _ = probe.tick() => {
@@ -317,10 +405,10 @@ async fn session(
                 let f = send(&mut pending, None, "ping", json!({}));
                 ping_sent = Some(tokio::time::Instant::now());
                 if let Err(e) = ws.send(f).await {
-                    break Err(e.to_string());
+                    break Err(ConnError::new("closed", e.to_string()));
                 }
             }
-            _ = tokio::time::sleep_until(last_seen + IDLE_LIMIT) => break Err("sunucu yanıt vermiyor".into()),
+            _ = tokio::time::sleep_until(last_seen + IDLE_LIMIT) => break Err(ConnError::new("timeout", "75 s")),
             _ = stop.changed() => {
                 let _ = ws.close(None).await;
                 break Ok(());
@@ -345,7 +433,7 @@ async fn session(
 /// A minimal HTTP/1.1 POST (one request per connection). Returns (status, JSON body).
 async fn http_post(cfg: &MagnupConfig, path: &str, headers: &[(&str, String)], body: &[u8]) -> Result<(u16, Value), String> {
     let ep = cfg.endpoint()?;
-    let mut io = open(&ep).await?;
+    let mut io = open(&ep).await?.io;
     let mut head = format!("POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nConnection: close\r\nUser-Agent: Magnup/{}\r\n", ep.host_header(), body.len(), env!("CARGO_PKG_VERSION"));
     for (k, v) in headers {
         if v.contains(['\r', '\n']) {
@@ -486,5 +574,26 @@ mod tests {
         assert_eq!(e.host_header(), "127.0.0.1:18080");
         assert_eq!(percent_encode("görüntü 1.png"), "g%C3%B6r%C3%BCnt%C3%BC%201.png");
         assert_eq!(dechunk(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), b"hello world");
+    }
+
+    #[test]
+    fn tls_names_like_irc() {
+        assert_eq!(
+            tls_names("TLSv1_3", "X25519", "TLS13_CHACHA20_POLY1305_SHA256"),
+            ("TLSv1.3".to_string(), "X25519".to_string(), "TLS_CHACHA20_POLY1305_SHA256".to_string())
+        );
+        assert_eq!(tls_names("TLSv1_2", "secp384r1", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256").2, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+    }
+
+    #[tokio::test]
+    async fn unknown_names_and_closed_ports_are_told_apart() {
+        let ep = Endpoint { tls: false, host: "olmayan-ad.invalid".into(), port: 80 };
+        assert_eq!(open(&ep).await.err().unwrap().kind, "dns");
+        // A port nobody listens on.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        let ep = Endpoint { tls: false, host: "127.0.0.1".into(), port };
+        assert_eq!(open(&ep).await.err().unwrap().kind, "refused");
     }
 }

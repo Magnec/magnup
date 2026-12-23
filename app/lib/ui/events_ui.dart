@@ -4,6 +4,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/ics.dart';
+import '../core/plat/plat.dart' as plat;
 import '../core/models.dart';
 import 'magnup_pages.dart';
 import 'scope.dart';
@@ -181,6 +183,21 @@ class EventCard extends StatelessWidget {
                     const SizedBox(width: 6),
                   ],
                   Expanded(child: Text(e['title'] as String? ?? '', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, decoration: cancelled ? TextDecoration.lineThrough : null))),
+                  // 4.2: into the person's own calendar (.ics; Android: the calendar app).
+                  if (!past && !cancelled)
+                    IconButton(
+                      tooltip: l10n.evAddToCalendar,
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.event_available_outlined, color: MagnupColors.muted, size: 20),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        final host = session.info.magnup?.host.replaceFirst(RegExp(r'^\w+://'), '').split('/').first ?? 'magnup';
+                        final where = await addEventToCalendar(e, host: host, serverName: session.title);
+                        if (where == '') return;
+                        messenger.showSnackBar(SnackBar(
+                            content: Text(where == null ? l10n.evCalendarFailed : (plat.isWeb ? l10n.evCalendarDownloaded : l10n.evCalendarSaved(where)))));
+                      },
+                    ),
                   if (canEdit && !past)
                     PopupMenuButton<String>(
                       icon: Icon(Icons.more_horiz, color: MagnupColors.muted),

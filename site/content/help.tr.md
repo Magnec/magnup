@@ -53,6 +53,30 @@ Kanallar herkesin görebildiği (ya da rolüne göre açılan) sohbet odalarıd�
 arasındadır. Bir mesaja uzun basarak (masaüstünde sağ tıklayarak) cevap verebilir, tepki ekleyebilir,
 düzenleyebilir, sabitleyebilir, konuşma dizisi başlatabilir ya da şikâyet edebilirsin.
 
+### Kanalları gizlemek ve kanallara göz atmak
+
+Sunucudaki herkese açık kanalların hepsi listende kendiliğinden görünür, yeni açılanlar da. İstemediğin
+bir kanalın menüsünden **Kanalı gizle** dersin; kanal listenin altındaki **Gizlenen kanallar** bölümüne
+iner ve yalnız adın geçince haber verir. **Kanalı sessize al** bildirimleri kapatır. Bütün kanalları
+görmek ve kapalı kanallara katılmak için kenar çubuğundaki **Kanallara göz at** düğmesini kullan.
+Telefonda kanalın menüsü uzun basınca açılır.
+
+### Kaydedilenler
+
+Bir mesajı kaydetmek için mesajın menüsündeki yer imini kullan. Kaydettiklerin **Bütün cihazlarımda sakla**
+açıkken bütün cihazlarında görünür; kapatırsan yalnız o cihazda kalır. Uçtan uca şifreli mesajlar her
+zaman yalnız kaydettiğin cihazda kalır.
+
+### Medya ve dosyalar
+
+Bir kanalın ya da özel konuşmanın başlığındaki **Medya ve dosyalar** ile orada paylaşılan resimleri,
+dosyaları ve bağlantıları tek yerde görürsün.
+
+### Etkinliği takvime eklemek
+
+Etkinlik kartında **Takvime ekle**: masaüstünde ve tarayıcıda bir .ics dosyası iner (takvim
+uygulamanla açılır), Android'de takvim uygulaması doldurulmuş olarak açılır.
+
 ### Komutlar
 
 Mesaj kutusuna `/` yazınca komut menüsü açılır. Bazıları: `/dice` (zar), `/poll` (anket),
@@ -87,6 +111,11 @@ açarsın. Kimin konuştuğu çerçevesinden anlaşılır.
 
 Özel konuşmanın üstündeki telefon ya da kamera düğmesiyle ararsın. Kimlerin seni arayabileceğini
 **Beni kim arayabilir?** ayarından seçersin: herkes, yalnızca konuştukların ya da kimse.
+
+### Bağlantı kalitesi ve küçük pencere
+
+Görüşmede her kişinin yanındaki simge bağlantısının kalitesini gösterir (iyi, orta, zayıf). Telefonda
+görüşmedeyken başka bir uygulamaya geçersen görüntü küçük bir pencerede devam eder.
 
 ### Sesim gitmiyor ya da yankı var
 
@@ -148,10 +177,18 @@ Konuştuğun kişinin gerçekten o olduğunu doğrulamak için. Özel konuşmada
 **Güvenlik numarası**nı aç; numarayı karşındakiyle yüz yüze ya da başka bir kanaldan karşılaştır ya da
 QR kodunu taratın. Eşleşiyorsa araya kimse girmemiştir.
 
+### Kapalı bir kanalı şifrelemek
+
+Davetle girilen bir kanalın yöneticisi kanal menüsünden **Uçtan uca şifrelemeyi aç** der. Açıldıktan
+sonra kapatılamaz. Kanal başlığında kilit görünür; kilide dokununca kimlerin henüz okuyamadığını ve
+üyelerle güvenlik numarası karşılaştırmayı görürsün. Yeni katılan üye yalnız katıldıktan sonraki
+mesajları okur; ayrılan üye sonraki mesajları okuyamaz. Şifreli kanalda anket, zamanlanmış mesaj ve
+botlar çalışmaz. Herkese açık kanallar şifrelenemez.
+
 ### Neler şifreli değil?
 
-Kanal mesajları, tepkiler, okundu bilgisi, kimin kime ne zaman yazdığı ve sesli/görüntülü görüşmeler
-uçtan uca şifreli değildir (bağlantı yine de şifrelidir). Ayrıntılar [şifreleme sayfasında](/encryption).
+Herkese açık kanallar ve şifreleme açılmamış kanallar, tepkiler, okundu bilgisi, kimin kime ne zaman
+yazdığı ve sesli/görüntülü görüşmeler uçtan uca şifreli değildir (bağlantı yine de şifrelidir). Ayrıntılar [şifreleme sayfasında](/encryption).
 
 ### Birini engellemek
 
@@ -164,7 +201,8 @@ Kurallara aykırı bir mesajı **Şikâyet et** ile moderatörlere bildirebilirs
 
 *Hesabım* ekranından **İki adımlı giriş**i açabilirsin (doğrulama uygulamasıyla). **Passkey** eklersen
 parola yazmadan parmak izin, yüz tanıma ya da ekran kilidinle girersin; iki adımlı giriş açıksa kodun
-yerine de kullanılır. Passkey yalnızca sunucunun kendi alan adında çalışır.
+yerine de kullanılır. Passkey yalnızca sunucunun kendi alan adında çalışır. Android'de, tarayıcıda ve Windows'ta (Windows Hello)
+kullanılabilir.
 
 ### Verilerimi indirmek
 
@@ -182,6 +220,12 @@ silme yalnızca o sunucuyu etkiler.
 
 Uygulama cihazının dilini kullanır (Türkçe ya da İngilizce). Değiştirmek için *Ayarlar → Dil*.
 
+### Tema ve yazı boyutu
+
+Tema ayarlarında **Sistemin gece / gündüz ayarını izle** açıksa uygulama cihazın karanlık moduna uyar.
+**Yazı boyutu** bütün uygulamadaki yazıları büyütür ya da küçültür ve cihazın kendi yazı boyutu ayarının
+üstüne eklenir.
+
 ## Oyunlar
 
 Tavla, satranç, okey, 101 okey, dama, pişti, batak ve King'in yanında XOX, taş-kâğıt-makas, zar ve
@@ -193,6 +237,9 @@ bilgisayara karşı oyunlar puanını değiştirmez. Biten her oyunu hamle hamle
 
 ### Bağlanamıyorum
 
+- Bağlantı yoksa pencerenin üstündeki şeritte nedeni ve yeniden denemeye kalan süre yazar. **Bağlantı
+  kaydı** sunucu penceresinde adım adım ne olduğunu gösterir (IRC'deki gibi): adres bulunamadı, zaman
+  aşımı, sertifika sorunu, giriş reddedildi gibi.
 - Sunucunun adresini doğru yazdığından emin ol (ör. `chat.magnup.com`, başında `https://` olmadan da
   olur).
 - Resmi sunucuda bir sorun olup olmadığını [durum sayfasından](/status) kontrol et.

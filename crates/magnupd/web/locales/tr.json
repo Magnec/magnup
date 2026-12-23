@@ -1799,7 +1799,7 @@
   "settings.who": "Kimler",
   "settings.who_2": "Kim",
   "settings.who_can_join": "Kimler katılabilir?",
-  "settings.who_can_open_channels": ". Kimin kanal açabileceği <a href=\"#roles\">Roller</a> sayfasında.",
+  "settings.who_can_open_channels": ". 4.2'den beri herkese açık kanalların hepsi zaten herkesin listesinde; bu liste henüz olmayan kanalları da açar. Kimin kanal açabileceği <a href=\"#roles\">Roller</a> sayfasında: yeni bir herkese açık kanal herkesin listesine düşer, bu izni güvendiğin rollere ver.",
   "settings.who_can_use": "Kimler kullanabilir",
   "settings.who_did_what_when": "Kim, ne zaman, ne yaptı. En yeni üstte.",
   "settings.who_username": "Kim (kullanıcı adı)",

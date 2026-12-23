@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../core/app_state.dart';
 import '../core/e2ee.dart';
 import '../core/models.dart';
+import 'messages.dart' show dayLabel;
 import 'privacy_ui.dart' show canScanQr, scanSafetyQr;
 import 'scope.dart';
 import 'theme.dart';
@@ -229,6 +230,140 @@ Future<void> showSafetyNumber(BuildContext context, AccountSession session, Buff
         ],
       );
     }),
+  );
+}
+
+// ------------------------------------------------------------------ encrypted channels (4.2)
+
+/// Whether this person may turn on end-to-end encryption in a channel: a manager of a
+/// private text channel on a 4.2 server (karar 0061 §B).
+bool canEnableChannelE2ee(AccountSession s, Buffer b) =>
+    s.isMagnup &&
+    b.isChannel &&
+    b.joined &&
+    b.private &&
+    b.kind == 'text' &&
+    b.e2eeChannel == null &&
+    s.can(P.manageChannel, b) &&
+    (s.serverInfo?['features'] as List? ?? const []).contains('e2ee_channels');
+
+/// The lock next to an encrypted channel's name.
+class E2eeChannelLock extends StatelessWidget {
+  const E2eeChannelLock({super.key, required this.session, required this.buffer});
+  final AccountSession session;
+  final Buffer buffer;
+
+  @override
+  Widget build(BuildContext context) {
+    if (buffer.e2eeChannel == null) return const SizedBox.shrink();
+    final ready = AppScope.of(context).e2ee.of(session.info.id).status == E2eeStatus.ready;
+    return Tooltip(
+      message: l10n.e2eeChOn,
+      child: Semantics(
+        button: true,
+        label: l10n.e2eeChOn,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => showChannelE2eeInfo(context, session, buffer),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 4, 4),
+            child: Icon(Icons.lock_rounded, size: 15, color: ready ? MagnupColors.online : MagnupColors.muted),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks a manager to confirm, with what it means, then turns it on for good.
+Future<void> showChannelE2eeEnable(BuildContext context, AccountSession session, Buffer buffer) async {
+  final app = AppScope.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Row(children: [
+        Icon(Icons.lock_rounded, color: MagnupColors.online),
+        const SizedBox(width: 10),
+        Expanded(child: Text(l10n.e2eeChTurnOnTitle(buffer.name))),
+      ]),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: SingleChildScrollView(child: Text(l10n.e2eeChTurnOnBody, style: const TextStyle(height: 1.45))),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.e2eeChTurnOnConfirm)),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  final err = await app.enableChannelE2ee(session.info.id, buffer.name);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? l10n.e2eeChTurnedOn(buffer.name))));
+}
+
+/// An encrypted channel's details: what is protected, who cannot read it yet, and the
+/// members' safety numbers.
+Future<void> showChannelE2eeInfo(BuildContext context, AccountSession session, Buffer buffer) async {
+  final app = AppScope.of(context);
+  final id = session.info.id;
+  final info = buffer.e2eeChannel;
+  if (info == null) return;
+  final me = (session.nick ?? '').toLowerCase();
+  final members = [for (final m in buffer.members) if (m.nick.toLowerCase() != me) m.nick]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  final since = (info['since'] as num?)?.toInt() ?? 0;
+  final unreadable = app.channelE2eeUnreadable(id, buffer.name);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Row(children: [
+        Icon(Icons.lock_rounded, color: MagnupColors.online),
+        const SizedBox(width: 10),
+        Expanded(child: Text(l10n.e2eeChOn)),
+      ]),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l10n.e2eeChInfo, style: const TextStyle(height: 1.4)),
+            if (since > 0) ...[
+              const SizedBox(height: 10),
+              Text(l10n.e2eeChSince(info['by'] ?? '', dayLabel(DateTime.fromMillisecondsSinceEpoch(since))),
+                  style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
+            ],
+            const SizedBox(height: 12),
+            FutureBuilder<List<String>?>(
+              future: unreadable,
+              builder: (_, snap) {
+                final list = snap.data;
+                if (list == null) return const SizedBox.shrink();
+                return Text(list.isEmpty ? l10n.e2eeChAllCanRead : l10n.e2eeChUnreadable(list.join(', ')),
+                    style: TextStyle(color: list.isEmpty ? MagnupColors.online : MagnupColors.muted));
+              },
+            ),
+            if (members.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text(l10n.e2eeChMembers, style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              for (final m in members)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(app.e2ee.isVerified(id, m) ? Icons.verified_rounded : Icons.person_outline,
+                      size: 20, color: app.e2ee.isVerified(id, m) ? MagnupColors.online : MagnupColors.muted),
+                  title: Text(m),
+                  subtitle: app.e2ee.isVerified(id, m) ? Text(l10n.e2eeChMemberVerified) : null,
+                  trailing: TextButton(
+                    onPressed: () => showSafetyNumber(ctx, session, session.find(m) ?? Buffer(m)),
+                    child: Text(l10n.e2eeSafetyNumber),
+                  ),
+                ),
+            ],
+          ]),
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonClose))],
+    ),
   );
 }
 

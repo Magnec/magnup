@@ -39,7 +39,7 @@ Future<void> showMessageMoreMenu(BuildContext context, AccountSession s, Buffer 
     return;
   }
   if (choice == 'report') {
-    await showReportDialog(context, s.info.id, messageId: id, excerpt: line.text);
+    await showReportDialog(context, s.info.id, messageId: id, excerpt: line.text, encrypted: line.extra?['e2ee'] is Map || line.extra?['e2ee_ch'] is Map);
     return;
   }
   await runExtraMessageItem(context, s, b, line, choice);
@@ -119,7 +119,8 @@ Future<void> _forward(BuildContext context, AccountSession s, ChatLine line, int
   // An encrypted message cannot be forwarded by the server (it cannot read it): its
   // text goes as a new message, encrypted again if the new place allows.
   final String? err;
-  if (line.extra?['e2ee'] is Map) {
+  // Into an encrypted channel (4.2) a forward goes the same way: as a new, encrypted message.
+  if (line.extra?['e2ee'] is Map || line.extra?['e2ee_ch'] is Map || app.isEncryptedChannel(s.info.id, pick.name)) {
     final body = line.spans.map((x) => x.text).join();
     final quoted = '↪ ${line.from}: $body${text.isEmpty ? '' : '\n$text'}';
     err = await app.sendText(s.info.id, pick.name, quoted);

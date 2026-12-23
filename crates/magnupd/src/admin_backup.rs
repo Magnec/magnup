@@ -103,8 +103,12 @@ pub fn make(app: &App, manual: bool) -> Result<(String, u64), String> {
     if manual {
         name = name.replace(".db", &format!("{MANUAL}.db"));
     }
-    if dir.join(&name).exists() {
-        name = name.replace(".db", &format!("-{}.db", now_ms() % 1000));
+    // Several in one second (by hand, one after another): a free name.
+    let base = name.clone();
+    let mut n = 1;
+    while dir.join(&name).exists() {
+        name = base.replace(".db", &format!("-{n}.db"));
+        n += 1;
     }
     let tmp = dir.join(format!(".{name}.part"));
     // A second connection: the online backup copies pages while the server keeps working.
@@ -154,22 +158,45 @@ pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
     Ok(Json(listing(&app)))
 }
 
-pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let me = admin_user(&app, &headers)?;
-    // Backups made by hand are never rotated, so "back up now" cannot push the owner's
-    // older backups out; an admin may make only a limited number of them.
-    let manual: Vec<String> = list_files(&app).into_iter().map(|b| b.0).filter(|n| is_manual(n)).collect();
+/// Why a backup by hand was not made.
+enum ManualErr {
+    /// `MANUAL_MAX` backups by hand already, and the caller is not the owner.
+    Full,
+    Failed(String),
+}
+
+/// One backup by hand at a time: the count check and the new file belong together, so
+/// several "back up now" at once cannot go past `MANUAL_MAX` (TUR-24).
+static MANUAL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Makes a backup by hand, keeping at most `MANUAL_MAX` of them: an admin's is refused
+/// when they are full, the owner's drops the oldest instead. Blocking.
+fn make_manual(app: &App, owner: bool) -> Result<(String, u64), ManualErr> {
+    let _one = MANUAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let manual: Vec<String> = list_files(app).into_iter().map(|b| b.0).filter(|n| is_manual(n)).collect();
     if manual.len() >= MANUAL_MAX {
-        if me.role != "owner" {
-            return Err(fail(StatusCode::FORBIDDEN, tx!("admin.backup.err.manual_full", n = MANUAL_MAX)));
+        if !owner {
+            return Err(ManualErr::Full);
         }
-        let dir = backup_dir(&app);
+        let dir = backup_dir(app);
         for old in manual.iter().skip(MANUAL_MAX - 1) {
             let _ = std::fs::remove_file(dir.join(old));
         }
     }
+    make(app, true).map_err(ManualErr::Failed)
+}
+
+pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let me = admin_user(&app, &headers)?;
+    // Backups made by hand are never rotated, so "back up now" cannot push the owner's
+    // older backups out; an admin may make only a limited number of them.
     let a = app.clone();
-    let (name, size) = tokio::task::spawn_blocking(move || make(&a, true)).await.map_err(internal)?.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, tx!("admin.backup.err.failed", e = e.to_string())))?;
+    let owner = me.role == "owner";
+    let (name, size) = match tokio::task::spawn_blocking(move || make_manual(&a, owner)).await.map_err(internal)? {
+        Ok(v) => v,
+        Err(ManualErr::Full) => return Err(fail(StatusCode::FORBIDDEN, tx!("admin.backup.err.manual_full", n = MANUAL_MAX))),
+        Err(ManualErr::Failed(e)) => return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, tx!("admin.backup.err.failed", e = e))),
+    };
     let _ = crate::audit::log(&app.db.lock().unwrap(), me.id, "backup.create", Some(&name), json!({"bytes": size}));
     let mut v = listing(&app);
     v["made"] = json!(name);
