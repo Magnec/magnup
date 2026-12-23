@@ -15,6 +15,8 @@ cp -r site/index.html site/style.css site/site.js site/img site/fonts site/masco
 # Since decision 0060 also /privacy, /terms, /imprint, /help, /self-hosting, /brand, /status, /blog (and /en/…), the RSS
 # feeds, the brand kit zip and sitemap.xml. Company details come from site/company.json.
 python3 site/build_doc.py "target/$OUT/www" | tee "target/$OUT.build.log"
+# Every page's JavaScript must parse; otherwise the package is not made.
+python3 tools/check-site-js.py "target/$OUT/www"
 if grep -q "site/company.json: empty fields" "target/$OUT.build.log"; then
   echo "    warning: site/company.json has empty fields; the legal pages show [to be filled in] for them"
 fi
