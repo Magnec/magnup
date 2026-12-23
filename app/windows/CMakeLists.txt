@@ -67,7 +67,17 @@ function(add_subdirectory source_dir)
       return()
     endif()
   endforeach()
+  # Plugins report their extra DLLs (libmpv-2.dll, libwebrtc.dll...) with
+  # set(<plugin>_bundled_libraries ... PARENT_SCOPE); inside this wrapper that lands in
+  # the function's scope, so pass it on to the caller.
+  set(plugin_name "")
+  if("${source_dir}" MATCHES "/([^/]+)/windows$")
+    set(plugin_name "${CMAKE_MATCH_1}")
+  endif()
   _add_subdirectory(${ARGV})
+  if(plugin_name)
+    set(${plugin_name}_bundled_libraries "${${plugin_name}_bundled_libraries}" PARENT_SCOPE)
+  endif()
 endfunction()
 add_library(firebase_core_plugin SHARED "stubs/firebase_core_stub.cpp")
 target_include_directories(firebase_core_plugin PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stubs/include")

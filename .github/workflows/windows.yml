@@ -87,7 +87,7 @@ jobs:
         shell: pwsh
         working-directory: app/build/windows/x64/runner/Release
         run: |
-          foreach ($f in 'magnup.exe', 'magnup_ffi.dll', 'flutter_windows.dll', 'data\app.so') {
+          foreach ($f in 'magnup.exe', 'magnup_ffi.dll', 'flutter_windows.dll', 'data\app.so', 'libmpv-2.dll', 'libwebrtc.dll') {
             if (-not (Test-Path $f)) { Write-Error "missing in the bundle: $f"; exit 1 }
           }
           # firebase_core is replaced by a stub on Windows (app/windows/CMakeLists.txt).
