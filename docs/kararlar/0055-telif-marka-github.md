@@ -25,3 +25,6 @@ Tarih: 2026-12-23 · Karar veren: proje sahibi
   **Ümit Altun <umit@magnec.com>** olacak. Eski sürümlerin paketleri (1.0–1.3, 200 MB'a kadar)
   tarihçede olduğu için tarihçe olduğu gibi gönderilemez (GitHub sınırı 100 MB); yöntem gönderim
   zamanı konuşulacak.
+- 2026-12-23: kod GitHub'a **tek commit** olarak yüklendi (github.com/Magnec/magnup, gizli depo,
+  yazar Ümit Altun <umit@magnec.com>). Bundan sonraki değişiklikler proje sahibine, bu commit'in
+  üstüne eklenen commit'ler hâlinde (git bundle) hazırlanır; proje sahibi kendisi yükler.
