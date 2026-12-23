@@ -1,0 +1,152 @@
+# The Windows app for the Microsoft Store (karar 0058, docs/WINDOWS.md).
+#
+# On a version tag (v*) or by hand: builds the Rust core (magnup_ffi.dll), the Flutter
+# Windows app and an unsigned Store package (.msix; the Store signs it). The package is
+# an artifact of the run, to be uploaded in Partner Center by hand.
+#
+# The package identity comes from repository variables (Settings → Secrets and
+# variables → Actions → Variables; not secrets, Partner Center shows them to anyone in
+# the account): MSIX_IDENTITY_NAME, MSIX_PUBLISHER, MSIX_PUBLISHER_DISPLAY_NAME. Without
+# them a manual run makes a test package with the placeholders of app/pubspec.yaml,
+# which the Store does not accept; a tag run stops.
+
+name: Windows (Microsoft Store)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same Flutter as the Linux, Android and web builds (docs/WINDOWS.md).
+  FLUTTER_VERSION: '3.50.3'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Store package (.msix)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ffi-release
+
+      - name: Rust core (magnup_ffi.dll)
+        run: cargo build --release --locked -p magnup-ffi --target x86_64-pc-windows-msvc
+
+      - name: Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Version check
+        shell: pwsh
+        working-directory: app
+        run: |
+          $line = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+          $ver = ($line -split '\+')[0]
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$ver") {
+            Write-Error "Tag $env:GITHUB_REF_NAME does not match app/pubspec.yaml version $ver"
+            exit 1
+          }
+
+      - name: Flutter app (Windows, release)
+        working-directory: app
+        env:
+          MAGNUP_FFI_DLL: ${{ github.workspace }}\target\x86_64-pc-windows-msvc\release\magnup_ffi.dll
+        run: |
+          flutter --version
+          flutter pub get
+          flutter build windows --release
+
+      - name: Check the bundle
+        shell: pwsh
+        working-directory: app/build/windows/x64/runner/Release
+        run: |
+          foreach ($f in 'magnup.exe', 'magnup_ffi.dll', 'flutter_windows.dll', 'data\app.so') {
+            if (-not (Test-Path $f)) { Write-Error "missing in the bundle: $f"; exit 1 }
+          }
+          # firebase_core is replaced by a stub on Windows (app/windows/CMakeLists.txt).
+          Get-ChildItem -Name *.dll
+
+      - name: Store package (.msix)
+        shell: pwsh
+        working-directory: app
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $extra = @()
+          if ($env:MSIX_IDENTITY_NAME -and $env:MSIX_PUBLISHER -and $env:MSIX_PUBLISHER_DISPLAY_NAME) {
+            $extra = @('--identity-name', $env:MSIX_IDENTITY_NAME, '--publisher', $env:MSIX_PUBLISHER, '--publisher-display-name', $env:MSIX_PUBLISHER_DISPLAY_NAME)
+            $name = "Magnup-$env:APP_VERSION-x64"
+          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
+            Write-Error 'MSIX_IDENTITY_NAME / MSIX_PUBLISHER / MSIX_PUBLISHER_DISPLAY_NAME repository variables are not set (docs/WINDOWS.md)'
+            exit 1
+          } else {
+            Write-Warning 'Package identity variables are not set: a test package with placeholders (not for the Store).'
+            $name = "Magnup-$env:APP_VERSION-x64-test"
+          }
+          New-Item -ItemType Directory -Force -Path ..\dist | Out-Null
+          dart run msix:create --store --build-windows false --output-path ..\dist --output-name $name @extra
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem ..\dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magnup-windows-msix
+          path: |
+            dist/*.msix
+            dist/*.msixupload
+          if-no-files-found: error
+          retention-days: 30
+
+  test:
+    name: Tests on Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests
+
+      # magnup-core's tests start a magnupd server, whose WebRTC library (str0m) needs
+      # OpenSSL; the server is not a Windows program, so those run on Linux (test.yml).
+      - name: Rust tests (client crates and the push gateway)
+        run: cargo test --locked -p magnup-proto -p magnup-irc -p magnup-ffi -p magnup-push
+
+      - name: Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Flutter tests
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test

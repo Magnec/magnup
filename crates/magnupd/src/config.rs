@@ -1,0 +1,259 @@
+//! Server configuration (`/etc/magnupd/magnupd.toml`).
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Shown to clients.
+    pub name: String,
+    /// Public address, e.g. "https://chat.magnup.com". Used for media URLs.
+    pub public_url: String,
+    pub data_dir: PathBuf,
+    /// "invite" | "open" | "closed"
+    pub registration: String,
+    /// Channels every new account joins (created on first use).
+    pub default_channels: Vec<String>,
+    pub http: HttpConfig,
+    pub tls: TlsConfig,
+    pub smtp: Option<SmtpConfig>,
+    pub limits: Limits,
+    pub voice: VoiceConfig,
+    /// Development and tests: no setup screen; the first account becomes the owner.
+    pub skip_setup: bool,
+    /// The web app (karar 0039): a folder with the Flutter web build, served at `/`.
+    /// Empty: `/usr/share/magnupd/web` if it exists.
+    #[serde(default)]
+    pub web_dir: String,
+    /// Server discovery (karar 0048): this server keeps the central list of public servers.
+    #[serde(default)]
+    pub directory: DirectoryConfig,
+    /// Store bots and Lua scripts (karar 0048 §F).
+    #[serde(default)]
+    pub bots: BotsConfig,
+    /// Where users can get this server's source code (AGPL-3.0 §13, karar 0049). Shown by the
+    /// dashboard, the web app and the apps. **Running a modified magnupd? Point this at your
+    /// modified source.**
+    #[serde(default = "default_source_url")]
+    pub source_url: String,
+}
+
+pub const DEFAULT_SOURCE_URL: &str = "https://github.com/Magnec/magnup";
+
+fn default_source_url() -> String {
+    DEFAULT_SOURCE_URL.into()
+}
+
+/// `[bots]`
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BotsConfig {
+    /// Development and tests: feeds, scripts, the radio's now-playing fetch, the directory
+    /// sync and UnifiedPush targets may reach addresses on the local network.
+    pub allow_private_hosts: bool,
+}
+
+/// `[directory]`: only chat.magnup.com (or another central list) turns this on.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DirectoryConfig {
+    /// Serve `/api/directory` and accept registrations.
+    pub enabled: bool,
+    /// Development and tests: read listed servers over plain HTTP.
+    pub allow_http: bool,
+    /// Development and tests: list this server even without HTTPS.
+    pub listing_allow_http: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct HttpConfig {
+    /// `tls.mode = "none"`: where the plain HTTP server listens (development, reverse proxy).
+    /// `tls.mode = "acme"` (old configs): the HTTPS address.
+    pub listen: String,
+    /// Old configs: plain-HTTP listener that redirects to HTTPS.
+    pub redirect_listen: Option<String>,
+    /// `tls.mode = "auto"`: HTTPS address once a domain is set.
+    pub https_listen: String,
+    /// `tls.mode = "auto"`: HTTP address (setup screen before a domain is set, then redirect).
+    pub http_listen: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct TlsConfig {
+    /// "auto" (setup screen on HTTP, then Let's Encrypt for the domain chosen there) |
+    /// "proxy" (behind Caddy/nginx: plain HTTP on `http.listen`, public address https://<domain>) |
+    /// "acme" (old configs: Let's Encrypt for `domains`) | "none" (development).
+    pub mode: String,
+    pub domains: Vec<String>,
+    pub email: String,
+    /// Use Let's Encrypt's staging environment (for testing the setup).
+    pub staging: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SmtpConfig {
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    /// "Magnup <noreply@magnup.com>"
+    pub from: String,
+    /// "starttls" | "tls" | "none"
+    #[serde(default = "default_security")]
+    pub security: String,
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+fn default_security() -> String {
+    "starttls".into()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    pub max_upload_mb: u64,
+    pub user_quota_mb: u64,
+    pub requests_per_second: u32,
+    pub burst: u32,
+    pub messages_per_second: u32,
+    pub connections_per_user: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    pub enabled: bool,
+    /// UDP port of the SFU (one port for all media).
+    pub udp_port: u16,
+    /// Public IP announced in ICE candidates; empty = detect from the local address.
+    pub public_ip: String,
+    /// Embedded TURN server port (UDP); 0 disables TURN.
+    pub turn_port: u16,
+    /// Also accept media over TCP on `udp_port` (ICE-TCP), for networks that block UDP.
+    #[serde(default = "yes")]
+    pub tcp: bool,
+    /// How long a one-to-one call rings before it counts as missed (45 s since 4.0: a
+    /// phone woken by a call notification needs time to connect).
+    #[serde(default = "ring_seconds")]
+    pub ring_seconds: u64,
+    /// How long a participant whose connection dropped keeps its place (and a call stays
+    /// up) for the same session to come back with `voice.resume` (4.0, karar 0053).
+    #[serde(default = "resume_seconds")]
+    pub resume_seconds: u64,
+}
+
+fn resume_seconds() -> u64 {
+    30
+}
+
+fn ring_seconds() -> u64 {
+    45
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            name: "Magnup".into(),
+            public_url: "http://127.0.0.1:8080".into(),
+            data_dir: PathBuf::from("./magnupd-data"),
+            registration: "invite".into(),
+            default_channels: vec!["#genel".into()],
+            http: HttpConfig::default(),
+            tls: TlsConfig::default(),
+            smtp: None,
+            limits: Limits::default(),
+            voice: VoiceConfig::default(),
+            skip_setup: false,
+            web_dir: String::new(),
+            directory: DirectoryConfig::default(),
+            bots: BotsConfig::default(),
+            source_url: default_source_url(),
+        }
+    }
+}
+
+impl Default for HttpConfig {
+    fn default() -> Self {
+        HttpConfig {
+            listen: "127.0.0.1:8080".into(),
+            redirect_listen: None,
+            https_listen: "0.0.0.0:443".into(),
+            http_listen: "0.0.0.0:80".into(),
+        }
+    }
+}
+
+impl Default for TlsConfig {
+    fn default() -> Self {
+        TlsConfig { mode: "none".into(), domains: vec![], email: String::new(), staging: false }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_upload_mb: 25,
+            user_quota_mb: 1024,
+            requests_per_second: 20,
+            burst: 40,
+            messages_per_second: 5,
+            connections_per_user: 10,
+        }
+    }
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        VoiceConfig { enabled: true, udp_port: 50000, public_ip: String::new(), turn_port: 3478, tcp: true, ring_seconds: 45, resume_seconds: 30 }
+    }
+}
+
+impl Config {
+    pub fn load(path: &std::path::Path) -> Result<Config, String> {
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        toml::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn max_upload_bytes(&self) -> u64 {
+        self.limits.max_upload_mb * 1024 * 1024
+    }
+
+    pub fn public_url(&self) -> String {
+        self.public_url.trim_end_matches('/').to_string()
+    }
+}
+
+/// The file written by the installer and `magnupd init`. Everything else (server name,
+/// domain, e-mail, registration) is chosen on the setup screen and kept in the database.
+pub const EXAMPLE: &str = r##"# Magnup sunucusu — başlangıç ayarları.
+# Sunucu adı, alan adı, e-posta ve kayıt kuralları kurulum ekranından/yönetim panelinden
+# değiştirilir ve veritabanında tutulur; burayı düzenlemeniz gerekmez.
+data_dir = "/var/lib/magnupd"
+
+[http]
+http_listen = "0.0.0.0:80"
+https_listen = "0.0.0.0:443"
+
+[tls]
+mode = "auto"
+
+[voice]
+enabled = true
+# Ses ve görüntü: UDP, kapalı ağlar için aynı portta TCP de.
+udp_port = 50000
+tcp = true
+# Yerleşik TURN (UDP ve TCP); 0 kapatır.
+turn_port = 3478
+"##;

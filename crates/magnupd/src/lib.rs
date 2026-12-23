@@ -1,0 +1,380 @@
+//! magnupd — the Magnup server.
+//!
+//! * `/ws` — the `magnup/1` protocol (see `protokol/PROTOCOL.md`)
+//! * `/api/*`, `/media/*` — uploads, avatars, server info
+//! * voice rooms — WebRTC SFU (see `voice.rs`)
+
+// First, so that `tx!` is in scope everywhere.
+#[macro_use]
+pub mod i18n;
+pub mod admin;
+pub mod api;
+pub mod audit;
+pub mod community;
+pub mod config;
+pub mod db;
+pub mod dns;
+pub mod components;
+pub mod embeds;
+pub mod http;
+pub mod jobs;
+pub mod hooks;
+pub mod hub;
+pub mod mail;
+pub mod passkeys;
+pub mod perms;
+pub mod scripts;
+pub mod settings;
+pub mod totp;
+pub mod util;
+pub mod turn;
+pub mod voice;
+pub mod games;
+pub mod webapp;
+pub mod webpush;
+pub mod ws;
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+pub use config::Config;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub struct App {
+    /// How the process started (`magnupd.toml`).
+    pub cfg: Config,
+    pub db: db::Db,
+    pub hub: hub::Hub,
+    pub voice: voice::Voice,
+    /// Secret for TURN credentials; random per data directory.
+    pub turn_secret: String,
+    /// Chosen on the setup screen / admin panel (karar 0035).
+    settings: RwLock<settings::Settings>,
+    mailer: RwLock<Arc<mail::Mailer>>,
+    /// "https://chat.magnup.com" — fixed for the life of the process (a domain change restarts it).
+    public_url: String,
+    /// This server's address as seen from the internet.
+    pub public_ip: IpAddr,
+    /// One-time key for the setup screen, while setup is not done.
+    pub setup_token: Mutex<Option<String>>,
+    /// 0 unknown, 1 open, 2 blocked.
+    port25: AtomicU8,
+    /// Rate limits for incoming webhooks, by webhook id.
+    hooks: Mutex<std::collections::HashMap<i64, api::Bucket>>,
+    /// The TURN port once the TURN server runs.
+    pub turn_port: Mutex<Option<u16>>,
+    /// Game tables (karar 0043).
+    pub games: games::Tables,
+    /// Bot interactions waiting for an answer (karar 0047).
+    pub interactions: api::commands::Live,
+    /// Store bots, Lua scripts and bot token scopes (karar 0048 §F).
+    pub bots: api::store::State,
+    /// IRC avatar uploads per address in the current hour, and in all (karar 0043).
+    pub irc_avatar_uploads: Mutex<(std::time::Instant, std::collections::HashMap<String, u32>, u32)>,
+    /// Periodic jobs: overlap guards and retention positions (karar 0050 §I).
+    pub jobs: jobs::JobState,
+    /// Who talks in each telsiz channel right now (karar 0051 §B).
+    pub ptt: api::ptt::Floors,
+    /// Recent failed logins and codes (per address, per account), for login limits.
+    pub throttle: util::Throttle,
+}
+
+impl App {
+    /// Opens (and creates) the data directory and the database.
+    pub fn open(cfg: Config) -> Result<Arc<App>, String> {
+        std::fs::create_dir_all(cfg.data_dir.join("files")).map_err(|e| format!("{}: {e}", cfg.data_dir.display()))?;
+        std::fs::create_dir_all(cfg.data_dir.join("avatars")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(cfg.data_dir.join("emoji")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(cfg.data_dir.join("irc-avatars")).map_err(|e| e.to_string())?;
+        let conn = db::open(&cfg.data_dir.join("magnupd.db")).map_err(|e| format!("veritabanı: {e}"))?;
+        let has_owner = db::has_verified_owner(&conn).map_err(|e| e.to_string())?;
+        let mut st = match settings::load(&conn).map_err(|e| e.to_string())? {
+            Some(s) => s,
+            None => {
+                let s = settings::Settings::from_config(&cfg, has_owner);
+                settings::save(&conn, &s).map_err(|e| e.to_string())?;
+                s
+            }
+        };
+        if st.channel_create == "moderators" {
+            // 0.9.1's setting becomes permissions (karar 0039): only moderators open channels.
+            perms::restrict_channel_creation(&conn).map_err(|e| e.to_string())?;
+            st.channel_create = "roles".into();
+            settings::save(&conn, &st).map_err(|e| e.to_string())?;
+        }
+        if cfg.skip_setup && !st.setup_done {
+            st.setup_done = true;
+        }
+        let mailer = mail::Mailer::from_settings(&st, &cfg.data_dir).unwrap_or_else(|e| {
+            tracing::error!("e-posta ayarı kullanılamadı ({e}); kodlar kayda yazılacak");
+            mail::Mailer::log_only()
+        });
+        let turn_secret = load_or_create_secret(&cfg.data_dir.join("turn.secret"))?;
+        let voice = voice::Voice::new(&cfg.voice);
+        let public_ip = voice::detect_ip(&cfg.voice);
+        let public_url = match (cfg.tls.mode.as_str(), &st.domain) {
+            ("auto" | "acme" | "proxy", Some(d)) => format!("https://{d}"),
+            ("auto", None) => match cfg.http.http_listen.rsplit(':').next() {
+                Some("80") | None => format!("http://{public_ip}"),
+                Some(port) => format!("http://{public_ip}:{port}"),
+            },
+            _ => cfg.public_url(),
+        };
+        let setup_token = if st.setup_done {
+            let _ = std::fs::remove_file(cfg.data_dir.join("setup-token"));
+            None
+        } else {
+            let path = cfg.data_dir.join("setup-token");
+            let token = load_or_create_secret(&path)?;
+            Some(token)
+        };
+        let app = Arc::new(App {
+            cfg,
+            db: std::sync::Mutex::new(conn),
+            hub: hub::Hub::default(),
+            voice,
+            turn_secret,
+            settings: RwLock::new(st),
+            mailer: RwLock::new(Arc::new(mailer)),
+            public_url,
+            public_ip,
+            setup_token: Mutex::new(setup_token),
+            port25: AtomicU8::new(0),
+            hooks: Mutex::new(Default::default()),
+            irc_avatar_uploads: Mutex::new((std::time::Instant::now(), Default::default(), 0)),
+            turn_port: Mutex::new(None),
+            games: games::Tables::default(),
+            interactions: Default::default(),
+            bots: Default::default(),
+            jobs: Default::default(),
+            ptt: Default::default(),
+            throttle: Default::default(),
+        });
+        app.bots.set_app(&app);
+        Ok(app)
+    }
+
+    /// Background checks that need the runtime.
+    pub fn start_background(self: &Arc<Self>) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            let open = mail::port25_open().await;
+            app.port25.store(if open { 1 } else { 2 }, Ordering::Relaxed);
+        });
+        let app = self.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            // A late tick is not made up for with a burst of ticks.
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut minute = 0u64;
+            loop {
+                every.tick().await;
+                let a = app.clone();
+                let m = minute;
+                // Database work off the async threads.
+                let _ = tokio::task::spawn_blocking(move || jobs::tick(&a, m)).await;
+                minute += 1;
+            }
+        });
+        // Game timers (quiz) and tidying, every second.
+        let app = self.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                every.tick().await;
+                let a = app.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    api::ptt::sweep(&a);
+                    api::games_api::tick(&a);
+                })
+                .await;
+            }
+        });
+    }
+
+    pub fn port25(&self) -> Option<bool> {
+        match self.port25.load(Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn settings(&self) -> settings::Settings {
+        self.settings.read().unwrap().clone()
+    }
+
+    /// Stores new settings and rebuilds the mailer when the mail part changed.
+    pub fn save_settings(&self, new: settings::Settings) -> Result<(), String> {
+        settings::save(&self.db.lock().unwrap(), &new).map_err(|e| e.to_string())?;
+        let mail_changed = {
+            let old = self.settings.read().unwrap();
+            old.mail != new.mail || old.domain != new.domain
+        };
+        if mail_changed {
+            let m = mail::Mailer::from_settings(&new, &self.cfg.data_dir)?;
+            m.take_log_from(&self.mailer());
+            *self.mailer.write().unwrap() = Arc::new(m);
+        }
+        *self.settings.write().unwrap() = new;
+        Ok(())
+    }
+
+    pub fn name(&self) -> String {
+        self.settings.read().unwrap().name.clone()
+    }
+
+    pub fn registration(&self) -> String {
+        self.settings.read().unwrap().registration.clone()
+    }
+
+    pub fn default_channels(&self) -> Vec<String> {
+        self.settings.read().unwrap().default_channels.clone()
+    }
+
+    pub fn setup_done(&self) -> bool {
+        self.settings.read().unwrap().setup_done
+    }
+
+    pub fn mailer(&self) -> Arc<mail::Mailer> {
+        self.mailer.read().unwrap().clone()
+    }
+
+    pub fn public_url(&self) -> String {
+        self.public_url.clone()
+    }
+
+    pub fn files_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("files")
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.cfg.data_dir.clone()
+    }
+
+    pub fn irc_avatars_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("irc-avatars")
+    }
+
+    pub fn avatars_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("avatars")
+    }
+
+    /// Logo and banner (karar 0046).
+    pub fn brand_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("brand")
+    }
+
+    pub fn voice_cfg(&self) -> &config::VoiceConfig {
+        &self.cfg.voice
+    }
+
+    /// Five messages a second per webhook, with a small burst.
+    pub fn hook_allowed(&self, id: i64) -> bool {
+        let mut g = self.hooks.lock().unwrap();
+        if g.len() > 10_000 {
+            g.clear();
+        }
+        g.entry(id).or_insert_with(|| api::Bucket::new(5, 10)).take()
+    }
+
+    pub fn emoji_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("emoji")
+    }
+
+    pub fn info(&self) -> magnup_proto::ServerInfo {
+        let mut features = vec!["files".to_string(), "avatars".into(), "reactions".into(), "replies".into(), "edits".into(), "typing".into(), "read_sync".into()];
+        if self.cfg.voice.enabled {
+            features.push("voice".into());
+        }
+        // Disappearing messages, retention, session repair (karar 0048 §G); passkeys
+        // only where the server has a domain.
+        features.push("privacy".into());
+        if passkeys::available(self) {
+            features.push("passkeys".into());
+        }
+        let st = self.settings.read().unwrap();
+        let base = self.public_url();
+        let media = |f: &Option<String>| f.as_ref().map(|f| format!("{base}/media/b/{f}"));
+        let text = |t: &str| (!t.trim().is_empty()).then(|| t.trim().to_string());
+        magnup_proto::ServerInfo {
+            name: st.name.clone(),
+            version: VERSION.into(),
+            protocol: magnup_proto::PROTOCOL.into(),
+            registration: if st.setup_done { st.registration.clone() } else { "closed".into() },
+            max_upload_bytes: self.cfg.max_upload_bytes(),
+            features,
+            icon: media(&st.brand.icon),
+            banner: media(&st.brand.banner),
+            color: text(&st.brand.color),
+            description: text(&st.brand.description),
+            welcome: text(&st.brand.welcome),
+            source_url: text(&self.cfg.source_url).or_else(|| Some(config::DEFAULT_SOURCE_URL.into())),
+            license: Some("AGPL-3.0-or-later".into()),
+        }
+    }
+
+    /// Exits so systemd starts the process again (new domain → new certificate).
+    pub fn restart_soon(&self) {
+        tracing::info!("ayarlar değişti, yeniden başlatılıyor");
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            std::process::exit(0);
+        });
+    }
+}
+
+fn load_or_create_secret(path: &std::path::Path) -> Result<String, String> {
+    if let Ok(s) = std::fs::read_to_string(path) {
+        if !s.trim().is_empty() {
+            return Ok(s.trim().to_string());
+        }
+    }
+    let s = util::new_token();
+    std::fs::write(path, &s).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(s)
+}
+
+/// All HTTP routes.
+pub fn router(app: Arc<App>) -> axum::Router {
+    use axum::routing::{get, post};
+    let max = app.cfg.max_upload_bytes() as usize;
+    axum::Router::new()
+        .route("/ws", get(ws::handler))
+        .route("/ws/game", get(ws::game_handler))
+        .route("/api/info", get(http::info))
+        .route("/sdk/magnup-oyun.js", get(http::game_sdk))
+        .route("/sdk/magnup.js", get(http::bot_sdk_js))
+        .route("/sdk/magnup.py", get(http::bot_sdk_py))
+        .route("/api/irc-avatar", post(http::irc_avatar_upload).options(http::irc_avatar_preflight))
+        .route("/api/irc-avatar/{file}", get(http::irc_avatar_get))
+        .route("/api/irc-avatar/{id}/report", post(http::irc_avatar_report))
+        .route("/api/upload", post(http::upload))
+        .route("/api/avatar", post(http::avatar))
+        .route("/media/f/{id}/{name}", get(http::media_file))
+        .route("/media/a/{file}", get(http::media_avatar))
+        .route("/media/b/{file}", get(http::media_brand))
+        .route("/media/e/{file}", get(http::media_emoji))
+        .route("/media/x/{file}", get(http::media_export))
+        .route("/api/hooks/{id}/{token}", post(http::webhook))
+        .route("/api/push/pending", post(api::push::pending))
+        .merge(admin::routes())
+        .merge(community::routes())
+        .merge(admin::community_routes())
+        .merge(admin::store_routes())
+        .fallback(webapp::serve)
+        .layer(axum::middleware::from_fn(i18n::http_layer))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), webapp::cors))
+        .layer(axum::middleware::map_response(webapp::security_headers))
+        .layer(axum::extract::DefaultBodyLimit::max(max + 64 * 1024))
+        .with_state(app)
+}

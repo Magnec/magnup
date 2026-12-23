@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon background (karar 0054: white, the mascot in front). -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- Window and splash background: the app's dark theme, so there is no white flash. -->
+    <color name="window_background">#0B0F1E</color>
+</resources>

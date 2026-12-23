@@ -1,0 +1,1159 @@
+//! Voice rooms end to end: two str0m peers talk through the server's SFU.
+
+use futures_util::{SinkExt, StreamExt};
+use magnupd::{App, Config};
+use serde_json::{json, Value};
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+use str0m::change::{SdpAnswer, SdpOffer};
+use str0m::media::{Direction, Frequency, MediaKind, MediaTime};
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, Input, Output, Rtc};
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct Peer {
+    ws: Ws,
+    next: u64,
+    events: Vec<Value>,
+}
+
+impl Peer {
+    async fn recv(&mut self) -> Value {
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(10), self.ws.next()).await.expect("timeout").unwrap().unwrap();
+            if let Message::Text(t) = m {
+                return serde_json::from_str(t.as_str()).unwrap();
+            }
+        }
+    }
+    async fn ok(&mut self, m: &str, p: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.ws.send(Message::Text(json!({"id": id, "m": m, "p": p}).to_string().into())).await.unwrap();
+        loop {
+            let f = self.recv().await;
+            if f["re"] == id {
+                assert_eq!(f["ok"], true, "{m}: {f}");
+                return f["r"].clone();
+            }
+            self.events.push(f);
+        }
+    }
+    async fn code(&mut self, m: &str, p: Value) -> String {
+        self.next += 1;
+        let id = self.next;
+        self.ws.send(Message::Text(json!({"id": id, "m": m, "p": p}).to_string().into())).await.unwrap();
+        loop {
+            let f = self.recv().await;
+            if f["re"] == id {
+                assert_eq!(f["ok"], false, "{m} should fail: {f}");
+                return f["err"]["code"].as_str().unwrap().to_string();
+            }
+            self.events.push(f);
+        }
+    }
+    /// Pending events of a name, without blocking long.
+    async fn take_events(&mut self, name: &str) -> Vec<Value> {
+        while let Ok(Some(Ok(Message::Text(t)))) = tokio::time::timeout(Duration::from_millis(20), self.ws.next()).await {
+            self.events.push(serde_json::from_str(t.as_str()).unwrap());
+        }
+        let (hit, rest): (Vec<Value>, Vec<Value>) = self.events.drain(..).partition(|e| e["ev"] == name);
+        self.events = rest;
+        hit.into_iter().map(|e| e["d"].clone()).collect()
+    }
+}
+
+async fn login(base: &str, app: &App, name: &str) -> Peer {
+    let (ws, _) = tokio_tungstenite::connect_async(base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut p = Peer { ws, next: 0, events: vec![] };
+    p.ok("hello", json!({"protocol": "magnup/1"})).await;
+    let email = format!("{name}@t.dev");
+    p.ok("auth.register", json!({"username": name, "email": email, "password": "parola123"})).await;
+    let code = app.mailer().last_code(&email).unwrap();
+    p.ok("auth.verify", json!({"username": name, "code": code})).await;
+    p
+}
+
+/// A WebRTC peer on its own thread. Sends a silent Opus frame every 20 ms and counts
+/// the audio it receives. Offers from the server come in on `offers`, answers go out.
+struct RtcPeer {
+    offers: mpsc::Sender<String>,
+    answers: mpsc::Receiver<String>,
+    received: Arc<AtomicUsize>,
+    /// Asks the peer for an ICE restart: its new offer comes out of `reoffers`, the
+    /// server's answer goes into `reanswers`.
+    restart: mpsc::Sender<()>,
+    reoffers: mpsc::Receiver<String>,
+    reanswers: mpsc::Sender<String>,
+}
+
+fn spawn_rtc() -> (RtcPeer, String) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let local: SocketAddr = socket.local_addr().unwrap();
+    let mut rtc = Rtc::builder().clear_codecs().enable_opus(true).build();
+    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut change = rtc.sdp_api();
+    let mid = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let (offer, pending) = change.apply().unwrap();
+    let (offer_tx, offer_rx) = mpsc::channel::<String>();
+    let (ans_tx, ans_rx) = mpsc::channel::<String>();
+    let received = Arc::new(AtomicUsize::new(0));
+    let got = received.clone();
+    let offer_sdp = offer.to_sdp_string();
+    let (restart_tx, restart_rx) = mpsc::channel::<()>();
+    let (reoffer_tx, reoffer_rx) = mpsc::channel::<String>();
+    let (reans_tx, reans_rx) = mpsc::channel::<String>();
+    // The first message on offer_rx is the server's answer to our offer.
+    std::thread::spawn(move || {
+        let first = offer_rx.recv().unwrap();
+        rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&first).unwrap()).unwrap();
+        let mut buf = vec![0u8; 2000];
+        let mut connected = false;
+        let mut next_send = Instant::now();
+        let mut ts: u64 = 0;
+        let started = Instant::now();
+        let mut restarting = None;
+        while started.elapsed() < Duration::from_secs(20) {
+            if restart_rx.try_recv().is_ok() {
+                let mut change = rtc.sdp_api();
+                change.ice_restart(true);
+                let (offer, pending) = change.apply().unwrap();
+                reoffer_tx.send(offer.to_sdp_string()).unwrap();
+                restarting = Some(pending);
+            }
+            if let Some(pending) = restarting.take() {
+                match reans_rx.try_recv() {
+                    Ok(sdp) => rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&sdp).unwrap()).unwrap(),
+                    Err(_) => restarting = Some(pending),
+                }
+            }
+            while let Ok(sdp) = offer_rx.try_recv() {
+                let ans = rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(&sdp).unwrap()).unwrap();
+                ans_tx.send(ans.to_sdp_string()).unwrap();
+            }
+            if connected && Instant::now() >= next_send {
+                if let Some(w) = rtc.writer(mid) {
+                    let pt = w.payload_params().next().unwrap().pt();
+                    let _ = w.audio_level(-20, true).write(pt, Instant::now(), MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ), vec![0xF8, 0xFF, 0xFE]);
+                }
+                ts += 960;
+                next_send += Duration::from_millis(20);
+            }
+            let timeout = loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Transmit(t) => {
+                        socket.send_to(&t.contents, t.destination).unwrap();
+                    }
+                    Output::Timeout(t) => break t,
+                    Output::Event(Event::Connected) => connected = true,
+                    Output::Event(Event::MediaData(_)) => {
+                        got.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Output::Event(_) => {}
+                }
+            };
+            let wait = timeout.min(next_send).saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+            socket.set_read_timeout(Some(wait.min(Duration::from_millis(20)))).unwrap();
+            if let Ok((n, source)) = socket.recv_from(&mut buf) {
+                if let Ok(contents) = buf[..n].try_into() {
+                    let _ = rtc.handle_input(Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: local, contents }));
+                }
+            }
+            let _ = rtc.handle_input(Input::Timeout(Instant::now()));
+        }
+    });
+    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx }, offer_sdp)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_people_hear_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config {
+        public_url: format!("http://{addr}"),
+        data_dir: dir.path().to_path_buf(),
+        registration: "open".into(),
+        skip_setup: true,
+        ..Config::default()
+    };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    cfg.voice.tcp = std::env::var("NO_TCP").is_err();
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    assert!(app.voice.running());
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+
+    let mut a = login(&base, &app, "ayse").await;
+    let mut b = login(&base, &app, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+
+    let r = a.ok("voice.join", json!({"room": "#oda"})).await;
+    assert_eq!(r["participants"][0]["user"], "ayse");
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer_a})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer_b})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+
+    // Relay server offers to the peers and their answers back, until both hear audio.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut saw_streams = false;
+    while Instant::now() < deadline {
+        for (peer, rtc) in [(&mut a, &ra), (&mut b, &rb)] {
+            for off in peer.take_events("voice.offer").await {
+                if off["streams"].as_object().is_some_and(|m| !m.is_empty()) {
+                    saw_streams = true;
+                }
+                rtc.offers.send(off["sdp"].as_str().unwrap().to_string()).unwrap();
+            }
+            while let Ok(ans) = rtc.answers.try_recv() {
+                peer.ok("voice.answer", json!({"room": "#oda", "sdp": ans})).await;
+            }
+        }
+        if ra.received.load(Ordering::SeqCst) > 5 && rb.received.load(Ordering::SeqCst) > 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(saw_streams, "server offers name whose stream each line carries");
+    assert!(rb.received.load(Ordering::SeqCst) > 5, "Burak should hear Ayşe");
+    assert!(ra.received.load(Ordering::SeqCst) > 5, "Ayşe should hear Burak");
+
+    // Room state reached members, including speaking.
+    let states = a.take_events("voice.state").await;
+    assert!(states.iter().any(|s| s["participants"].as_array().unwrap().len() == 2));
+    assert!(states.iter().any(|s| s["participants"].as_array().unwrap().iter().any(|p| p["speaking"] == true)), "speaking indicator");
+
+    b.ok("voice.mute", json!({"room": "#oda", "muted": true})).await;
+    b.ok("voice.leave", json!({"room": "#oda"})).await;
+    let states = a.take_events("voice.state").await;
+    assert_eq!(states.last().unwrap()["participants"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_to_one_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config {
+        public_url: format!("http://{addr}"),
+        data_dir: dir.path().to_path_buf(),
+        registration: "open".into(),
+        skip_setup: true,
+        ..Config::default()
+    };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    cfg.voice.ring_seconds = 1;
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+    let mut a = login(&base, &app, "ayse").await;
+    let mut b = login(&base, &app, "burak").await;
+
+    // Ringing, then accepted: both may join the private room.
+    let r = a.ok("call.start", json!({"user": "burak", "video": true})).await;
+    let id = r["id"].as_u64().unwrap();
+    let room = r["room"].as_str().unwrap().to_string();
+    let ring = wait_event(&mut b, "call.ringing").await;
+    assert_eq!(ring["from"], "ayse");
+    assert_eq!(ring["video"], true);
+    let acc = b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(acc["room"], room);
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!(st["state"], "active");
+    a.ok("voice.join", json!({"room": room})).await;
+    b.ok("voice.join", json!({"room": room})).await;
+    let vs = wait_event(&mut a, "voice.state").await;
+    assert_eq!(vs["room"], room);
+    // A third person cannot join someone else's call.
+    let mut c = login(&base, &app, "cem").await;
+    c.next += 1;
+    let f = {
+        c.ws.send(Message::Text(json!({"id": c.next, "m": "voice.join", "p": {"room": room}}).to_string().into())).await.unwrap();
+        loop {
+            let f = c.recv().await;
+            if f["re"] == c.next {
+                break f;
+            }
+        }
+    };
+    assert_eq!(f["ok"], false);
+    // Leaving ends the call for both and leaves a record in the private conversation.
+    b.ok("voice.leave", json!({"room": room})).await;
+    let end = wait_event(&mut a, "call.state").await;
+    assert_eq!(end["state"], "ended");
+    let rec = wait_event(&mut a, "message.new").await;
+    assert!(rec["message"]["text"].as_str().unwrap().starts_with("📞 Görüntülü arama · 0:0"), "{rec}");
+
+    // Declined.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.decline", json!({"id": id})).await;
+    assert_eq!(wait_event(&mut a, "call.state").await["reason"], "declined");
+    assert_eq!(wait_event(&mut a, "message.new").await["message"]["text"], "📞 Sesli arama reddedildi");
+
+    // Not answered within the ring time: missed.
+    a.ok("call.start", json!({"user": "burak"})).await;
+    wait_event(&mut b, "call.ringing").await;
+    loop {
+        let st = wait_event(&mut b, "call.state").await;
+        if st["reason"] == "missed" {
+            break;
+        }
+    }
+    loop {
+        let m = wait_event(&mut b, "message.new").await;
+        if m["message"]["text"] == "📞 Cevapsız sesli arama" {
+            break;
+        }
+    }
+}
+
+async fn wait_event(p: &mut Peer, name: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(pos) = p.events.iter().position(|e| e["ev"] == name) {
+            return p.events.remove(pos)["d"].clone();
+        }
+        assert!(Instant::now() < deadline, "no {name}");
+        let f = p.recv().await;
+        p.events.push(f);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stage_rooms_and_voice_moderation() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config { public_url: format!("http://{addr}"), data_dir: dir.path().to_path_buf(), registration: "open".into(), skip_setup: true, ..Config::default() };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+    let mut a = login(&base, &app, "ayse").await;
+    let mut b = login(&base, &app, "burak").await;
+
+    // Whoever opens a stage manages it and starts on stage; others listen.
+    a.ok("channel.join", json!({"name": "#sahne", "kind": "stage"})).await;
+    b.ok("channel.join", json!({"name": "#sahne"})).await;
+    let r = a.ok("voice.join", json!({"room": "#sahne"})).await;
+    assert_eq!(r["participants"][0]["speaker"], true);
+    let r = b.ok("voice.join", json!({"room": "#sahne"})).await;
+    let me = r["participants"].as_array().unwrap().iter().find(|x| x["user"] == "burak").unwrap().clone();
+    assert_eq!(me["speaker"], false);
+    assert_eq!(me["muted"], true);
+    assert_eq!(b.code("voice.mute", json!({"room": "#sahne", "muted": false})).await, "forbidden");
+    b.ok("voice.hand", json!({"room": "#sahne", "up": true})).await;
+    let st = loop {
+        let st = wait_event(&mut a, "voice.state").await;
+        if st["participants"].as_array().unwrap().iter().any(|x| x["user"] == "burak" && x["hand"] == true) {
+            break st;
+        }
+    };
+    assert_eq!(st["room"], "#sahne");
+    // Invited on stage, Burak may speak.
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "speaker"})).await;
+    b.ok("voice.mute", json!({"room": "#sahne", "muted": false})).await;
+    // Muted by the moderator, he cannot unmute himself until released.
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "mute"})).await;
+    assert_eq!(b.code("voice.mute", json!({"room": "#sahne", "muted": false})).await, "forbidden");
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "unmute"})).await;
+    b.ok("voice.mute", json!({"room": "#sahne", "muted": false})).await;
+    // Listeners cannot moderate; the moderator can remove someone.
+    assert_eq!(b.code("voice.moderate", json!({"room": "#sahne", "user": "ayse", "action": "kick"})).await, "forbidden");
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "kick"})).await;
+    assert_eq!(wait_event(&mut b, "voice.kicked").await["room"], "#sahne");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_may_call_and_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config { public_url: format!("http://{addr}"), data_dir: dir.path().to_path_buf(), registration: "open".into(), skip_setup: true, ..Config::default() };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+    let mut a = login(&base, &app, "ayse").await;
+    let mut b = login(&base, &app, "burak").await;
+
+    // Nobody may call Burak.
+    let r = b.ok("privacy.set", json!({"calls": "nobody"})).await;
+    assert_eq!(r["privacy"]["calls"], "nobody");
+    assert_eq!(a.code("call.start", json!({"user": "burak"})).await, "forbidden");
+
+    // Only people he wrote to: Ayşe is not one yet, a call record does not count.
+    b.ok("privacy.set", json!({"calls": "contacts"})).await;
+    assert_eq!(a.code("call.start", json!({"user": "burak"})).await, "forbidden");
+    a.ok("msg.send", json!({"target": "@burak", "text": "merhaba"})).await;
+    assert_eq!(a.code("call.start", json!({"user": "burak"})).await, "forbidden");
+    b.ok("msg.send", json!({"target": "@ayse", "text": "selam"})).await;
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    a.ok("call.end", json!({"id": id})).await;
+
+    // Burak blocks Ayşe: no messages, calls or nudges; she is not told why.
+    b.ok("privacy.set", json!({"calls": "everyone"})).await;
+    let r = b.ok("user.block", json!({"user": "ayse"})).await;
+    assert_eq!(r["blocks"], json!(["ayse"]));
+    assert_eq!(a.code("msg.send", json!({"target": "@burak", "text": "neden?"})).await, "forbidden");
+    assert_eq!(a.code("call.start", json!({"user": "burak"})).await, "forbidden");
+    assert_eq!(a.ok("fun.send", json!({"target": "@burak", "kind": "nudge"})).await["delivered"], false);
+    // He cannot write to her either until he unblocks.
+    assert_eq!(b.code("msg.send", json!({"target": "@ayse", "text": "x"})).await, "forbidden");
+
+    b.ok("user.unblock", json!({"user": "ayse"})).await;
+    a.ok("msg.send", json!({"target": "@burak", "text": "tamam"})).await;
+}
+
+// ------------------------------------------------------------------ 4.0 (karar 0053)
+
+struct Srv {
+    app: Arc<App>,
+    base: String,
+    _dir: tempfile::TempDir,
+}
+
+async fn start_voice(f: impl FnOnce(&mut Config)) -> Srv {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config { public_url: format!("http://{addr}"), data_dir: dir.path().to_path_buf(), registration: "open".into(), skip_setup: true, ..Config::default() };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    f(&mut cfg);
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Srv { app, base: format!("http://{addr}"), _dir: dir }
+}
+
+/// Registers and logs in; returns the connection and its session token.
+async fn login_token(s: &Srv, name: &str) -> (Peer, String) {
+    let (ws, _) = tokio_tungstenite::connect_async(s.base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut p = Peer { ws, next: 0, events: vec![] };
+    p.ok("hello", json!({"protocol": "magnup/1"})).await;
+    let email = format!("{name}@t.dev");
+    p.ok("auth.register", json!({"username": name, "email": email, "password": "parola123"})).await;
+    let code = s.app.mailer().last_code(&email).unwrap();
+    let r = p.ok("auth.verify", json!({"username": name, "code": code})).await;
+    (p, r["token"].as_str().unwrap().to_string())
+}
+
+/// A new connection of an existing session.
+async fn resume(s: &Srv, token: &str) -> Peer {
+    let (ws, _) = tokio_tungstenite::connect_async(s.base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut p = Peer { ws, next: 0, events: vec![] };
+    p.ok("hello", json!({"protocol": "magnup/1"})).await;
+    p.ok("auth.resume", json!({"token": token})).await;
+    p
+}
+
+/// Relays server offers and peer answers until `done` says stop (or 15 s pass).
+async fn relay_until(pairs: &mut [(&mut Peer, &RtcPeer, &str)], done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && !done() {
+        for (peer, rtc, room) in pairs.iter_mut() {
+            for off in peer.take_events("voice.offer").await {
+                rtc.offers.send(off["sdp"].as_str().unwrap().to_string()).unwrap();
+            }
+            while let Ok(ans) = rtc.answers.try_recv() {
+                peer.ok("voice.answer", json!({"room": *room, "sdp": ans})).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn speaking_goes_to_the_room_only_and_dtx_is_asked() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let (mut c, _) = login_token(&s, "cem").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    c.ok("channel.join", json!({"name": "#oda"})).await;
+    // Ayşe's app understands voice.speaking; Burak's is an older one.
+    a.ok("voice.join", json!({"room": "#oda", "features": ["speaking"]})).await;
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer_a})).await;
+    let sdp = ans["sdp"].as_str().unwrap().to_string();
+    assert!(sdp.contains("usedtx=1"), "the server asks senders for Opus DTX: {sdp}");
+    ra.offers.send(sdp).unwrap();
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer_b})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    {
+        let (ga, gb) = (ra.received.clone(), rb.received.clone());
+        let mut pairs = [(&mut a, &ra, "#oda"), (&mut b, &rb, "#oda")];
+        relay_until(&mut pairs, || ga.load(Ordering::SeqCst) > 20 && gb.load(Ordering::SeqCst) > 20).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sp = a.take_events("voice.speaking").await;
+    assert!(sp.iter().any(|e| e["room"] == "#oda" && e["user"] == "burak" && e["on"] == true), "{sp:?}");
+    // The older app in the room still sees speaking in the room state.
+    let st = b.take_events("voice.state").await;
+    assert!(st.iter().any(|s| s["participants"].as_array().unwrap().iter().any(|p| p["user"] == "ayse" && p["speaking"] == true)));
+    assert!(b.take_events("voice.speaking").await.is_empty(), "older apps get no voice.speaking");
+    // A channel member outside the room hears joins, not speaking changes.
+    let st = c.take_events("voice.state").await;
+    assert!(!st.is_empty());
+    assert!(st.iter().all(|s| s["participants"].as_array().unwrap().iter().all(|p| p["speaking"] == false)), "{st:?}");
+    assert!(c.take_events("voice.speaking").await.is_empty());
+    assert!(s.app.voice.stats.forwarded.load(Ordering::Relaxed) > 40);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ice_restart_keeps_the_connection() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    a.ok("voice.join", json!({"room": "#oda"})).await;
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer_a})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer_b})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    let (ga, gb) = (ra.received.clone(), rb.received.clone());
+    {
+        let mut pairs = [(&mut a, &ra, "#oda"), (&mut b, &rb, "#oda")];
+        relay_until(&mut pairs, || ga.load(Ordering::SeqCst) > 10 && gb.load(Ordering::SeqCst) > 10).await;
+    }
+    assert!(gb.load(Ordering::SeqCst) > 10 && ga.load(Ordering::SeqCst) > 10);
+    // Ayşe's network changes: the same peer connection restarts ICE with a full offer.
+    ra.restart.send(()).unwrap();
+    let re = ra.reoffers.recv_timeout(Duration::from_secs(5)).unwrap();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": re})).await;
+    ra.reanswers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    let (a0, b0) = (ga.load(Ordering::SeqCst), gb.load(Ordering::SeqCst));
+    {
+        let mut pairs = [(&mut a, &ra, "#oda"), (&mut b, &rb, "#oda")];
+        relay_until(&mut pairs, || ga.load(Ordering::SeqCst) > a0 + 25 && gb.load(Ordering::SeqCst) > b0 + 25).await;
+    }
+    assert!(gb.load(Ordering::SeqCst) > b0 + 25, "Burak still hears Ayşe after her ICE restart");
+    assert!(ga.load(Ordering::SeqCst) > a0 + 25, "Ayşe still hears Burak after her ICE restart");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_connection_resumes_its_place() {
+    let s = start_voice(|c| c.voice.resume_seconds = 2).await;
+    let (mut a, token) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    let r = a.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    assert_eq!(r["trickle"], false);
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    b.take_events("voice.state").await;
+    // Ayşe's connection drops: she is kept, shown as reconnecting.
+    drop(a);
+    let st = wait_event(&mut b, "voice.state").await;
+    let me = st["participants"].as_array().unwrap().iter().find(|p| p["user"] == "ayse").unwrap().clone();
+    assert_eq!(me["reconnecting"], true);
+    // Back with the same session: `ready` names the room, `voice.resume` takes it back.
+    let mut a2 = resume(&s, &token).await;
+    let ready = wait_event(&mut a2, "ready").await;
+    assert_eq!(ready["voice_active"]["room"], "#oda");
+    let r = a2.ok("voice.resume", json!({"room": "#oda", "caps": ["queue"]})).await;
+    assert_eq!(r["room"], "#oda");
+    assert!(r["ice_servers"].is_array());
+    let st = wait_event(&mut b, "voice.state").await;
+    let me = st["participants"].as_array().unwrap().iter().find(|p| p["user"] == "ayse").unwrap().clone();
+    assert!(me.get("reconnecting").is_none(), "{me}");
+    // Another session of hers cannot take the place.
+    let mut other = Peer { ws: tokio_tungstenite::connect_async(s.base.replace("http://", "ws://") + "/ws").await.unwrap().0, next: 0, events: vec![] };
+    other.ok("hello", json!({"protocol": "magnup/1"})).await;
+    other.ok("auth.login", json!({"login": "ayse", "password": "parola123", "device": "ikinci"})).await;
+    assert_eq!(other.code("voice.resume", json!({"room": "#oda"})).await, "not_found");
+    drop(other);
+    // Gone for longer than the grace time: removed as before.
+    drop(a2);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let st = wait_event(&mut b, "voice.state").await;
+        if st["participants"].as_array().unwrap().iter().all(|p| p["user"] != "ayse") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Ayşe should be removed after the grace time");
+    }
+}
+
+/// A push gateway / UnifiedPush endpoint that records what it is sent.
+async fn fake_gateway() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+    use axum::{extract::State, routing::post};
+    type Hits = Arc<std::sync::Mutex<Vec<Value>>>;
+    let hits: Hits = Default::default();
+    async fn hit(State(h): State<Hits>, body: axum::body::Bytes) -> axum::http::StatusCode {
+        h.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+        axum::http::StatusCode::OK
+    }
+    let r = axum::Router::new().route("/{*p}", post(hit)).with_state(hits.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    (format!("http://{addr}"), hits)
+}
+
+async fn wait_hit(h: &Arc<std::sync::Mutex<Vec<Value>>>, ty: &str) -> Value {
+    for _ in 0..100 {
+        if let Some(v) = h.lock().unwrap().iter().find(|v| v["call"]["type"] == ty).cloned() {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("no {ty} push: {:?}", h.lock().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calls_reach_closed_apps_and_the_caller_joins_early() {
+    let s = start_voice(|c| c.voice.ring_seconds = 3).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+    let (c, _) = login_token(&s, "cem").await;
+    drop(c);
+    b.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak"})).await;
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Burak's app is closed: his phone rings.
+    let r = a.ok("call.start", json!({"user": "burak", "video": true})).await;
+    assert_eq!(r["online"], false);
+    let id = r["id"].as_u64().unwrap();
+    let room = r["room"].as_str().unwrap().to_string();
+    let ring = wait_hit(&hits, "call").await;
+    assert_eq!(ring["token"], "fcm-burak");
+    assert_eq!(ring["call"]["call_id"], id.to_string());
+    assert_eq!(ring["call"]["from"], "ayse");
+    assert_eq!(ring["call"]["video"], "true");
+    assert!(ring["call"]["server"].as_str().unwrap().starts_with("http://127.0.0.1"));
+    // The caller gets her connection ready while it rings.
+    a.ok("voice.join", json!({"room": room})).await;
+    // Burak opens the app from the notification: the ringing call reaches him after `ready`.
+    let mut b = resume(&s, &btoken).await;
+    wait_event(&mut b, "ready").await;
+    let ringing = wait_event(&mut b, "call.ringing").await;
+    assert_eq!(ringing["id"], id);
+    // He cannot join before answering; after answering he can.
+    assert_eq!(b.code("voice.join", json!({"room": room})).await, "not_found");
+    b.ok("call.accept", json!({"id": id})).await;
+    b.ok("voice.join", json!({"room": room})).await;
+    a.ok("voice.leave", json!({"room": room})).await;
+    assert_eq!(wait_event(&mut b, "call.state").await["state"], "ended");
+
+    // Ringing a closed app and then giving up: the phone gets call_end.
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    hits.lock().unwrap().clear();
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_hit(&hits, "call").await;
+    a.ok("call.end", json!({"id": id})).await;
+    let end = wait_hit(&hits, "call_end").await;
+    assert_eq!(end["call"]["call_id"], id.to_string());
+    assert_eq!(end["call"]["reason"], "cancelled");
+    // Nobody to ring: neither a connection nor a phone.
+    assert_eq!(a.code("call.start", json!({"user": "cem"})).await, "not_found");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calling_too_often_is_limited() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (_b, _) = login_token(&s, "burak").await;
+    for _ in 0..5 {
+        let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+        a.ok("call.end", json!({"id": id})).await;
+    }
+    assert_eq!(a.code("call.start", json!({"user": "burak"})).await, "rate_limited");
+}
+
+/// Bağımsız inceleme (4.0): a call push never carries a value longer than the push
+/// gateway takes (200 bytes): a 60-emoji server name made the gateway refuse the call, so
+/// the phone did not ring. And two devices answering the same call: only one gets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn call_push_values_fit_the_gateway_and_one_device_answers() {
+    let s = start_voice(|_| {}).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    st.name = "🎉".repeat(60);
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+    b.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak"})).await;
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    let ring = wait_hit(&hits, "call").await;
+    for (k, v) in ring["call"].as_object().unwrap() {
+        assert!(v.as_str().unwrap().len() <= 200, "{k} is {} bytes", v.as_str().unwrap().len());
+    }
+    assert!(ring["call"]["server_name"].as_str().unwrap().starts_with("🎉🎉"));
+    // Two of Burak's devices answer: one gets the call, the other hears it is taken.
+    let mut b1 = resume(&s, &btoken).await;
+    let mut b2 = resume(&s, &btoken).await;
+    wait_event(&mut b1, "ready").await;
+    wait_event(&mut b2, "ready").await;
+    b1.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(b2.code("call.accept", json!({"id": id})).await, "conflict");
+}
+
+// ------------------------------------------------------------------ 4.0.1 (karar 0054)
+
+/// A peer shaped like the Magnup app's (voice.dart): four send-only lines in its first
+/// offer (microphone, camera, screen, screen sound), audio every 20 ms and, with
+/// `video`, a camera picture every 33 ms. `hold`: its network starts only that much
+/// later (signalling runs at once), like a phone whose ICE and DTLS take a moment while
+/// the server, which knows the app queues signalling, already negotiates its lines.
+/// Returns the peer, its offer and the `tracks` labels the app sends with it.
+fn spawn_app_peer(video: bool, hold: Duration) -> (RtcPeer, String, Value) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let local: SocketAddr = socket.local_addr().unwrap();
+    let mut rtc = Rtc::builder().clear_codecs().enable_opus(true).enable_vp8(true).build();
+    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut change = rtc.sdp_api();
+    let mic = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let cam = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+    let screen = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+    let screen_audio = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let (offer, pending) = change.apply().unwrap();
+    let labels = json!({mic.to_string(): "audio", cam.to_string(): "camera", screen.to_string(): "screen", screen_audio.to_string(): "screenaudio"});
+    let (offer_tx, offer_rx) = mpsc::channel::<String>();
+    let (ans_tx, ans_rx) = mpsc::channel::<String>();
+    let received = Arc::new(AtomicUsize::new(0));
+    let got = received.clone();
+    let (restart_tx, _restart_rx) = mpsc::channel::<()>();
+    let (_reoffer_tx, reoffer_rx) = mpsc::channel::<String>();
+    let (reans_tx, _reans_rx) = mpsc::channel::<String>();
+    let offer_sdp = offer.to_sdp_string();
+    std::thread::spawn(move || {
+        let first = offer_rx.recv().unwrap();
+        rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&first).unwrap()).unwrap();
+        let started = Instant::now();
+        let mut buf = vec![0u8; 2000];
+        let mut connected = false;
+        let (mut next_audio, mut next_video) = (Instant::now(), Instant::now());
+        let (mut ts, mut vts, mut frame) = (0u64, 0u64, 0u64);
+        while started.elapsed() < Duration::from_secs(25) {
+            while let Ok(sdp) = offer_rx.try_recv() {
+                let ans = rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(&sdp).unwrap()).unwrap();
+                ans_tx.send(ans.to_sdp_string()).unwrap();
+            }
+            if started.elapsed() < hold {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let now = Instant::now();
+            if connected && now >= next_audio {
+                if let Some(w) = rtc.writer(mic) {
+                    let pt = w.payload_params().next().unwrap().pt();
+                    let _ = w.audio_level(-20, true).write(pt, now, MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ), vec![0xF8, 0xFF, 0xFE]);
+                }
+                ts += 960;
+                next_audio += Duration::from_millis(20);
+            }
+            if video && connected && now >= next_video {
+                if let Some(w) = rtc.writer(cam) {
+                    let pt = w.payload_params().find(|p| p.spec().codec == str0m::format::Codec::Vp8).unwrap().pt();
+                    // A VP8 frame: a keyframe every 30, the rest deltas; 3 kB, so it
+                    // spans packets and goes through the pacer.
+                    let mut data = vec![0u8; 3000];
+                    data[0] = if frame % 30 == 0 { 0x10 } else { 0x11 };
+                    let _ = w.write(pt, now, MediaTime::new(vts, Frequency::NINETY_KHZ), data);
+                }
+                vts += 3000;
+                frame += 1;
+                next_video += Duration::from_millis(33);
+            }
+            let timeout = loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Transmit(t) => {
+                        socket.send_to(&t.contents, t.destination).unwrap();
+                    }
+                    Output::Timeout(t) => break t,
+                    Output::Event(Event::Connected) => connected = true,
+                    Output::Event(Event::MediaData(d)) => {
+                        if d.params.spec().codec == str0m::format::Codec::Opus {
+                            got.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    Output::Event(_) => {}
+                }
+            };
+            let wait = timeout.min(next_audio).saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+            socket.set_read_timeout(Some(wait.min(Duration::from_millis(10)))).unwrap();
+            if let Ok((n, source)) = socket.recv_from(&mut buf) {
+                if let Ok(contents) = buf[..n].try_into() {
+                    let _ = rtc.handle_input(Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: local, contents }));
+                }
+            }
+            let _ = rtc.handle_input(Input::Timeout(Instant::now()));
+        }
+    });
+    (RtcPeer { offers: offer_tx, answers: ans_rx, received, restart: restart_tx, reoffers: reoffer_rx, reanswers: reans_tx }, offer_sdp, labels)
+}
+
+/// 4.0.1 (karar 0054 §2): "a call ends as soon as the other side answers", voice and
+/// video alike. The exact sequence of the 4.0 apps: the caller joins `call:<id>` while it
+/// rings (`caps: ["queue"]`, four lines) and sends her microphone (and camera); the callee
+/// answers, joins, and the server negotiates the caller's lines with him before his
+/// connection is up. In 4.0.0 the server's pacer for the callee asked to be woken "now"
+/// and the media thread spun on that timer for ever: no packet or command was handled
+/// again, the callee never connected, every `voice.offer` timed out (the apps then left,
+/// which ended the call), and every other call and room on the server froze with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answered_voice_call_stays_up_while_the_callee_connects() {
+    answered_call_stays_up(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answered_video_call_stays_up_while_the_callee_connects() {
+    answered_call_stays_up(true).await;
+}
+
+async fn answered_call_stays_up(video: bool) {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let r = a.ok("call.start", json!({"user": "burak", "video": video})).await;
+    let id = r["id"].as_u64().unwrap();
+    let room = r["room"].as_str().unwrap().to_string();
+    // The caller connects while it rings (camera on in a video call).
+    a.ok("voice.join", json!({"room": room, "caps": ["queue"]})).await;
+    let (ra, offer, labels) = spawn_app_peer(video, Duration::ZERO);
+    let ans = a.ok("voice.offer", json!({"room": room, "sdp": offer, "tracks": labels})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    if video {
+        a.ok("voice.media", json!({"room": room, "camera": true})).await;
+    }
+    wait_event(&mut b, "call.ringing").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // He answers; his connection comes up a moment after his lines are negotiated.
+    b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(wait_event(&mut a, "call.state").await["state"], "active");
+    b.ok("voice.join", json!({"room": room, "caps": ["queue"]})).await;
+    let (rb, offer, labels) = spawn_app_peer(video, Duration::from_millis(1500));
+    let ans = b.ok("voice.offer", json!({"room": room, "sdp": offer, "tracks": labels})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    relay_until(&mut [(&mut a, &ra, &room), (&mut b, &rb, &room)], || ra.received.load(Ordering::SeqCst) > 50 && rb.received.load(Ordering::SeqCst) > 50).await;
+    assert!(rb.received.load(Ordering::SeqCst) > 50, "Burak should hear Ayşe");
+    assert!(ra.received.load(Ordering::SeqCst) > 50, "Ayşe should hear Burak");
+    // The media thread still answers: an offer is answered at once.
+    let (_rc, offer, labels) = spawn_app_peer(false, Duration::from_secs(60));
+    let t = Instant::now();
+    let (mut c, _) = login_token(&s, "cem").await;
+    c.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    c.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    c.ok("voice.offer", json!({"room": "#oda", "sdp": offer, "tracks": labels})).await;
+    assert!(t.elapsed() < Duration::from_secs(3), "the media thread is stuck");
+    for p in [&mut a, &mut b] {
+        assert!(!p.take_events("call.state").await.iter().any(|st| st["state"] == "ended"), "the call ended");
+    }
+}
+
+/// `ready` lists only the voice rooms one may see; losing CONNECT takes people out of the
+/// room, losing SPEAK mutes them (they cannot unmute themselves).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn voice_rooms_follow_permissions() {
+    const CONNECT: u64 = 1 << 14;
+    const SPEAK: u64 = 1 << 15;
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config { public_url: format!("http://{addr}"), data_dir: dir.path().to_path_buf(), registration: "open".into(), skip_setup: true, ..Config::default() };
+    cfg.voice.public_ip = "127.0.0.1".into();
+    cfg.voice.udp_port = 0;
+    let app = App::open(cfg).unwrap();
+    magnupd::voice::start(&app).await;
+    let router = magnupd::router(app.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+    let mut a = login(&base, &app, "ayse").await;
+    let mut b = login(&base, &app, "burak").await;
+    a.ok("channel.join", json!({"name": "#gizli-oda", "kind": "voice"})).await;
+    a.ok("channel.update", json!({"name": "#gizli-oda", "private": true})).await;
+    a.ok("voice.join", json!({"room": "#gizli-oda"})).await;
+    a.ok("channel.join", json!({"name": "#acik-oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#acik-oda"})).await;
+    // A newcomer's `ready` does not show the private room or who is in it; Ayse's does.
+    let mut c = login(&base, &app, "cem").await;
+    let ready = wait_event(&mut c, "ready").await;
+    assert!(ready["voice"].is_array());
+    assert!(!ready["voice"].to_string().contains("gizli-oda"), "{}", ready["voice"]);
+    let (ws, _) = tokio_tungstenite::connect_async(base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut a2 = Peer { ws, next: 0, events: vec![] };
+    a2.ok("hello", json!({"protocol": "magnup/1"})).await;
+    a2.ok("auth.login", json!({"login": "ayse", "password": "parola123"})).await;
+    let ready = wait_event(&mut a2, "ready").await;
+    assert!(ready["voice"].to_string().contains("gizli-oda"), "{}", ready["voice"]);
+
+    // SPEAK taken from @herkes in the open room: Burak is muted and stays muted.
+    b.ok("voice.join", json!({"room": "#acik-oda"})).await;
+    b.ok("voice.mute", json!({"room": "#acik-oda", "muted": false})).await;
+    a.ok("channel.perms.set", json!({"name": "#acik-oda", "kind": "role", "target": 1, "deny": SPEAK})).await;
+    loop {
+        let st = wait_event(&mut a, "voice.state").await;
+        if st["participants"].as_array().unwrap().iter().any(|x| x["user"] == "burak" && x["muted"] == true) {
+            break;
+        }
+    }
+    assert_eq!(b.code("voice.mute", json!({"room": "#acik-oda", "muted": false})).await, "forbidden");
+    // CONNECT taken: he is out of the room.
+    a.ok("channel.perms.set", json!({"name": "#acik-oda", "kind": "role", "target": 1, "deny": SPEAK | CONNECT})).await;
+    loop {
+        let st = wait_event(&mut a, "voice.state").await;
+        if st["room"] == "#acik-oda" && !st["participants"].as_array().unwrap().iter().any(|x| x["user"] == "burak") {
+            break;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 4.1 security fixes
+
+/// The line a client calls "screenaudio" carries sound like the microphone: on a stage, a
+/// listener's sound reaches nobody, whatever label the client gives its line; promoted to
+/// speaker, it flows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sound_needs_the_right_to_speak_whatever_the_label() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#sahne", "kind": "stage"})).await;
+    b.ok("channel.join", json!({"name": "#sahne"})).await;
+    a.ok("voice.join", json!({"room": "#sahne"})).await;
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#sahne", "sdp": offer_a})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    b.ok("voice.join", json!({"room": "#sahne"})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let mid = offer_b.lines().find_map(|l| l.strip_prefix("a=mid:")).unwrap().trim().to_string();
+    let ans = b.ok("voice.offer", json!({"room": "#sahne", "sdp": offer_b, "tracks": {mid: "screenaudio"}})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    {
+        let gb = rb.received.clone();
+        let mut pairs = [(&mut a, &ra, "#sahne"), (&mut b, &rb, "#sahne")];
+        relay_until(&mut pairs, || gb.load(Ordering::SeqCst) > 20).await;
+    }
+    assert!(rb.received.load(Ordering::SeqCst) > 20, "the listener hears the speaker");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ra.received.load(Ordering::SeqCst), 0, "a listener's sound is not forwarded");
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "speaker"})).await;
+    {
+        let ga = ra.received.clone();
+        let mut pairs = [(&mut a, &ra, "#sahne"), (&mut b, &rb, "#sahne")];
+        relay_until(&mut pairs, || ga.load(Ordering::SeqCst) > 10).await;
+    }
+    assert!(ra.received.load(Ordering::SeqCst) > 10, "a speaker's screen sound flows");
+}
+
+/// Ending a call takes its two people out of the call's room only: someone rung while in a
+/// channel's voice room stays there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ending_a_call_leaves_other_rooms_alone() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    a.ok("voice.join", json!({"room": "#oda"})).await;
+    let id = b.ok("call.start", json!({"user": "ayse"})).await["id"].as_u64().unwrap();
+    b.ok("call.end", json!({"id": id})).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rooms = magnupd::voice::rooms_snapshot(&s.app);
+    let oda = rooms.as_array().unwrap().iter().find(|r| r["room"] == "#oda").expect("room still there");
+    assert!(oda["participants"].as_array().unwrap().iter().any(|p| p["user"] == "ayse"), "{rooms}");
+}
+
+/// Sending someone to the audience or lifting a server mute needs a higher rank than the
+/// target's, like muting and removing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stage_moderation_respects_rank() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#sahne", "kind": "stage"})).await;
+    b.ok("channel.join", json!({"name": "#sahne"})).await;
+    a.ok("channel.role", json!({"name": "#sahne", "user": "burak", "role": "manager"})).await;
+    a.ok("voice.join", json!({"room": "#sahne"})).await;
+    b.ok("voice.join", json!({"room": "#sahne"})).await;
+    assert_eq!(b.code("voice.moderate", json!({"room": "#sahne", "user": "ayse", "action": "audience"})).await, "forbidden");
+    assert_eq!(b.code("voice.moderate", json!({"room": "#sahne", "user": "ayse", "action": "unmute"})).await, "forbidden");
+    // Stepping down oneself is fine; the higher rank may act on the lower.
+    b.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "audience"})).await;
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "mute"})).await;
+    a.ok("voice.moderate", json!({"room": "#sahne", "user": "burak", "action": "unmute"})).await;
+}
+
+/// A game table's voice room: a spectator removed from the table's channel leaves the room
+/// and cannot come back; a kicked player is taken out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn game_voice_rooms_follow_channel_access() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oyun"})).await;
+    b.ok("channel.join", json!({"name": "#oyun"})).await;
+    let t = a.ok("game.create", json!({"kind": "xox", "place": "#oyun"})).await;
+    let id = t["table"]["id"].as_i64().unwrap();
+    let room = format!("game:{id}");
+    b.ok("game.watch", json!({"id": id})).await;
+    b.ok("voice.join", json!({"room": room})).await;
+    a.ok("channel.kick", json!({"name": "#oyun", "user": "burak"})).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rooms = magnupd::voice::rooms_snapshot(&s.app);
+    assert!(!rooms.to_string().contains("burak"), "{rooms}");
+    assert_eq!(b.code("voice.join", json!({"room": room})).await, "forbidden");
+}
+
+/// A session that was ended (here: removed, as revoking does) leaves its voice room at once
+/// when its connection drops, instead of being held for `voice.resume`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_session_leaves_voice_at_once() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, token) = login_token(&s, "ayse").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    a.ok("voice.join", json!({"room": "#oda", "caps": ["queue"]})).await;
+    {
+        let hash = magnupd::util::sha256_hex(&token);
+        s.app.db.lock().unwrap().execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]).unwrap();
+    }
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let rooms = magnupd::voice::rooms_snapshot(&s.app);
+    assert!(!rooms.to_string().contains("ayse"), "{rooms}");
+}
+
+/// 4.1: a phone that gave a call key gets call pushes with `mac` (HMAC-SHA256 under that
+/// key, PROTOCOL §36), the ring and its end; a phone without one gets none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r1_call_pushes_carry_the_phones_mac() {
+    use base64::Engine;
+    use hmac::{Hmac, Mac};
+    let s = start_voice(|c| c.voice.ring_seconds = 3).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let (mut c, _) = login_token(&s, "cem").await;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let key = b64.encode([7u8; 32]);
+    assert_eq!(b.code("push.register", json!({"kind": "fcm", "target": "fcm-burak", "call_key": "kisa"})).await, "bad_request");
+    let r = b.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak", "call_key": key})).await;
+    assert_eq!(r["call_mac"], true);
+    let r = c.ok("push.register", json!({"kind": "fcm", "target": "fcm-cem"})).await;
+    assert!(r.get("call_mac").is_none());
+    drop(b);
+    drop(c);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mac_of = |v: &Value| {
+        let f = |k: &str| v["call"][k].as_str().unwrap_or("").to_string();
+        let msg = format!("magnup-call-v1|{}|{}|{}|{}|{}", f("type"), f("call_id"), f("from"), f("video"), f("server"));
+        let mut m = Hmac::<sha2::Sha256>::new_from_slice(&[7u8; 32]).unwrap();
+        m.update(msg.as_bytes());
+        b64.encode(m.finalize().into_bytes())
+    };
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    let ring = wait_hit(&hits, "call").await;
+    assert_eq!(ring["token"], "fcm-burak");
+    assert_eq!(ring["call"]["mac"], mac_of(&ring));
+    a.ok("call.end", json!({"id": id})).await;
+    let end = wait_hit(&hits, "call_end").await;
+    assert_eq!(end["call"]["mac"], mac_of(&end));
+    hits.lock().unwrap().clear();
+    a.ok("call.start", json!({"user": "cem"})).await;
+    let ring = wait_hit(&hits, "call").await;
+    assert_eq!(ring["token"], "fcm-cem");
+    assert!(ring["call"].get("mac").is_none());
+}
+
+/// 4.2: a Windows app's channel gets the call (with its mac and the account's language)
+/// through the gateway as `kind: "wns"`, and the end of the call too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn windows_calls_go_to_the_gateway_as_wns() {
+    let s = start_voice(|c| c.voice.ring_seconds = 3).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let ch = "https://wns2-db5p.notify.windows.com/w/?token=AwYAAAB";
+    let r = b.ok("push.register", json!({"kind": "wns", "target": ch, "call_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"})).await;
+    assert_eq!(r["call_mac"], true);
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let id = a.ok("call.start", json!({"user": "burak", "video": true})).await["id"].as_u64().unwrap();
+    let ring = wait_hit(&hits, "call").await;
+    assert_eq!(ring["token"], ch);
+    assert_eq!(ring["kind"], "wns");
+    assert!(ring["lang"].as_str().is_some_and(|l| !l.is_empty()));
+    assert_eq!(ring["call"]["call_id"], id.to_string());
+    assert_eq!(ring["call"]["mac"].as_str().unwrap().len(), 43);
+    a.ok("call.end", json!({"id": id})).await;
+    let end = wait_hit(&hits, "call_end").await;
+    assert_eq!(end["kind"], "wns");
+    assert_eq!(end["call"]["reason"], "cancelled");
+}
+
+/// 4.1: TCP media connections are tasks; a connection whose first frame is not an ICE
+/// check is closed, and one address holds at most eight.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r1_ice_tcp_first_frame_and_address_cap() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let s = start_voice(|c| c.voice.tcp = true).await;
+    let media = s.app.voice.media_addr.lock().unwrap().unwrap();
+    let mut buf = [0u8; 1];
+    // Not a STUN binding request: closed.
+    let mut junk = tokio::net::TcpStream::connect(media).await.unwrap();
+    junk.write_all(&[0, 4, 1, 2, 3, 4]).await.unwrap();
+    let n = tokio::time::timeout(Duration::from_secs(3), junk.read(&mut buf)).await.expect("closed");
+    assert!(matches!(n, Ok(0) | Err(_)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Eight from one address stay (until their first-check time); the ninth is refused.
+    let mut open = Vec::new();
+    for _ in 0..8 {
+        open.push(tokio::net::TcpStream::connect(media).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut ninth = tokio::net::TcpStream::connect(media).await.unwrap();
+    let n = tokio::time::timeout(Duration::from_secs(3), ninth.read(&mut buf)).await.expect("closed at once");
+    assert!(matches!(n, Ok(0) | Err(_)));
+    assert!(tokio::time::timeout(Duration::from_millis(300), open[0].read(&mut buf)).await.is_err(), "the first eight stay open");
+    drop(open);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut again = tokio::net::TcpStream::connect(media).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(300), again.read(&mut buf)).await.is_err(), "closed ones free their place");
+}

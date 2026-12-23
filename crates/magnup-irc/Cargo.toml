@@ -1,0 +1,22 @@
+[package]
+name = "magnup-irc"
+description = "IRC client library for Magnup: parsing, IRCv3, SASL, TLS, connection state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+webpki-roots = { workspace = true }
+base64 = { workspace = true }
+encoding_rs = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+# Client certificates for CertFP: generating them (rcgen) and their fingerprints (ring).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+ring = "0.17"
+
+[dev-dependencies]
+serde_json = { workspace = true }

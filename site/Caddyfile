@@ -1,0 +1,52 @@
+# magnup.com: official website and downloads (decision 0035, the site is a separate project)
+# install-site.sh in the site package writes this file to /etc/caddy/Caddyfile.
+
+# Caddy's admin API is not on localhost:2019 (any local account could rewrite the site
+# there): it listens on a unix socket in /run/caddy, which systemd makes 0700 for the caddy
+# user (install-site.sh's drop-in). `caddy reload --config /etc/caddy/Caddyfile` (systemctl
+# reload caddy) reads this address from the file, so reloads keep working.
+{
+	admin unix//run/caddy/admin.sock
+}
+
+magnup.com, www.magnup.com {
+	root * /var/www/magnup.com
+	encode zstd gzip
+
+	# The one-line installer: curl -fsSL https://magnup.com/install | sh
+	# (www/install = packaging/server/install.sh; the old /kur address is gone)
+	header /install Content-Type "text/plain; charset=utf-8"
+	header /download/* Cache-Control "no-cache"
+	header /img/* Cache-Control "public, max-age=604800"
+	header /fonts/* Cache-Control "public, max-age=31536000, immutable"
+
+	# /protocol → protocol.html, /en/bots → en/bots.html; bilinmeyenler → index.html
+	try_files {path} {path}.html /index.html
+	file_server
+}
+
+# Web istemcisi (karar 0039): herhangi bir Magnup sunucusuna tarayıcıdan bağlanır.
+# DNS'te app.magnup.com için sunucunun IP'sini gösteren bir A kaydı gerekir.
+app.magnup.com {
+	root * /var/www/app.magnup.com
+	encode zstd gzip
+	# Flutter keeps the same file names every release (main.dart.js, MaterialIcons…):
+	# check on every load (Caddy answers 304 when unchanged). The icon font is rebuilt
+	# with only the icons in use, so it must not be cached either. Home-screen pictures
+	# are kept a day.
+	header ?Cache-Control "no-cache"
+	header /icons/* Cache-Control "public, max-age=86400"
+	try_files {path} /index.html
+	file_server
+}
+
+# Telefon bildirimleri ağ geçidi (karar 0040): içeriksiz uyandırmaları Firebase'e iletir.
+# DNS'te push.magnup.com için A kaydı gerekir.
+push.magnup.com {
+	reverse_proxy 127.0.0.1:8090
+}
+
+# Sohbet sunucusu: magnupd ters vekil arkasında (tls.mode = "proxy")
+{$CHAT_DOMAIN} {
+	reverse_proxy 127.0.0.1:8080
+}

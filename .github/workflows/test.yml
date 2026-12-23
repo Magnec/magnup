@@ -1,0 +1,61 @@
+# Tests on every push and pull request (Linux; cheap). The Windows build and its tests
+# are in windows.yml.
+
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (tests, clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries (OpenSSL for the server's WebRTC)
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+      - name: Tests
+        run: cargo test --locked --workspace
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  flutter:
+    name: Flutter (analyze, tests, translations)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Translations
+        run: python3 tools/i18n-check.py
+      - name: Analyze
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+      - name: Tests
+        working-directory: app
+        run: flutter test

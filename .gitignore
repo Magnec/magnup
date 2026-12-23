@@ -1,0 +1,21 @@
+target/
+dist/
+*.json.tmp
+.DS_Store
+app/build/
+app/.dart_tool/
+app/.flutter-plugins*
+app/linux/flutter/ephemeral/
+/firebase.json
+
+# Paketler (paket.sh çıktısı) depoya girmez
+/*.tar.gz
+
+# Python önbelleği
+__pycache__/
+*.pyc
+
+# Sürüm imza anahtarı (docs/SURUM-IMZA.md) depoya asla girmez
+*.pem
+/*.sig
+*.sha256

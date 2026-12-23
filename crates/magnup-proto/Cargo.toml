@@ -1,0 +1,13 @@
+[package]
+name = "magnup-proto"
+description = "Magnup protocol (magnup/1) types shared by the server and clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Yakındakiler signatures (karar 0051 §A); already used by rustls.
+ring = "0.17"
+base64 = { workspace = true }

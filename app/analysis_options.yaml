@@ -1,0 +1,12 @@
+analyzer:
+  exclude:
+    - build/**
+    - linux/**
+    - web/**
+    - android/**
+    - windows/**
+linter:
+  rules:
+    - prefer_const_constructors
+    - prefer_final_locals
+    - avoid_print

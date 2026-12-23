@@ -1,0 +1,15 @@
+[package]
+name = "magnup-cli"
+description = "Terminal test client for the Magnup core (development tool, not the product)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "magnup-cli"
+path = "src/main.rs"
+
+[dependencies]
+magnup-core = { path = "../magnup-core" }
+magnup-irc = { path = "../magnup-irc" }
+tokio = { workspace = true, features = ["io-std"] }

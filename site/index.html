@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnup — Topluluğunun iletişimi, kendi sunucunda</title>
+<meta name="description" content="Magnup; yazışma, sesli ve görüntülü iletişim için açık bir protokol, birkaç dakikada kurulan bir sunucu ve modern bir uygulamadan oluşan bağımsız bir iletişim platformu.">
+<meta property="og:title" content="Magnup — Topluluğunun iletişimi, kendi sunucunda">
+<meta property="og:description" content="Açık protokol, kendi sunucun, sesli odalar. Reklam yok, izleme yok, aracı yok.">
+<meta property="og:image" content="https://magnup.com/img/chat.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#070B16">
+<link rel="icon" href="/mascot.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/Manrope-800.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/Manrope-500.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<noscript><style>.reveal{opacity:1;transform:none}</style></noscript>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7.5 7.25h.01M7.5 16.75h.01M11 7.25h5.5M11 16.75h5.5"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19.5 6v5.6c0 4.6-3.1 8-7.5 9.2-4.4-1.2-7.5-4.6-7.5-9.2V6L12 3.2Z"/><path d="m8.8 12.2 2.2 2.2 4.4-4.6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.4"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2.2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4.2"/><path d="m11 11 8.5-8.5M16.5 5.5 19 8M14.5 7.5l2 2"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3.5 3.5l17 17M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.2 9.5 6-.5.9-1.6 2.4-3.1 3.7M6.6 7.7C4.7 9 3.2 10.9 2.5 12c1 1.8 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.2 5-3v9.6l-5-3"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.8 19.5c.6-3.3 3.1-5.3 6.2-5.3s5.6 2 6.2 5.3M15.5 5.3a3.4 3.4 0 0 1 0 6.4M17.6 14.6c1.9.6 3.2 2.3 3.6 4.9"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 12a7.8 7.8 0 0 1-11.6 6.8L4 20l1.3-4.4A7.8 7.8 0 1 1 20.5 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 5-4.5 3.5 3 3-2.5 4.5 4"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2M9 9.8h.01M15 9.8h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13.5 6.5 19 12l-5.5 5.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/></symbol>
+  <symbol id="i-bridge" viewBox="0 0 24 24"><path d="M3 16h18M5 16V9.5M19 16V9.5M3 9.5c3 0 5.5 2.2 9 2.2s6-2.2 9-2.2M9 16v-4.3M15 16v-4.3"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7C20.5 6.6 16.7 3.5 12 3.5Z"/><path d="M7.5 11h.01M9.5 7.5h.01M14 7h.01"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15L6 16.5ZM10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13.5 3 5 13.5h6L10.5 21 19 10.5h-6L13.5 3Z"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 16.5v4"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8M9 13h.01M15 13h.01M9.5 16.2h5M2.5 12.5v2.5M21.5 12.5v2.5"/><circle cx="12" cy="3.6" r="1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="m4.5 7 7.5 6 7.5-6"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 16.5v4M9.5 10.5 12 8l2.5 2.5M12 8v5"/></symbol>
+  <symbol id="i-thread" viewBox="0 0 24 24"><path d="M14.5 9.5a5.5 5.5 0 0 1-8 4.9L3.5 15.5l.9-2.9A5.5 5.5 0 1 1 14.5 9.5Z"/><path d="M10.5 17a5.5 5.5 0 0 0 7.2 1.9l2.8 1.1-.9-2.8a5.5 5.5 0 0 0-3.2-8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-game" viewBox="0 0 24 24"><path d="M7 8.5h10a4.5 4.5 0 0 1 4.3 5.8l-1 3.3a2.3 2.3 0 0 1-3.9.9L14.5 16h-5l-1.9 2.5a2.3 2.3 0 0 1-3.9-.9l-1-3.3A4.5 4.5 0 0 1 7 8.5Z"/><path d="M8 11.2v3M6.5 12.7h3M15.5 12h.01M17.5 13.5h.01"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-5v6h-4A1.5 1.5 0 0 1 4 19v-8.5Z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M8 13.5h3v3H8z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.2 15.8a5.4 5.4 0 0 1 0-7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 18.6a9.3 9.3 0 0 1 0-13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13.5 6 5.5h12l2.5 8V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-4.5Z"/><path d="M3.5 13.5h5l1 2h5l1-2h5"/></symbol>
+  <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M4 10v4h3l8 4.5v-13L7 10H4Z"/><path d="M18 9a4 4 0 0 1 0 6M7 14l1.2 5h2.3L9.5 14"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H4.5a3.5 3.5 0 0 0 4 3.5M16 6h3.5a3.5 3.5 0 0 1-4 3.5M12 13v3.5M8.5 20h7M9.5 16.5h5V20h-5z"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7"/><path d="m10.5 9 4.5 3-4.5 3V9Z"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7"/><path d="M12 10v3.5l2.2 1.5M9.5 3h5M12 3v3.5"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4.5" width="13" height="10" rx="2"/><rect x="15.5" y="9" width="5.5" height="10.5" rx="1.5"/><path d="M7 18.5h6M9.5 14.5v4"/></symbol>
+  <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+</svg>
+
+<header class="top" id="top"><div class="wrap">
+  <a class="brand" href="/" aria-label="Magnup"><img src="/mascot.svg" alt="">magnup</a>
+  <nav class="nav" id="nav">
+    <a href="/#platform" data-t="nav_platform">Platform</a>
+    <a href="/#community" data-t="nav_community">Topluluk</a>
+    <a href="/#games" data-t="nav_games">Oyunlar</a>
+    <a href="/#privacy" data-t="nav_privacy">Gizlilik</a>
+    <a href="/#developers" data-t="nav_dev">Geliştiriciler</a>
+    <a href="/#server" data-t="nav_server">Sunucu kur</a>
+    <a class="m-only" href="/#communication" data-t="nav_comm">İletişim</a>
+    <a class="m-only" href="/#app" data-t="nav_app">Uygulama</a>
+    <a class="m-only" href="/#roadmap" data-t="nav_roadmap">Yol haritası</a>
+    <a class="m-only" href="/#faq" data-t="nav_faq">Sorular</a>
+  </nav>
+  <div class="right">
+    <div class="lang" role="group" aria-label="Dil / Language"><button data-lang="tr" lang="tr" aria-pressed="true">TR</button><button data-lang="en" lang="en" aria-pressed="false">EN</button></div>
+    <a class="btn sm primary" href="/#download"><svg class="ic"><use href="#i-download"/></svg><span data-t="nav_download">İndir</span></a>
+    <button class="menu-btn" id="menu-btn" aria-label="Menü" aria-expanded="false" aria-controls="nav"><svg class="ic"><use href="#i-menu"/></svg></button>
+  </div>
+</div></header>
+
+<main id="home">
+
+<!-- ============================================================ HERO -->
+<div class="hero">
+  <div class="grid-bg"></div><div class="glow"></div>
+  <div class="wrap" style="position:relative">
+    <div class="chips reveal">
+      <span class="chip"><span class="dot"></span><span data-t="chip1">Açık protokol</span></span>
+      <span class="chip" data-t="chip2">Kendi sunucun</span>
+      <span class="chip" data-t="chip3">Sesli ve görüntülü</span>
+      <span class="chip" data-t="chip4">Etkinlik, radyo, oyun</span>
+    </div>
+    <h1 class="reveal d1" data-th="h1">Topluluğunun iletişimi,<br><em>kendi sunucunda.</em></h1>
+    <p class="lede reveal d2" data-t="lede">Magnup; yazışma, sesli ve görüntülü iletişim için açık bir protokol, birkaç dakikada kurulan bir sunucu ve modern bir uygulamadan oluşan bağımsız bir iletişim platformu. Etkinlikleri, radyosu ve oyunlarıyla topluluğunun buluşma yeri. Reklam yok, izleme yok, aracı yok.</p>
+    <div class="cta reveal d3">
+      <a class="btn primary" href="#server"><span data-t="cta_server">Kendi sunucunu kur</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+      <a class="btn" href="#download"><svg class="ic"><use href="#i-download"/></svg><span data-t="cta_app">Uygulamayı indir</span></a>
+    </div>
+    <div class="reveal d3"><div class="oneliner"><span><b>$</b> curl -fsSL https://magnup.com/install | sh</span><button class="copy" data-copy="curl -fsSL https://magnup.com/install | sh"><svg class="ic"><use href="#i-copy"/></svg><span data-t="copy">Kopyala</span></button></div></div>
+
+    <div class="stage reveal">
+      <div class="window"><div class="bar"><i></i><i></i><i></i><span>Magnup Topluluğu · #genel</span></div>
+        <img src="/img/chat.jpg" alt="Magnup uygulaması: Magnup Topluluğu sunucusunda #genel kanalı" data-alt-en="The Magnup app: the #genel channel on the Magnup Topluluğu server" width="1600" height="940" fetchpriority="high"></div>
+      <div class="float f1"><span class="ib"><svg class="ic"><use href="#i-code"/></svg></span><div><b>magnup/1</b><small>WebSocket · JSON</small></div></div>
+      <div class="float f2"><span class="ib"><svg class="ic"><use href="#i-mic"/></svg></span><div><b data-t="float2">4 kişi sesli odada</b><small>WebRTC · DTLS-SRTP</small></div></div>
+      <div class="float f3"><span class="ib"><svg class="ic"><use href="#i-server"/></svg></span><div><b>chat.topluluk.org</b><small data-t="float3">senin sunucun · TLS 1.3</small></div></div>
+      <div class="fade-bottom"></div>
+    </div>
+    <div class="facts reveal"><span data-t="fact1">Rust ile yazıldı</span><span data-t="fact2">Tek dosya sunucu</span><span>TLS 1.3</span><span>WebRTC</span><span data-t="fact5">Açık protokol belgesi</span><span>Debian · Ubuntu</span></div>
+  </div>
+</div>
+
+<!-- ============================================================ PLATFORM -->
+<section id="platform"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>01</i> <span data-t="p_label">Platform</span></span>
+    <h2 data-t="p_title">Üç parça, tek fikir.</h2>
+    <p class="lede" data-t="p_lede">Magnup bir uygulamadan ibaret değil. İstemci, sunucu ve aralarındaki protokol birlikte tasarlandı: her biri tek başına anlaşılır, birlikte topluluğuna ait bir iletişim ağı oluşturur.</p></div>
+
+  <div class="arch reveal" role="img" aria-label="Magnup mimarisi: istemciler magnup/1 protokolüyle magnupd sunucusuna bağlanır">
+    <svg class="arch-d" viewBox="0 0 1100 430" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="gA" x1="0" x2="1"><stop offset="0" stop-color="#8F86FF"/><stop offset="1" stop-color="#FF643D"/></linearGradient>
+        <linearGradient id="gS" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#18223D"/><stop offset="1" stop-color="#111930"/></linearGradient>
+      </defs>
+      <!-- clients -->
+      <text x="20" y="34" fill="#5E6884" font-size="12" font-family="JetBrains Mono" letter-spacing="1.5" data-t="a_clients">İSTEMCİLER</text>
+      <g font-size="15" font-weight="700" fill="#E8ECF6">
+        <rect x="20" y="56" width="250" height="72" rx="14" fill="url(#gS)" stroke="rgba(255,255,255,.12)"/>
+        <text x="84" y="88" data-t="a_c1">Masaüstü uygulaması</text><text x="84" y="110" font-size="12.5" font-weight="500" fill="#8B95B0" data-t="a_c1s">Linux · Windows ve macOS yakında</text>
+        <rect x="20" y="148" width="250" height="72" rx="14" fill="url(#gS)" stroke="rgba(255,255,255,.12)"/>
+        <text x="84" y="180" data-t="a_c2">Mobil uygulama</text><text x="84" y="202" font-size="12.5" font-weight="500" fill="#8B95B0" data-t="a_c2s">Android · iOS yakında</text>
+        <rect x="20" y="240" width="250" height="72" rx="14" fill="url(#gS)" stroke="rgba(255,255,255,.12)"/>
+        <text x="84" y="272" data-t="a_c3">Botlar ve oyunlar</text><text x="84" y="294" font-size="12.5" font-weight="500" fill="#8B95B0" data-t="a_c3s">açık protokol, Oyun API'si</text>
+      </g>
+      <g fill="none" stroke="#FF8A65" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(44 80)"><rect x="0" y="2" width="24" height="16" rx="2.5"/><path d="M8 23h8M12 18v5"/></g>
+        <g transform="translate(48 170)"><rect x="0" y="0" width="16" height="26" rx="3"/><path d="M6 22h4"/></g>
+        <g transform="translate(44 264)"><rect x="0" y="5" width="24" height="17" rx="4"/><path d="M12 0v5M8 13h.01M16 13h.01"/></g>
+      </g>
+      <!-- protocol lanes -->
+      <g fill="none" stroke-width="2">
+        <path class="flow" d="M270 92 C 360 92, 360 170, 450 170" stroke="url(#gA)"/>
+        <path class="flow" d="M270 184 C 360 184, 360 184, 450 184" stroke="url(#gA)"/>
+        <path class="flow" d="M270 276 C 360 276, 360 198, 450 198" stroke="url(#gA)"/>
+      </g>
+      <rect x="450" y="146" width="200" height="76" rx="14" fill="#0B1022" stroke="#8F86FF" stroke-opacity=".55"/>
+      <text x="550" y="178" text-anchor="middle" fill="#E8ECF6" font-size="17" font-weight="800" font-family="JetBrains Mono">magnup/1</text>
+      <text x="550" y="201" text-anchor="middle" fill="#8F86FF" font-size="12" font-family="JetBrains Mono">WSS · JSON · HTTPS</text>
+      <path class="flow" d="M650 184 L 730 184" stroke="url(#gA)" stroke-width="2" fill="none"/>
+      <!-- voice lane -->
+      <path class="flow" d="M270 120 C 420 120, 520 360, 730 360" stroke="#3DDC97" stroke-opacity=".75" stroke-width="1.8" fill="none"/>
+      <rect x="430" y="330" width="230" height="30" rx="15" fill="#0B1022" stroke="rgba(61,220,151,.45)"/>
+      <text x="545" y="350" text-anchor="middle" fill="#3DDC97" font-size="12" font-family="JetBrains Mono" data-t="a_voice">ses · WebRTC · DTLS-SRTP (UDP, TCP, TURN)</text>
+      <!-- server -->
+      <text x="730" y="34" fill="#5E6884" font-size="12" font-family="JetBrains Mono" letter-spacing="1.5" data-t="a_server">SENİN SUNUCUN</text>
+      <rect x="730" y="56" width="350" height="350" rx="18" fill="url(#gS)" stroke="rgba(255,100,61,.45)"/>
+      <text x="756" y="92" fill="#E8ECF6" font-size="19" font-weight="800" font-family="JetBrains Mono">magnupd</text>
+      <text x="756" y="114" fill="#8B95B0" font-size="12.5" data-t="a_srvs">tek dosya · Rust · Debian/Ubuntu</text>
+      <g font-size="13.5" font-weight="600" fill="#C3CADC">
+        <rect x="756" y="134" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="772" y="161" data-t="a_m1">Hesaplar</text>
+        <rect x="910" y="134" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="926" y="161" data-t="a_m2">Kanallar · DM</text>
+        <rect x="756" y="186" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="772" y="213" data-t="a_m3">Dosyalar · arama</text>
+        <rect x="910" y="186" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="926" y="213" data-t="a_m4">Roller · moderasyon</text>
+        <rect x="756" y="238" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(61,220,151,.35)"/><text x="772" y="265" fill="#3DDC97" data-t="a_m5">Ses · görüntü (SFU)</text>
+        <rect x="910" y="238" width="146" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="926" y="265" data-t="a_m6">E-posta · DKIM</text>
+        <rect x="756" y="290" width="300" height="44" rx="10" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="772" y="317" data-t="a_m7">Etkinlik · radyo · oyun hakemi · panel</text>
+      </g>
+      <text x="756" y="378" fill="#5E6884" font-size="12" font-family="JetBrains Mono" data-t="a_disk">SQLite · /var/lib/magnupd · gece yedeği</text>
+    </svg>
+    <svg class="arch-m" viewBox="0 0 340 606" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="gAm" x1="0" x2="1"><stop offset="0" stop-color="#8F86FF"/><stop offset="1" stop-color="#FF643D"/></linearGradient>
+        <linearGradient id="gSm" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#18223D"/><stop offset="1" stop-color="#111930"/></linearGradient>
+      </defs>
+      <text x="0" y="16" fill="#5E6884" font-size="11" font-family="JetBrains Mono" letter-spacing="1.4" data-t="a_clients">İSTEMCİLER</text>
+      <g font-size="13" font-weight="700" fill="#E8ECF6" text-anchor="middle">
+        <rect x="0" y="30" width="106" height="64" rx="12" fill="url(#gSm)" stroke="rgba(255,255,255,.12)"/><text x="53" y="80" data-t="a_c1x">Masaüstü</text>
+        <rect x="117" y="30" width="106" height="64" rx="12" fill="url(#gSm)" stroke="rgba(255,255,255,.12)"/><text x="170" y="80" data-t="a_c2x">Mobil</text>
+        <rect x="234" y="30" width="106" height="64" rx="12" fill="url(#gSm)" stroke="rgba(255,255,255,.12)"/><text x="287" y="80" data-t="a_c3x">Botlar</text>
+      </g>
+      <g fill="none" stroke="#FF8A65" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(44 40)"><rect x="0" y="2" width="18" height="12" rx="2"/><path d="M6 18h6M9 14v4"/></g>
+        <g transform="translate(164 38)"><rect x="0" y="0" width="12" height="20" rx="2.5"/><path d="M4.5 17h3"/></g>
+        <g transform="translate(278 40)"><rect x="0" y="4" width="18" height="13" rx="3"/><path d="M9 0v4M6 10h.01M12 10h.01"/></g>
+      </g>
+      <g fill="none" stroke="url(#gAm)" stroke-width="2">
+        <path class="flow" d="M53 94 C 53 130, 150 120, 160 150"/><path class="flow" d="M170 94 L 170 150"/><path class="flow" d="M287 94 C 287 130, 190 120, 180 150"/>
+      </g>
+      <rect x="70" y="150" width="200" height="64" rx="12" fill="#0B1022" stroke="#8F86FF" stroke-opacity=".55"/>
+      <text x="170" y="178" text-anchor="middle" fill="#E8ECF6" font-size="16" font-weight="800" font-family="JetBrains Mono">magnup/1</text>
+      <text x="170" y="199" text-anchor="middle" fill="#8F86FF" font-size="11" font-family="JetBrains Mono">WSS · JSON · HTTPS</text>
+      <path class="flow" d="M170 214 L 170 262" stroke="url(#gAm)" stroke-width="2" fill="none"/>
+      <path class="flow" d="M14 94 L 14 262" stroke="#3DDC97" stroke-opacity=".75" stroke-width="1.8" fill="none"/>
+      <text x="22" y="240" fill="#3DDC97" font-size="10.5" font-family="JetBrains Mono" data-t="a_voice_m">ses · WebRTC</text>
+      <rect x="0" y="262" width="340" height="342" rx="16" fill="url(#gSm)" stroke="rgba(255,100,61,.45)"/>
+      <text x="20" y="296" fill="#E8ECF6" font-size="17" font-weight="800" font-family="JetBrains Mono">magnupd</text>
+      <text x="20" y="316" fill="#8B95B0" font-size="11.5" data-t="a_srvs">tek dosya · Rust · Debian/Ubuntu</text>
+      <g font-size="12.5" font-weight="600" fill="#C3CADC">
+        <rect x="20" y="334" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="34" y="360" data-t="a_m1">Hesaplar</text>
+        <rect x="174" y="334" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="188" y="360" data-t="a_m2">Kanallar · DM</text>
+        <rect x="20" y="384" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="34" y="410" data-t="a_m3">Dosyalar · arama</text>
+        <rect x="174" y="384" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="188" y="410" data-t="a_m4">Roller · moderasyon</text>
+        <rect x="20" y="434" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(61,220,151,.35)"/><text x="34" y="460" fill="#3DDC97" data-t="a_m5">Ses · görüntü (SFU)</text>
+        <rect x="174" y="434" width="146" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="188" y="460" data-t="a_m6">E-posta · DKIM</text>
+        <rect x="20" y="484" width="300" height="42" rx="9" fill="#0B1022" stroke="rgba(255,255,255,.09)"/><text x="34" y="510" data-t="a_m7">Etkinlik · radyo · oyun hakemi · panel</text>
+      </g>
+      <text x="20" y="560" fill="#5E6884" font-size="10.5" font-family="JetBrains Mono">SQLite · /var/lib/magnupd</text>
+      <text x="20" y="580" fill="#5E6884" font-size="10.5" font-family="JetBrains Mono" data-t="a_disk_m">gece yedeği · tek UDP portu</text>
+    </svg>
+  </div>
+
+  <div class="cols3">
+    <div class="tile reveal"><div class="head"><span class="badge"><svg class="ic"><use href="#i-monitor"/></svg></span><div><div class="kicker" data-t="t1k">İstemci</div><h3 data-t="t1h">Alıştığın kadar kolay</h3></div></div><p data-t="t1p">Kanallar, özel mesajlar, sesli odalar, etkinlikler ve oyunlar. Birden çok sunucuya aynı anda bağlanır; istersen klasik IRC ağlarına da.</p></div>
+    <div class="tile reveal d1"><div class="head"><span class="badge v"><svg class="ic"><use href="#i-code"/></svg></span><div><div class="kicker" data-t="t2k">Protokol</div><h3 data-t="t2h">Açık ve belgelenmiş</h3></div></div><p data-t="t2p">magnup/1, istemciyle sunucunun nasıl konuştuğunu tanımlar. Belge herkese açık; kimse tek bir uygulamaya mahkûm değil.</p></div>
+    <div class="tile reveal d2"><div class="head"><span class="badge g"><svg class="ic"><use href="#i-server"/></svg></span><div><div class="kicker" data-t="t3k">Sunucu</div><h3 data-t="t3h">Senin makinende</h3></div></div><p data-t="t3p">magnupd tek bir program. Hesaplar, mesajlar, dosyalar, sesli odalar ve oyunların hakemi senin sunucunda çalışır; kuralları sen koyarsın.</p></div>
+  </div>
+</div></section>
+
+<div class="divider"></div>
+
+<!-- ============================================================ COMMUNICATION -->
+<section id="communication"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>02</i> <span data-t="c_label">İletişim</span></span>
+    <h2 data-t="c_title">Yaz. Konuş. Gör.</h2>
+    <p class="lede" data-t="c_lede">Bir topluluğun gün boyu ihtiyaç duyduğu her şey tek bir yerde: kalıcı kanallar, özel mesajlar, paylaşılan anlar, tek tıkla girilen sesli ve görüntülü odalar.</p></div>
+
+  <div class="split" style="margin-top:72px">
+    <div class="txt reveal">
+      <h3 data-t="c1_title">Sohbet, olması gerektiği gibi.</h3>
+      <p data-t="c1_p">Geçmiş sunucuda durur: telefonda okuduğun mesaj bilgisayarda da okunmuş görünür. Bir resmi bırak, bir mesajı yanıtla, yanlış yazdığını düzelt.</p>
+      <div class="feats">
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-chat"/></svg></span><div><b data-t="f1b">Kanallar ve özel mesaj</b><span data-t="f1s">Kalıcı geçmiş, her cihazda</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-image"/></svg></span><div><b data-t="f2b">Resim ve dosya</b><span data-t="f2s">Mesajın içinde önizleme</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-smile"/></svg></span><div><b data-t="f3b">Tepki, yanıt, düzenleme</b><span data-t="f3s">Sunucuya özel emojilerle</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-thread"/></svg></span><div><b data-t="f7b">Konuşma dizileri</b><span data-t="f7s">Ana akışı kalabalıklaştırmadan</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-search"/></svg></span><div><b data-t="f8b">Hızlı arama</b><span data-t="f8s">Tüm kanallarda, Türkçe harf fark etmez</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-check"/></svg></span><div><b data-t="f4b">Okundu eşleme</b><span data-t="f4s">Cihazlar arasında</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-users"/></svg></span><div><b data-t="f5b">Roller ve moderasyon</b><span data-t="f5s">Özel roller, ayrıntılı izinler, denetim kaydı</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-bell"/></svg></span><div><b data-t="f6b">Varlık ve bildirimler</b><span data-t="f6s">Çevrimiçi, uzakta, rahatsız etme</span></div></div>
+      </div>
+    </div>
+    <div class="shot reveal d1" style="max-width:560px;justify-self:end"><img src="/img/chat-detail.jpg" alt="Kanalda sohbet, resim paylaşımı ve tepkiler" data-alt-en="Chat in a channel, with a shared picture and reactions" loading="lazy" width="877" height="854"></div>
+  </div>
+
+  <div class="split rev" style="margin-top:110px">
+    <div class="txt reveal">
+      <h3 data-t="c2_title">Ses ve görüntü, sunucunun içinde.</h3>
+      <p data-t="c2_p">Ayrı bir uygulama ya da hesap gerekmez. Ses ve görüntü, sunucundaki SFU üzerinden odadakilere iletilir: çözülmez, karıştırılmaz, kaydedilmez.</p>
+      <ul class="ticks">
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l1">Kamera ve ekran paylaşımı tek tıkla</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l2">Özel mesajdan birebir sesli ve görüntülü arama</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l3">UDP kapalı ağlarda TCP ya da yerleşik TURN üzerinden de bağlanır</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l4">Kimin konuştuğu anında görünür; odada yazılı sohbet de sürer</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l5">Zayıf bağlantıda görüntü kendini ayarlar (simulcast): sunucu her izleyiciye bağlantısına uygun kaliteyi gönderir. Android'den gönderilen görüntü şimdilik tek kalitede</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="c2_l6">Arama izni ve engelleme: seni kimin arayabileceğine sen karar verirsin</span></li>
+      </ul>
+    </div>
+    <div class="shot reveal d1"><img src="/img/voice-detail.jpg" alt="Dört kişilik sesli oda; konuşanlar yeşil halkayla gösteriliyor" data-alt-en="A voice room with four people; speakers get a green ring" loading="lazy" width="1246" height="940"></div>
+  </div>
+
+</div></section>
+
+<div class="divider"></div>
+
+<!-- ============================================================ COMMUNITY -->
+<section id="community"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>03</i> <span data-t="cm_label">Topluluk</span></span>
+    <h2 data-t="cm_title">Sunucun, topluluğunun evi.</h2>
+    <p class="lede" data-t="cm_lede">Sohbetin ötesinde: ana sayfada ne olup bittiğini bir bakışta gör, etkinlik planla, birlikte radyo dinle. Herkes aynı yerde buluşsun.</p></div>
+  <div class="split" style="margin-top:72px">
+    <div class="txt reveal">
+      <h3 data-t="cm1_title">Bir bakışta neler oluyor.</h3>
+      <p data-t="cm1_p">Sunucuya girdiğinde seni önce ana sayfa karşılar: seste kimler var, yaklaşan etkinlikler, son duyurular, açık oyun masaları ve çevrimiçi arkadaşların.</p>
+      <div class="feats">
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-home"/></svg></span><div><b data-t="cf1b">Ana sayfa</b><span data-t="cf1s">Ses, etkinlik, duyuru, masalar tek ekranda</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-inbox"/></svg></span><div><b data-t="cf2b">Mesaj kutusu</b><span data-t="cf2s">Seni anan, yanıtlayan, dizi yanıtları tek listede</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-calendar"/></svg></span><div><b data-t="cf3b">Etkinlikler</b><span data-t="cf3s">Katılıyorum / Belki / Katılmıyorum; 15 dakika önce özel mesaj ve telefon bildirimiyle hatırlatma</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-radio"/></svg></span><div><b data-t="cf4b">Radyo</b><span data-t="cf4s">Birlikte dinle; şu an çalan şarkı görünür</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-megaphone"/></svg></span><div><b data-t="cf5b">Kurallar ve duyurular</b><span data-t="cf5s">Yeni gelenlere kısa tanıtım turu</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-users"/></svg></span><div><b data-t="cf6b">Üye listesi</b><span data-t="cf6s">Çevrimiçi ve role göre süz</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-palette"/></svg></span><div><b data-t="cf7b">Sunucu kimliği</b><span data-t="cf7s">Logo, afiş, renk ve karşılama metni; giriş ekranında ve kanal listesinde görünür</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-sliders"/></svg></span><div><b data-t="cf8b">Yönetim paneli</b><span data-t="cf8s">Grafikli genel bakış, kullanıcı arama ve askıya alma, duyuru, yedekler</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-terminal"/></svg></span><div><b data-t="cf9b">Komutlar</b><span data-t="cf9s">“/” yazınca açılan menü: /dice, /poll, /game, /remind, /slowmode, /clear ve botların komutları; açıklamalar senin dilinde</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-bot"/></svg></span><div><b data-t="cf10b">Botlar ve webhook'lar</b><span data-t="cf10s">Kartlar, düğmeler, menüler; Discord, Slack ve AzuraCast (şimdi çalıyor) biçimleri</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-search"/></svg></span><div><b data-t="cf11b">Sunucu keşfi</b><span data-t="cf11s">Herkese açık sunucular tek listede; sahip panelden katılır</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-shield"/></svg></span><div><b data-t="cf12b">Otomatik moderasyon</b><span data-t="cf12s">Küfür, reklam, seri mesaj; isteğe bağlı, kapalı gelir</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-trophy"/></svg></span><div><b data-t="cf13b">Rol ödülleri ve karşılama</b><span data-t="cf13s">Mesaj, oyun puanı, üyelik ya da ses süresiyle rol; yeni gelene adım adım tanıtım</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-users"/></svg></span><div><b data-t="cf14b">Yakındakiler ve Güvendeyim</b><span data-t="cf14s">İnternet yokken yakındaki telefonlar üzerinden mesajlaşma; zor anda tek dokunuşla "Güvendeyim"</span></div></div>
+        <div class="feat"><span class="fi"><svg class="ic"><use href="#i-mic"/></svg></span><div><b data-t="cf15b">Telsiz kanalı</b><span data-t="cf15s">Bas-konuş; bir anda tek kişi konuşur, herkes duyar</span></div></div>
+      </div>
+      <p style="margin-top:22px"><a class="btn" href="/servers" data-href-en="/en/servers"><svg class="ic"><use href="#i-search"/></svg><span data-t="cm_servers">Herkese açık sunuculara göz at</span></a></p>
+    </div>
+    <div class="shot reveal d1"><img src="/img/community.jpg" alt="Magnup ana sayfası: sesli oda, yaklaşan etkinlikler, duyurular ve açık oyun masaları" data-alt-en="Magnup home page: voice room, upcoming events, announcements and open game tables" loading="lazy" width="1600" height="940"></div>
+  </div>
+</div></section>
+
+<!-- ============================================================ GAMES -->
+<section id="games" class="band"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>04</i> <span data-t="gm_label">Oyunlar</span></span>
+    <h2 data-t="gm_title">Masaya otur, konuşarak oyna.</h2>
+    <p class="lede" data-t="gm_lede">Tavla, satranç, okey, 101 okey, dama, pişti, batak ve King gerçek bir masa gibi; XOX, taş kağıt makas, zar ve bilgi yarışması da cabası. Kurallar sunucuda işler, kimse hile yapamaz. Oynarken masada yazışır, sesli konuşursun.</p></div>
+  <figure class="reveal wide-fig"><div class="shot"><img src="/img/backgammon.jpg" alt="Tavla masası: ahşap tahta, zarlar, oyuncular ve masa sohbeti" data-alt-en="Tavla table: wooden board, dice, players and table chat" loading="lazy" width="1600" height="940"></div><figcaption><b data-t="gm0b">Tavla.</b> <span data-t="gm0">Ahşap tahta, yuvarlanan zarlar, sürükle-bırak pullar; mars, kırık ve toplama kuralları.</span></figcaption></figure>
+  <div class="appgrid" style="margin-top:18px">
+    <figure class="reveal"><div class="shot"><img src="/img/chess.jpg" alt="Satranç masası: satranç saati ve masa sohbeti" data-alt-en="Chess table: chess clock and table chat" loading="lazy" width="1600" height="940"></div><figcaption><b data-t="gm1b">Satranç.</b> <span data-t="gm1">Sürükle-bırak taşlar, satranç saati (1+0'dan 30+0'a), terfi, beraberlik teklifi, hamle listesi.</span></figcaption></figure>
+    <figure class="reveal d1"><div class="shot"><img src="/img/okey.jpg" alt="Okey masası: yeşil çuha, iki katlı ıstaka, gösterge ve okey taşı" data-alt-en="Okey table: green felt, two-tier rack, indicator and the okey tile" loading="lazy" width="1600" height="940"></div><figcaption><b data-t="gm2b">Okey.</b> <span data-t="gm2">İki katlı ıstaka, serbest dizme ve otomatik sıralama; eksik koltuklara bilgisayar oturur.</span></figcaption></figure>
+  </div>
+  <div class="feats4">
+    <div class="feat reveal"><span class="fi"><svg class="ic"><use href="#i-chat"/></svg></span><div><b data-t="g4_1b">Masada sohbet ve ses</b><span data-t="g4_1s">Oyuncular ve izleyiciler yazışır; tek tuşla sesli konuşur</span></div></div>
+    <div class="feat reveal d1"><span class="fi"><svg class="ic"><use href="#i-timer"/></svg></span><div><b data-t="g4_2b">Süre ve saat</b><span data-t="g4_2s">Süre dolarsa bilgisayar o hamleyi oynar; üst üste 3 kez kaçıran çekilmiş sayılır</span></div></div>
+    <div class="feat reveal d2"><span class="fi"><svg class="ic"><use href="#i-trophy"/></svg></span><div><b data-t="g4_3b">Puan, rütbe, lig</b><span data-t="g4_3s">Her oyunda ayrı Elo puanı; herkes 1200 puanla Gümüş'te başlar. Çaylak'tan Usta'ya yedi rütbe, haftalık lig</span></div></div>
+    <div class="feat reveal d3"><span class="fi"><svg class="ic"><use href="#i-replay"/></svg></span><div><b data-t="g4_4b">Tekrar izle</b><span data-t="g4_4s">Biten her oyunu hamle hamle yeniden izle</span></div></div>
+  </div>
+  <div class="split" style="margin-top:72px">
+    <div class="txt reveal">
+      <h3 data-t="gm3_title">Oyun salonu ve yönetimi.</h3>
+      <p data-t="gm3_p">Lobide açık masaları, haftalık ligi ve kendi puanını görürsün. Bir kanalda, özel mesajda ya da sesli odada masa açıp davet edersin; izleyici olarak da katılabilirsin. Sunucunun yöneticisi web panelinden oyunları açıp kapatır, süreleri ayarlar, canlı masaları yönetir ve bilgi yarışması sorularını düzenler.</p>
+      <ul class="ticks">
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l1">Hakem sunucudur: zarı o atar, okey taşlarını o dağıtır, kuralı o işletir</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l2">Bilgisayarla oynanan oyunlar puanı etkilemez; “Hızlı oyna” boş yeri olan masaya oturtur, bitince rövanş tek tuş</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l4">Bilgi yarışmasında 6 kategoride 120 Türkçe soru; yönetici yenilerini ekler</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l3">Panelde istatistik, canlı masalar, sorular (CSV ile içe/dışa aktarma), sıralama</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l6">Tavlada hamleyi “Onayla” ile gönder, öncesinde geri al; satrançta ön hamle ve oklarla işaretleme; telefonda iki katlı okey ıstakası; tekrarlarda hamle listesi</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l7">Kâğıt oyunları: pişti (teke tek ya da eşli), ihaleli ve koz batak, 20 ellik King; kurallar sunucuda, bilgisayar oyuncular masayı tamamlar</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l8">Turnuvalar: eleme, lig ve İsviçre usulü, dört kişilik okey ve 101 masalarıyla da; masalar kendiliğinden açılır, kazanana ödül rolü verilir</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l9">Birini profil kartından oyuna çağır; izleyiciler kendi sohbetinde yazışır, oyuncular isterse görür</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-t="gm3_l5">Masa açıp başka sayfaya geçtiğinde de haberin olur: biri oturunca, oyun başlayınca ya da sıra sana gelince üstte şerit ve ses; uygulama kapalıyken telefona bildirim</span></li>
+      </ul>
+    </div>
+    <div class="shot reveal d1"><img src="/img/games.jpg" alt="Oyun salonu: masa oyunları, hızlı oyunlar, haftalık lig ve puanım" data-alt-en="Game room: table games, quick games, weekly league and my ratings" loading="lazy" width="1600" height="940"></div>
+  </div>
+  <div class="soon reveal">
+    <span class="si"><svg class="ic"><use href="#i-game"/></svg></span>
+    <div style="flex:1"><h3 data-t="gm_api_t">Kendi oyununu yap</h3><p data-t="gm_api_p">Oyun API'si ve JS SDK'sıyla Magnup'a yeni oyunlar eklenebilir: bir oyun botu kuralları işletir, bir web sayfası tahtayı çizer. Sunucunun yöneticisi onaylayınca yayına girer.</p></div>
+    <a class="btn" href="/game-api"><span data-t="gm_api_b">Oyun API'si</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+  </div>
+</div></section>
+
+<!-- ============================================================ PRIVACY -->
+<section id="privacy" class="privacy"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>05</i> <span data-t="g_label">Gizlilik ve şifreleme</span></span>
+    <h2 data-t="g_title">Gizlilik bir ayar değil, mimari.</h2>
+    <p class="lede" data-t="g_lede">En iyi korunan veri, başkasının sunucusunda durmayan veridir. Magnup'ı kendi sunucunda çalıştırdığında konuşmaların senin makinende kalır; üçüncü bir şirket aradan geçmez.</p></div>
+  <div class="pgrid">
+    <div class="pcell reveal"><span class="pi"><svg class="ic"><use href="#i-server"/></svg></span><h3 data-t="g1h">Veri senin sunucunda</h3><p data-t="g1p">Mesajlar, dosyalar ve hesaplar kurduğun makinede durur. Resmi sunucuyu kullanmak zorunda değilsin.</p></div>
+    <div class="pcell reveal d1"><span class="pi"><svg class="ic"><use href="#i-eyeoff"/></svg></span><h3 data-t="g2h">İzleme yok</h3><p data-t="g2p">Reklam yok, analitik yok, telemetri yok. Ne uygulama ne de bu site seni takip eder.</p></div>
+    <div class="pcell reveal d2"><span class="pi"><svg class="ic"><use href="#i-lock"/></svg></span><h3 data-t="g3h">Yolda şifreli</h3><p data-t="g3p">Sohbet ve dosyalar TLS 1.3 ile, ses ve görüntü DTLS-SRTP ile şifrelenir. Sertifikalar kendiliğinden alınır ve yenilenir.</p></div>
+    <div class="pcell reveal"><span class="pi"><svg class="ic"><use href="#i-key"/></svg></span><h3 data-t="g4h">Parolalar korunur</h3><p data-t="g4p">Parolalar argon2id ile, oturum anahtarları özetlenerek saklanır. Uygulama anahtarları işletim sisteminin anahtarlığında tutar; anahtarlık yoksa (ör. tarayıcıda) uygulamanın kendi deposunda.</p></div>
+    <div class="pcell reveal d1"><span class="pi"><svg class="ic"><use href="#i-wave"/></svg></span><h3 data-t="g5h">Ses ve görüntü kaydedilmez</h3><p data-t="g5p">Sunucu sesi ve görüntüyü yalnızca iletir. Kayıt, çözümleme ya da karıştırma yapılmaz.</p></div>
+    <div class="pcell reveal d2"><span class="pi"><svg class="ic"><use href="#i-sliders"/></svg></span><h3 data-t="g6h">Kurallar senin</h3><p data-t="g6p">Kimin katılacağına, hangi kanalların açılacağına ve kimin yönetici olacağına sen karar verirsin.</p></div>
+    <div class="pcell reveal"><span class="pi"><svg class="ic"><use href="#i-shield"/></svg></span><h3 data-t="g7h">Özel mesajlar uçtan uca şifreli</h3><p data-t="g7p">İsteğe bağlı: iki taraf da açtıysa metin, dosya, resim ve sesli mesajlar gönderenin cihazında şifrelenir; her mesajda anahtar değişir (ileri gizlilik). Güvenlik numarasıyla karşındakini doğrularsın. Sunucu, resmi sunucu dahil, okuyamaz.</p></div>
+    <div class="pcell reveal d1"><span class="pi"><svg class="ic"><use href="#i-device"/></svg></span><h3 data-t="g8h">Cihazda da şifreli</h3><p data-t="g8p">Masaüstündeki IRC geçmişi, sistem anahtarlığı varsa AES-256-GCM ile şifrelenir; anahtar anahtarlıktadır.</p></div>
+    <div class="pcell reveal d2"><span class="pi"><svg class="ic"><use href="#i-block"/></svg></span><h3 data-t="g9h">Engelle, sınırla</h3><p data-t="g9p">Seni kimin arayabileceğini seç, istemediğin kişiyi engelle; yöneticiler şikâyetleri tek yerden görür.</p></div>
+    <div class="pcell reveal"><span class="pi"><svg class="ic"><use href="#i-clock"/></svg></span><h3 data-t="g10h">Süreli mesajlar</h3><p data-t="g10p">Özel mesajlarda ve kanallarda 5 dakikadan 1 haftaya; süre dolunca mesaj ve dosyaları sunucudan da silinir.</p></div>
+    <div class="pcell reveal d1"><span class="pi"><svg class="ic"><use href="#i-key"/></svg></span><h3 data-t="g11h">Passkey ile giriş</h3><p data-t="g11p">Web uygulamasında, panelde ve Android'de parolasız giriş ya da iki adımlı kod yerine passkey.</p></div>
+    <div class="pcell reveal d2"><span class="pi"><svg class="ic"><use href="#i-db"/></svg></span><h3 data-t="g12h">Saklama süresi</h3><p data-t="g12p">Sunucu sahibi mesajların ne kadar tutulacağını seçer: süresiz, 30 gün, 90 gün ya da 1 yıl; kanal kanal da ayarlanır.</p></div>
+  </div>
+  <div class="honest reveal">
+    <svg class="ic hi"><use href="#i-info"/></svg>
+    <div><h3 data-t="h_title">Açık olalım</h3><p data-t="h_p">Uçtan uca şifreleme Magnup sunucularındaki özel mesajları (metin, dosya, resim ve sesli mesaj) korur. Kanal mesajları; tepkiler, okundu bilgisi ve kimin kime ne zaman yazdığı sunucuda uçtan uca şifrelenmeden saklanır, sunucuyu işleten kişi bunlara erişebilir. IRC mesajları uçtan uca şifrelenmez. Güvenlik numarasını karşılaştırmadığın sürece karşındakinin anahtarını sunucu dağıtır; şifreli geçmiş yedeği, kurtarma şifren kadar güçlüdür. Bu yüzden kendi sunucunu kurmanı ya da güvendiğin birinin sunucusunu seçmeni öneriyoruz.</p><a class="link" href="/encryption" style="margin-top:10px"><span data-t="h_link">Şifreleme nasıl çalışır?</span><svg class="ic"><use href="#i-arrow"/></svg></a></div>
+  </div>
+</div></section>
+
+<!-- ============================================================ DEVELOPERS -->
+<section id="developers"><div class="wrap split">
+  <div class="txt reveal">
+    <span class="label"><i>06</i> <span data-t="pr_label">Geliştiriciler</span></span>
+    <h2 class="h2s" data-t="pr_title">magnup/1: sade, açık, belgelenmiş.</h2>
+    <p data-t="pr_p">İstemci ve sunucu tek bir WebSocket bağlantısı üzerinden JSON konuşur. Üç çerçeve türü var: istek, yanıt ve olay. Dosyalar HTTPS ile, ses WebRTC ile taşınır. Protokol sürümlüdür ve büyürken eski istemcileri bozmaz.</p>
+    <ul class="ticks">
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="pr_l1">Tek bağlantı: mesajlar, varlık durumu, yazıyor bilgisi, ses sinyalleşmesi</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="pr_l2">Bilinmeyen alanlar yok sayılır; yeni özellikler eski istemcileri bozmaz</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="pr_l3">Kendi istemcini, botunu ya da köprünü yazmak için ihtiyacın olan her şey belgede</span></li>
+    </ul>
+    <div class="stats">
+      <div class="stat"><b data-auto="methods">125</b><span data-t="pr_s1">metot</span></div>
+      <div class="stat"><b>1</b><span data-t="pr_s2">bağlantı</span></div>
+      <div class="stat"><b>3</b><span data-t="pr_s3">çerçeve türü</span></div>
+    </div>
+    <a class="link" href="/protocol"><span data-t="pr_link">Protokol belgesini oku</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+  </div>
+  <div class="code reveal d1">
+    <div class="bar"><svg class="ic" style="width:16px;height:16px"><use href="#i-terminal"/></svg>wss://chat.topluluk.org/ws<span class="tag">magnup/1</span></div>
+<pre><span class="c">// <span data-t="code_c1">bağlan ve tanış</span></span>
+<span class="out">→</span> {<span class="k">"id"</span>:1,<span class="k">"m"</span>:<span class="s">"hello"</span>,<span class="k">"p"</span>:{<span class="k">"protocol"</span>:<span class="s">"magnup/1"</span>}}
+<span class="in">←</span> {<span class="k">"re"</span>:1,<span class="k">"ok"</span>:true,<span class="k">"r"</span>:{<span class="k">"server"</span>:{…}}}
+
+<span class="c">// <span data-t="code_c2">kayıtlı oturumla devam et</span></span>
+<span class="out">→</span> {<span class="k">"id"</span>:2,<span class="k">"m"</span>:<span class="s">"auth.resume"</span>,<span class="k">"p"</span>:{<span class="k">"token"</span>:<span class="s">"…"</span>}}
+<span class="in">←</span> {<span class="k">"ev"</span>:<span class="s">"ready"</span>,<span class="k">"d"</span>:{<span class="k">"user"</span>:{…},<span class="k">"channels"</span>:[…]}}
+
+<span class="c">// <span data-t="code_c3">mesaj gönder, olayları dinle</span></span>
+<span class="out">→</span> {<span class="k">"id"</span>:3,<span class="k">"m"</span>:<span class="s">"msg.send"</span>,<span class="k">"p"</span>:{<span class="k">"target"</span>:<span class="s">"#genel"</span>,<span class="k">"text"</span>:<span class="s">"Selam!"</span>}}
+<span class="in">←</span> {<span class="k">"re"</span>:3,<span class="k">"ok"</span>:true,<span class="k">"r"</span>:{<span class="k">"message"</span>:{<span class="k">"id"</span>:991}}}
+<span class="in">←</span> {<span class="k">"ev"</span>:<span class="s">"typing"</span>,<span class="k">"d"</span>:{<span class="k">"target"</span>:<span class="s">"#genel"</span>,<span class="k">"user"</span>:<span class="s">"ece"</span>,…}}</pre>
+  </div>
+</div>
+<div class="wrap"><div class="cols3" style="margin-top:56px">
+  <a class="tile reveal" href="/protocol"><div class="head"><span class="badge v"><svg class="ic"><use href="#i-code"/></svg></span><div><div class="kicker" data-t="dv1k">Protokol</div><h3 data-t="dv1h">magnup/1 belgesi</h3></div></div><p data-t="dv1p">Bağlantı, oturum, kanallar, mesajlar, dosyalar, ses sinyalleşmesi, etkinlikler, oyunlar: istemci ya da köprü yazmak için her şey.</p></a>
+  <a class="tile reveal d1" href="/game-api"><div class="head"><span class="badge"><svg class="ic"><use href="#i-game"/></svg></span><div><div class="kicker" data-t="dv2k">Oyun API'si</div><h3 data-t="dv2h">Kendi oyununu yap</h3></div></div><p data-t="dv2p">Oyun botu (hakem) protokolü, oyun sayfası ve JS SDK'sı, çalışan bir örnek oyun. Yönetici onayıyla yayına girer.</p></a>
+  <a class="tile reveal d2" href="/bots" data-href-en="/en/bots"><div class="head"><span class="badge g"><svg class="ic"><use href="#i-bot"/></svg></span><div><div class="kicker" data-t="dv3k">Bot API'si</div><h3 data-t="dv3h">Komutlar, kartlar, düğmeler</h3></div></div><p data-t="dv3p">Discord'daki gibi eğik çizgi komutları, kartlar ve düğmeler; Python ve JavaScript kütüphaneleri, testli örnek botlar. Webhook'lar Discord, Slack ve AzuraCast biçimlerini de anlar.</p></a>
+</div>
+<p class="reveal" style="text-align:center;margin:22px 0 0;color:var(--muted)"><span data-t="dv4p">Bot yazmadan da olur: panelin Mağaza sayfasında hazır botlar tek tıkla açılır, topluluk kataloğundan bot kurulur; sunucu sahibi kapalı kutuda çalışan küçük Lua betikleri de yazabilir.</span> <a href="/lua" data-href-en="/en/lua" data-t="dv4a">Lua betikleri →</a></p></div>
+</section>
+
+<div class="divider"></div>
+
+<!-- ============================================================ SELF-HOST -->
+<section id="server"><div class="wrap">
+  <div class="split">
+    <div class="txt reveal">
+      <span class="label"><i>07</i> <span data-t="s_label">Kendi sunucunu kur</span></span>
+      <h2 class="h2s" data-t="s_title">Topluluğun için bir ev kur.</h2>
+      <p data-t="s_p">Arkadaş grubun, oyun klanın, açık kaynak projen ya da okul kulübün için. Tek komutla kurulur, ayarları tarayıcıdan yapılır. Küçük bir sanal sunucu yeter; aylık maliyeti bir kahve kadar.</p>
+      <div class="taglist">
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t1">Otomatik HTTPS</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t2">Kurulum sihirbazı</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t3">Yönetim paneli</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t4">Davet kodları</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t5">Kendi e-postası</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t6">Gece yedeği</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t7">Roller ve izinler</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t8">Oyun ve etkinlik yönetimi</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t9">Logo ve afiş</span></span>
+        <span><svg class="ic"><use href="#i-check"/></svg><span data-t="s_t10">Askıya alma</span></span>
+      </div>
+    </div>
+    <div class="term reveal d1"><div class="bar"><i></i><i></i><i></i><span>root@sunucu: ~</span></div>
+<pre><span class="p">$</span> curl -fsSL https://magnup.com/install | sh
+<span class="a">==></span> Installing required packages
+<span class="a">==></span> Program
+<span class="d" data-auto="version">magnupd 1.4.1</span>
+<span class="a">==></span> Service
+<span class="a">==></span> Firewall
+
+<span class="h">Magnup server is running.</span>
+
+  Open this address in your browser to finish setup:
+
+    <span class="u">http://203.0.113.10/setup#xK7q…</span>
+
+<span class="p">$</span> <span class="cursor"></span></pre></div>
+  </div>
+
+  <div class="steps">
+    <div class="step reveal"><div class="n">01</div><h3 data-t="st1h">Komutu çalıştır</h3><p data-t="st1p">Debian ya da Ubuntu sunucunda tek satır. Program iner, servis ve güvenlik duvarı ayarlanır, ekrana tek kullanımlık bir kurulum adresi yazılır.</p></div>
+    <div class="step reveal d1"><div class="n">02</div><h3 data-t="st2h">Tarayıcıda tamamla</h3><p data-t="st2p">Sunucunun adını, alan adını ve yönetici hesabını gir; e-postayı nasıl göndereceğini seç. Sertifika kendiliğinden alınır.</p></div>
+    <div class="step reveal d2"><div class="n">03</div><h3 data-t="st3h">Topluluğunu çağır</h3><p data-t="st3p">Yönetim panelinden davet kodu oluştur, hazır mesajı paylaş. Kullanıcılar, kanallar ve ayarlar tek yerde.</p></div>
+  </div>
+  <div class="duo">
+    <figure class="reveal"><img src="/img/setup.jpg" alt="Tarayıcıdaki kurulum sihirbazı" data-alt-en="The setup wizard in the browser" loading="lazy" width="700" height="660"><figcaption><b data-t="cap1b">Kurulum sihirbazı</b><span data-t="cap1">Yedi adımda hazır</span></figcaption></figure>
+    <figure class="reveal d1"><img src="/img/panel.jpg" alt="Yönetim paneli: sunucunun logosu, afişi ve rengi, canlı önizlemeyle" data-alt-en="Admin panel: the server's logo, banner and colour, with a live preview" loading="lazy" width="1280" height="860"><figcaption><b data-t="cap2b">Yönetim paneli</b><span data-t="cap2">Genel bakış, kullanıcılar, marka, oyunlar, yedekler, sistem</span></figcaption></figure>
+  </div>
+  <div class="who reveal"><b data-t="who">Kimler için?</b><span data-t="who1">Arkadaş grupları</span><span data-t="who2">Oyun toplulukları</span><span data-t="who3">Açık kaynak projeleri</span><span data-t="who4">Okullar ve kulüpler</span><span data-t="who5">Küçük ekipler</span><span data-t="who6">Aileler</span></div>
+</div></section>
+
+<div class="divider"></div>
+
+<!-- ============================================================ APP -->
+<section id="app"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>08</i> <span data-t="ap_label">Uygulama</span></span>
+    <h2 data-t="ap_title">Senin tarzında.</h2>
+    <p class="lede" data-t="ap_lede">Modern bir arayüz ya da tek satırlık klasik görünüm; gece, gündüz ya da kendi renklerin. Magnup sunucularının yanında IRC ağlarına da bağlanır.</p></div>
+  <div class="appgrid">
+    <figure class="reveal"><div class="shot"><img src="/img/day.jpg" alt="Gündüz teması" data-alt-en="Day theme" loading="lazy" width="1200" height="705"></div><figcaption><b data-t="ap1b">Temalar.</b> <span data-t="ap1">Hazır temalar, tema düzenleyici, tek satırlık kodla tema paylaşımı.</span></figcaption></figure>
+    <figure class="reveal d1"><div class="shot"><img src="/img/classic.jpg" alt="Klasik görünüm" data-alt-en="Classic view" loading="lazy" width="1200" height="705"></div><figcaption><b data-t="ap2b">Klasik görünüm ve IRC desteği.</b> <span data-t="ap2">Libera, OFTC ve Türk IRC ağları; IRCv3 desteğiyle. IRC'deki Magnup kullanıcıları, “IRC ağlarında da paylaş” açıksa birbirinin profil resmini görür.</span></figcaption></figure>
+  </div>
+  <div class="feats4">
+    <div class="feat reveal"><span class="fi"><svg class="ic"><use href="#i-search"/></svg></span><div><b data-t="a4_1b">Hızlı geçiş</b><span data-t="a4_1s">Ctrl+K ile her pencere</span></div></div>
+    <div class="feat reveal d1"><span class="fi"><svg class="ic"><use href="#i-bell"/></svg></span><div><b data-t="a4_2b">Akıllı bildirim</b><span data-t="a4_2s">Pencere bazında, rahatsız etme</span></div></div>
+    <div class="feat reveal d2"><span class="fi"><svg class="ic"><use href="#i-bridge"/></svg></span><div><b data-t="a4_3b">Birden çok sunucu</b><span data-t="a4_3s">Hepsi tek pencerede</span></div></div>
+    <div class="feat reveal d3"><span class="fi"><svg class="ic"><use href="#i-palette"/></svg></span><div><b data-t="a4_4b">Küçük dokunuşlar</b><span data-t="a4_4s">Titret, ne dinliyorum, animasyonlar</span></div></div>
+  </div>
+</div></section>
+
+<!-- ============================================================ ROADMAP -->
+<section id="roadmap" class="privacy"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>09</i> <span data-t="r_label">Yol haritası</span></span>
+    <h2 data-t="r_title">Nerede olduğumuzu açıkça söylüyoruz.</h2>
+    <p class="lede" data-t="r_lede">Magnup yeni ve hızla büyüyor. Neyin hazır, neyin yolda olduğunu burada görürsün.</p>
+    <p><a class="btn" href="/changelog" data-href-en="/en/changelog"><svg class="ic"><use href="#i-replay"/></svg><span data-t="r_changelog">Tüm sürümler ve değişiklikler</span></a></p></div>
+  <div class="road">
+    <div class="lane now reveal"><header><h3 data-t="r_now">Bugün</h3><span class="pill g" data-t="r_now_p">HAZIR</span></header><ul>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn1">Kanallar, özel mesajlar, dosyalar</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn2">Sesli ve görüntülü odalar, ekran paylaşımı</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn7">Birebir sesli ve görüntülü arama</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn8">Arama, konuşma dizileri, sabitleme, özel emoji</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn9">Botlar ve webhook'lar</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn3">magnup/1 protokolü ve belgesi</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn4">Tek komutla kurulum, yönetim paneli</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn5">Linux masaüstü, Android ve tarayıcı uygulamaları</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn10">Roller ve izinler, şikâyetler, iki adımlı giriş</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn11">Sesli mesaj, anket, forum, sahne odası, bas-konuş</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn12">Ana sayfa, mesaj kutusu, etkinlikler, radyo</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn13">Oyunlar: tavla, satranç, okey ve dört mini oyun; puan, lig, tekrar izleme</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn14">Oyun API'si ve JS SDK'sı</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn15">Özel mesajlarda uçtan uca şifreleme: dosyalar da, ileri gizlilik, güvenlik numarası, şifreli geçmiş yedeği</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn16">Simulcast: bağlantıya göre görüntü kalitesi (masaüstü ve tarayıcıdan)</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn17">Oyun uyarıları, sunucu logosu ve afişi, yeni yönetim paneli</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn6">IRC ağlarına bağlanma ve IRC'de profil resmi</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn18">Komutlar, botlar için kartlar ve düğmeler, Python ve JavaScript kütüphaneleri</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn19">IRC operatör paneli (/oper)</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn20">Pişti, batak, King, 101 okey, dama ve turnuvalar</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn21">Sunucu keşfi, otomatik moderasyon, rol ödülleri</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn22">Bot mağazası, topluluk kataloğu, Lua betikleri</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn23">Süreli mesajlar, passkey, mesaj saklama süresi</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rn24">Masaüstünde tek tıkla güncelleme</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx7">Dört kişilik okey ve 101 turnuvaları</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx8">Topluluk oyunları uygulamanın içinde</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx9">Kullanıcı adı yazmadan passkey ile giriş</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx10">IRC'de istemci sertifikası ve SASL EXTERNAL</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx11">Android'de ekran paylaşırken ses</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx12">Kanaldaki mesajları toplu silme</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx13">Yakındakiler: internet yokken yakındaki telefonlarla mesajlaşma</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx14">Güvendeyim yoklaması</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx15">Telsiz kanalı (bas-konuş)</span></li>
+      <li><svg class="ic"><use href="#i-check"/></svg><span data-t="rx16">Sunucu listesinde klasörler</span></li></ul></div>
+        <div class="lane next reveal d1"><header><h3 data-t="r_next">Sırada</h3><span class="pill v" data-t="r_next_p">YAKINDA</span></header><ul>
+      <li><svg class="ic"><use href="#i-download"/></svg><span data-t="rx6">Google Play</span></li>
+      </ul></div>
+    <div class="lane later reveal d2"><header><h3 data-t="r_later">Planlanan</h3><span class="pill a" data-t="r_later_p">PLAN</span></header><ul>
+      <li><svg class="ic"><use href="#i-download"/></svg><span><span data-t="rl5">F-Droid</span><small data-t="rl5s">Google'sız, tamamen özgür Android sürümü</small></span></li>
+      <li><svg class="ic"><use href="#i-chat"/></svg><span><span data-t="rl6">İngilizce arayüz</span><small data-t="rl6s">Uygulama ve yönetim paneli</small></span></li>
+      <li><svg class="ic"><use href="#i-video"/></svg><span><span data-t="rl4">Android'den simulcast</span><small data-t="rl4s">Telefondan gönderilen görüntü de katmanlı</small></span></li>
+      <li><svg class="ic"><use href="#i-monitor"/></svg><span data-t="rx3">Windows ve macOS</span></li>
+      <li><svg class="ic"><use href="#i-phone"/></svg><span data-t="rx4">iOS</span></li>
+      </ul></div>
+  </div>
+</div></section>
+
+<!-- ============================================================ DOWNLOAD -->
+<section id="download"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>10</i> <span data-t="d_label">İndir</span></span>
+    <h2 data-t="d_title">Uygulamayı indir, bir sunucuya bağlan.</h2>
+    <p class="lede" data-t="d_lede">Uygulamayı açınca "Sunucu ekle" ile bir Magnup sunucusuna bağlanırsın: kendininkine, bir arkadaşının sunucusuna ya da resmi sunucuya.</p></div>
+  <div class="dl">
+    <div class="os main reveal"><div class="osh"><svg class="ic"><use href="#i-monitor"/></svg><h3>Linux</h3></div>
+      <p data-t="d_linux">Ubuntu, Debian, Linux Mint, Pop!_OS · 64 bit</p>
+      <div id="dl-linux"><a class="btn primary" href="/download/" style="margin-top:6px"><svg class="ic"><use href="#i-download"/></svg><span data-t="dl_all">İndirilenler</span></a></div>
+      <div class="cmdline">sudo apt install ./magnup_*_amd64.deb</div></div>
+    <div class="os reveal d1" id="os-android"><div class="osh"><svg class="ic"><use href="#i-phone"/></svg><h3>Android</h3></div>
+      <p data-t="d_mob">Android 8 ve üstü. Bildirimler içeriksiz gelir; mesajı telefon sunucudan kendisi alır.</p>
+      <div id="dl-android"><a class="btn primary" href="/download/" style="margin-top:6px"><svg class="ic"><use href="#i-download"/></svg><span data-t="dl_all">İndirilenler</span></a></div>
+      <p class="meta" style="margin-top:10px" data-t="d_mob_note">Google Play'e yakında. APK'yı kurmak için telefonun "bilinmeyen uygulamaları yükle" iznini isteyecek.</p></div>
+    <div class="os reveal d2"><div class="osh"><svg class="ic"><use href="#i-monitor"/></svg><h3 data-t="d_web_h">Tarayıcı</h3></div>
+      <p data-t="d_desk">Kurulum yok: Chrome, Firefox, Edge ya da Safari'de aç. Windows ve macOS'ta şimdilik buradan.</p>
+      <a class="btn" href="https://app.magnup.com" style="margin-top:6px"><svg class="ic"><use href="#i-arrow"/></svg><span data-t="d_web_b">app.magnup.com'u aç</span></a>
+      <p class="meta" style="margin-top:10px" data-t="d_web_note">Her Magnup sunucusu web uygulamasını kendi adresinde de sunar.</p></div>
+  </div>
+</div></section>
+
+<div class="divider"></div>
+
+<!-- ============================================================ FAQ -->
+<section id="faq"><div class="wrap">
+  <div class="center reveal"><span class="label"><i>11</i> <span data-t="q_label">Sorular</span></span><h2 data-t="q_title">Merak edilenler</h2></div>
+  <div class="faq reveal">
+    <details><summary><span data-t="q1">Magnup nedir, kimler için?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a1">Magnup, toplulukların kendi iletişim ağını kurabilmesi için yapılmış bir platform: açık bir protokol, kendi kurduğun bir sunucu ve bir uygulama. Arkadaş grupları, oyun toplulukları, açık kaynak projeleri, okul kulüpleri ve küçük ekipler için.</p></details>
+    <details><summary><span data-t="q2">Neden kendi sunucumu kurayım?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a2">Konuşmaların başka bir şirketin sunucusunda değil, seninkinde durur. Kuralları, kimin katılacağını ve verinin ne kadar tutulacağını sen belirlersin; bir hizmetin kapanması ya da kurallarını değiştirmesi topluluğunu etkilemez.</p></details>
+    <details><summary><span data-t="q3">Mesajlar uçtan uca şifreli mi?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a3">Özel mesajlar evet: iki taraf da şifrelemeyi açtıysa metin, dosya, resim ve sesli mesajlar cihazında şifrelenir ve sunucu okuyamaz. Her mesajda anahtar değişir (ileri gizlilik); karşındakini 60 haneli güvenlik numarasıyla doğrulayabilirsin. Yeni bir cihazda kurtarma şifrenle şifreli geçmiş yedeğin açılır. Kanal mesajları uçtan uca şifreli değil; bağlantılar ise her zaman şifreli (TLS 1.3, ses ve görüntü DTLS-SRTP). Ayrıntılar şifreleme sayfasında.</p></details>
+    <details><summary><span data-t="q4">Protokol açık mı? Kendi istemcimi ya da botumu yazabilir miyim?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a4">Evet. magnup/1 belgesi herkese açık; bağlantı, oturum, kanallar, mesajlar, dosyalar ve sesli odaların sinyalleşmesi ayrıntılı olarak anlatılıyor. Bir WebSocket ve JSON yeterli.</p></details>
+    <details><summary><span data-t="q5">Sunucu için ne gerekiyor?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a5">Debian 12/13 ya da Ubuntu 22.04/24.04 çalışan küçük bir sanal sunucu (2 GB RAM fazlasıyla yeter) ve bir alan adı. DNS'te tek bir A kaydı açman yeterli; sertifika, güvenlik duvarı ve yedekleme kurulumla gelir.</p></details>
+    <details><summary><span data-t="q6">E-posta sunucusu kurmam gerekiyor mu?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a6">Hayır. Magnup doğrulama kodlarını kendisi imzalayıp gönderebilir; istersen Postfix ya da Brevo gibi bir servis kullanırsın, istersen e-postasız çalışıp hesapları panelden onaylarsın.</p></details>
+    <details><summary><span data-t="q7">Ücretli mi?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a7">Magnup şu an ücretsiz: uygulama da sunucu da. Kendi sunucunda yalnızca barındırma firmasına ödeme yaparsın.</p></details>
+    <details><summary><span data-t="q9">Oyunlarda hile yapılabilir mi?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a9">Hayır. Oyunların hakemi sunucudur: zarı o atar, okey taşlarını o dağıtır, her hamleyi kurala göre o kontrol eder. Uygulama yalnızca tahtayı çizer; başkasının elini göremez, kuraldışı hamle gönderemez.</p></details>
+    <details><summary><span data-t="q10">Kendi oyunumu ekleyebilir miyim?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a10">Evet. Oyun API'siyle bir oyun botu (hakem) ve bir web sayfası (tahta) yazarsın; JS SDK'sı ve çalışan bir örnek oyun hazır. Bir sunucuda yayına girmesi için o sunucunun yöneticisinin onayı gerekir.</p></details>
+    <details><summary><span data-t="q8">IRC ile ilişkisi ne?</span><span class="pm"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg></span></summary><p data-t="a8">Magnup kendi protokolüyle çalışır; uygulama ayrıca klasik IRC ağlarına da bağlanabilir. Böylece IRC'deki topluluklarını bırakmadan Magnup sunucularını kullanabilirsin.</p></details>
+  </div>
+</div></section>
+
+<!-- ============================================================ FINAL -->
+<div class="final"><div class="glow"></div><div class="wrap reveal" style="position:relative">
+  <img src="/mascot.svg" alt="">
+  <h2 data-t="fin_t">Topluluğun burada buluşsun.</h2>
+  <p class="lede" style="margin:0 auto" data-t="fin_p">Bir sunucu kur, birkaç arkadaşını davet et. Gerisi kendiliğinden gelir.</p>
+  <div class="cta"><a class="btn primary" href="#server"><span data-t="cta_server">Kendi sunucunu kur</span><svg class="ic"><use href="#i-arrow"/></svg></a><a class="btn" href="#download"><svg class="ic"><use href="#i-download"/></svg><span data-t="cta_app">Uygulamayı indir</span></a></div>
+</div></div>
+</main>
+
+<!-- ============================================================ PRIVACY POLICY -->
+<main id="policy" class="hidden"><div class="legal">
+  <a class="back" href="/"><svg class="ic" style="transform:rotate(180deg);width:17px;height:17px"><use href="#i-arrow"/></svg><span data-t="back">Ana sayfa</span></a>
+  <div class="tr-only">
+    <h1>Gizlilik ve Kişisel Verilerin Korunması</h1>
+    <div class="draft">Bu metin taslaktır. Yayına alınmadan önce bir hukukçu tarafından incelenecek ve veri sorumlusunun bilgileri eklenecektir.</div>
+    <p>Bu sayfa, magnup.com ve resmi Magnup sunucusunun hangi kişisel verileri neden işlediğini 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) çerçevesinde açıklar.</p>
+    <h2>1. Kimin sunucusu?</h2>
+    <p>Magnup'ta herkes kendi sunucusunu kurabilir. Bu sayfa yalnızca resmi sunucu için geçerlidir. Başka bir Magnup sunucusuna bağlandığında verilerinden o sunucuyu işleten kişi ya da kurum sorumludur.</p>
+    <h2>2. Hangi verileri işliyoruz?</h2>
+    <ul>
+      <li><b>Hesap:</b> kullanıcı adı, e-posta adresi, parolanın geri döndürülemez özeti (parolanın kendisi saklanmaz).</li>
+      <li><b>Profil:</b> görünen ad, "hakkımda" yazısı, avatar; yalnızca sen eklersen.</li>
+      <li><b>İçerik:</b> kanallara ve özel mesajlara yazdıkların, yüklediğin dosyalar, tepkiler, okundu bilgisi.</li>
+      <li><b>Oturum:</b> giriş yaptığın cihazların adı ve son görülme zamanı.</li>
+      <li><b>Sesli ve görüntülü odalar, aramalar:</b> ses ve görüntü yalnızca anlık iletilir, kaydedilmez. Birebir aramaların kaydı (kim aradı, ne zaman, ne kadar sürdü) iki kişinin özel konuşmasına not olarak yazılır.</li>
+      <li><b>Telefon bildirimleri (Android):</b> telefonunun bildirim adresi (Google FCM jetonu ya da UnifiedPush adresi) ve bildirim bekleyen mesajların numaraları; mesajlar en çok 24 saat kuyrukta durur.</li>
+      <li><b>Güvenlik:</b> iki adımlı giriş açtıysan doğrulama anahtarı ve kurtarma kodlarının özetleri; denetim kaydında yöneticilerin yaptığı işlemler (90 gün); gönderdiğin şikâyetler.</li>
+      <li><b>Etkinlikler:</b> oluşturduğun etkinlikler ve katılım cevapların (katılıyorum, belki, katılmıyorum).</li>
+      <li><b>Oyunlar:</b> biten oyunların sonucu, oyuncuları, süresi ve puan değişimi; tekrar izleme kaydı (hamleler ve tahtanın izleyiciye görünen hali; gizli eller yalnızca oyun bitince kazananınki); her oyundaki puanın, en iyi puanın ve istatistiklerin. Masa sohbeti ve tepkiler yalnızca masa açıkken sunucunun belleğinde durur (en çok 100 satır) ve kaydedilmez.</li>
+      <li><b>Uçtan uca şifreleme anahtarları:</b> şifrelemeyi açtıysan açık anahtarın, özel anahtarının kurtarma şifrenle kilitlenmiş kopyası, her cihazının açık anahtarları ve (açıksa) şifreli geçmiş yedeğin. Sunucu kurtarma şifreni görmez, kopyayı ve yedeği açamaz.</li>
+      <li><b>IRC'de profil resmi:</b> "IRC ağlarında da paylaş" açıksa profil resmin resmi sunucuda saklanır ve IRC'de yalnızca kısa bir kimliği paylaşılır. Kötüye kullanımı önlemek için yükleme yapan adres bir saat boyunca sayılır.</li>
+      <li><b>Teknik kayıtlar:</b> sunucunun hata ve işletim kayıtları.</li>
+    </ul>
+    <h2>3. Şifreleme</h2>
+    <p>Bağlantılar şifrelidir (sohbet ve dosyalar TLS 1.3, ses ve görüntü DTLS-SRTP). İki taraf da uçtan uca şifrelemeyi açtıysa <b>özel mesajların metni, dosyaları, resimleri ve sesli mesajları</b> gönderenin cihazında şifrelenir ve sunucu tarafından okunamaz (<a href="/encryption">ayrıntılar</a>). Kanal mesajları, tepkiler ve kimin kime ne zaman yazdığı sunucuda uçtan uca şifrelenmeden saklanır; sunucuyu işletenler teknik olarak bunlara erişebilir.</p>
+    <h2>4. Neden işliyoruz?</h2>
+    <p>Hesabını oluşturmak ve doğrulamak, mesajlarını iletmek ve saklamak, hizmeti güvenli ve çalışır tutmak, kötüye kullanımı önlemek ve yasal yükümlülükleri yerine getirmek için. Hukuki sebep: sözleşmenin kurulması ve ifası, meşru menfaat, kanuni yükümlülük (KVKK m.5).</p>
+    <h2>5. Kimlerle paylaşılıyor?</h2>
+    <p>Verilerin satılmaz, reklam için kullanılmaz. Hizmetin çalışması için şu taraflar devreye girer: sunucunun barındığı veri merkezi; doğrulama e-postalarının teslim edildiği alıcı e-posta sunucuları; güvenlik sertifikası için Let's Encrypt (yalnızca alan adı); Google servisli Android telefonlara bildirim için Google Firebase Cloud Messaging. Mesaj bildirimleri <b>içerik taşımaz</b>: Google'a yalnızca telefonun bildirim jetonu ve "uyan" sinyali gider; mesajı, göndereni ya da kanalı görmez, telefon mesajı doğrudan sunucudan alır. <b>Gelen arama</b> bildirimi ise telefon kapalıyken de çalabilmesi için arayanın kullanıcı adını ve görünen adını, aramanın sesli mi görüntülü mü olduğunu taşır; bu bilgiler Google'dan (ya da UnifiedPush kullanılıyorsa seçtiğin dağıtıcıdan) geçer. Yetkili makamların hukuka uygun talepleri saklıdır.</p>
+    <h2>6. Ne kadar süre saklanıyor?</h2>
+    <p>Hesap ve içerik, hesabını silene kadar. Hesabını uygulamadan silebilirsin: 7 gün sonra silinir (bu sürede giriş yaparsan iptal olur); mesajların istersen silinir, istemezsen adın kaldırılarak kalır. Verilerinin bir kopyasını da uygulamadan indirebilirsin. Silinen mesajların içeriği hemen kaldırılır. Veritabanı yedekleri 14 gün tutulur. Yasal saklama yükümlülükleri saklıdır.</p>
+    <h2>7. Çerezler</h2>
+    <p>magnup.com çerez ve izleme aracı kullanmaz; yalnızca dil tercihin tarayıcında saklanır.</p>
+    <h2>8. Uygulamalar</h2>
+    <p>Masaüstü, Android ve tarayıcı uygulamaları kullanım verisi (telemetri) göndermez. IRC ağlarına doğrudan bağlanır; IRC mesaj geçmişi yalnızca kendi bilgisayarında, anahtarlık varsa şifreli (AES-256-GCM) saklanır. Parolalar, oturum anahtarları ve şifreleme anahtarın işletim sisteminin anahtarlığında, anahtarlık yoksa (ör. tarayıcıda) uygulamanın kendi deposunda tutulur. Radyo dinlerken yayın doğrudan radyo istasyonundan gelir; istasyon IP adresini görür. Topluluk oyunları (başka geliştiricilerin oyunları) kendi sayfalarında açılır; o sayfayı yayınlayanın gizlilik koşulları geçerlidir.</p>
+    <h2>9. Hakların</h2>
+    <p>KVKK m.11 uyarınca verilerinin işlenip işlenmediğini öğrenme, bilgi isteme, düzeltilmesini ya da silinmesini isteme, itiraz etme ve zararın giderilmesini talep etme hakların vardır. Başvuru yolu, veri sorumlusunun bilgileriyle birlikte bu sayfaya eklenecektir.</p>
+  </div>
+  <div class="en-only">
+    <h1>Privacy Policy</h1>
+    <div class="draft">This text is a draft. It will be reviewed by a lawyer and the data controller's details will be added before publication.</div>
+    <p>This page explains which personal data magnup.com and the official Magnup server process and why, under Turkish Personal Data Protection Law No. 6698 (KVKK).</p>
+    <h2>1. Whose server?</h2>
+    <p>Anyone can run a Magnup server. This page applies only to the official server. When you use another Magnup server, the person or organisation running it is responsible for your data.</p>
+    <h2>2. What we process</h2>
+    <ul>
+      <li><b>Account:</b> username, e-mail address, a one-way hash of your password (the password itself is never stored).</li>
+      <li><b>Profile:</b> display name, about text, avatar, only if you add them.</li>
+      <li><b>Content:</b> messages in channels and private conversations, uploaded files, reactions, read state.</li>
+      <li><b>Sessions:</b> names of the devices you signed in with and when they were last seen.</li>
+      <li><b>Voice and video rooms, calls:</b> audio and video are relayed live and never recorded. A record of each one-to-one call (who called, when, how long) is written as a note into the two people's private conversation.</li>
+      <li><b>Phone notifications (Android):</b> your phone's notification address (a Google FCM token or a UnifiedPush address) and the numbers of messages waiting to be notified; they stay queued for at most 24 hours.</li>
+      <li><b>Security:</b> if you turn on two-step login, its key and hashes of your recovery codes; the audit log of administrators' actions (90 days); reports you send.</li>
+      <li><b>Events:</b> events you create and your answers (going, maybe, not going).</li>
+      <li><b>Games:</b> the result, players, duration and rating change of finished games; a replay record (the moves and the board as a spectator sees it; hidden hands only the winner's, once the game is over); your rating, best rating and statistics per game. Table chat and reactions stay only in the server's memory while the table is open (at most 100 lines) and are never stored.</li>
+      <li><b>End-to-end encryption keys:</b> if you turn encryption on, your public key, a copy of your private key locked with your recovery passphrase, the public keys of each of your devices and (if on) your encrypted history backup. The server never sees the passphrase and cannot open the copy or the backup.</li>
+      <li><b>Profile picture on IRC:</b> with "share on IRC networks" on, your picture is stored on the official server and only a short id is shared on IRC. To prevent abuse, uploads are counted per address for one hour.</li>
+      <li><b>Technical logs:</b> the server's error and operation logs.</li>
+    </ul>
+    <h2>3. Encryption</h2>
+    <p>Connections are encrypted (chat and files with TLS 1.3, voice and video with DTLS-SRTP). When both people have turned end-to-end encryption on, <b>the text, files, images and voice messages of private chats</b> are encrypted on the sender's device and cannot be read by the server (<a href="/encryption">details</a>). Channel messages, reactions, and who wrote to whom and when are stored on the server without end-to-end encryption; the server's operators can technically access them.</p>
+    <h2>4. Why</h2>
+    <p>To create and verify your account, deliver and store your messages, keep the service secure and running, prevent abuse and meet legal obligations. Legal grounds: performance of a contract, legitimate interest, legal obligation (KVKK art. 5).</p>
+    <h2>5. Who receives it</h2>
+    <p>Your data is never sold or used for advertising. To run the service we rely on: the data centre hosting the server; the recipients' mail servers for verification e-mails; Let's Encrypt for the TLS certificate (domain name only); Google Firebase Cloud Messaging for notifications on Android phones with Google services. Message notifications <b>carry no content</b>: Google only receives the phone's token and a "wake up" signal, never the message, its sender or its channel; the phone fetches the message from the server directly. An <b>incoming call</b> notification, so that it can ring while the app is closed, carries the caller's username and display name and whether it is a voice or video call; this passes through Google (or, with UnifiedPush, the distributor you chose). Lawful requests from authorities remain reserved.</p>
+    <h2>6. How long</h2>
+    <p>Account and content until you delete your account. You can delete it from the app: it is removed after 7 days (logging in before then cancels it); your messages are deleted if you choose, otherwise kept with your name removed. You can also download a copy of your data from the app. The content of deleted messages is removed immediately. Database backups are kept for 14 days. Statutory retention obligations remain reserved.</p>
+    <h2>7. Cookies</h2>
+    <p>magnup.com uses no cookies or tracking; only your language choice is kept in your browser.</p>
+    <h2>8. Apps</h2>
+    <p>The desktop, Android and browser apps send no usage data (telemetry). The app connects to IRC networks directly; IRC history is stored only on your computer, encrypted (AES-256-GCM) when a keyring is available. Passwords, session keys and your encryption key are kept in the operating system's keyring, or in the app's own storage where there is none (e.g. in the browser). Radio is streamed directly from the station, which sees your IP address. Community games (games by other developers) open on their own pages; the privacy terms of whoever publishes that page apply.</p>
+    <h2>9. Your rights</h2>
+    <p>Under KVKK art. 11 you may ask whether your data is processed, request information, correction or deletion, object, and claim compensation for damage. How to apply will be added here together with the data controller's details.</p>
+  </div>
+</div></main>
+
+<footer><div class="wrap">
+  <div class="fcols">
+    <div><a class="brand" href="/" style="font-size:19px"><img src="/mascot.svg" alt="" style="width:28px;height:28px">magnup</a><p data-t="foot_p">Topluluklar için açık protokol, kendi sunucun ve modern bir uygulama.</p></div>
+    <div><h4 data-t="foot_prod">Ürün</h4><a href="/#platform" data-t="nav_platform">Platform</a><a href="/#community" data-t="nav_community">Topluluk</a><a href="/#games" data-t="nav_games">Oyunlar</a><a href="/#roadmap" data-t="nav_roadmap">Yol haritası</a><a href="/#download" data-t="nav_download">İndir</a></div>
+    <div><h4 data-t="foot_dev">Geliştiriciler</h4><a href="/protocol" data-t="foot_spec">Protokol belgesi</a><a href="/game-api" data-t="foot_game">Oyun API'si</a><a href="/bots" data-href-en="/en/bots" data-t="foot_bots">Bot API'si</a><a href="/lua" data-href-en="/en/lua" data-t="foot_lua">Lua betikleri</a><a href="/#server" data-t="nav_server">Sunucu kur</a><a href="/install" data-t="foot_script">Kurulum betiği</a><a href="/changelog" data-href-en="/en/changelog" data-t="foot_changelog">Değişiklikler</a><a href="/servers" data-href-en="/en/servers" data-t="foot_servers">Sunucu listesi</a><a href="/license" data-href-en="/en/license" data-t="foot_license">Lisans · AGPL-3.0</a></div>
+    <div><h4 data-t="foot_legal2">Yasal ve güvenlik</h4><a href="/privacy" data-t="foot_privacy">Gizlilik ve KVKK</a><a href="/encryption" data-t="foot_e2ee">Uçtan uca şifreleme</a></div>
+  </div>
+  <div class="fbottom"><span data-t="fcopy">© 2026 Magnec · Ümit Altun — Magnup® Magnec'in tescilli markasıdır. Tüm hakları saklıdır.</span><span id="ver">magnupd</span></div>
+</div></footer>
+
+<script src="/site.js"></script>
+<script>
+SITE.extend({
+  nav_platform:"Platform", nav_protocol:"Protocol", nav_privacy:"Privacy", nav_server:"Self-host", nav_roadmap:"Roadmap", nav_download:"Download",
+  nav_community:"Community", nav_games:"Games", nav_dev:"Developers", nav_faq:"Questions", nav_comm:"Communication", nav_app:"App",
+  chip1:"Open protocol", chip2:"Your own server", chip3:"Voice and video", chip4:"Events, radio, games",
+  h1:"Your community's conversations,<br><em>on your own server.</em>",
+  lede:"Magnup is an independent communication platform: an open protocol for messaging, voice and video, a server you set up in minutes, and a modern app. With events, radio and games, it's where your community meets. No ads, no tracking, no middleman.",
+  cta_server:"Run your own server", cta_app:"Download the app", copy:"Copy", copied:"Copied",
+  float2:"4 people in a voice room", float3:"your server · TLS 1.3",
+  fact1:"Written in Rust", fact2:"Single-binary server", fact5:"Open protocol spec",
+  p_label:"Platform", p_title:"Three parts, one idea.", p_lede:"Magnup is more than an app. The client, the server and the protocol between them were designed together: each is easy to understand on its own, and together they form a communication network your community owns.",
+  a_clients:"CLIENTS", a_c1:"Desktop app", a_c1s:"Linux · Windows and macOS soon", a_c2:"Mobile app", a_c2s:"Android · iOS soon", a_c3:"Bots and games", a_c3s:"open protocol, Game API",
+  a_voice:"voice · WebRTC · DTLS-SRTP (UDP, TCP, TURN)", a_voice_m:"voice · WebRTC", a_c1x:"Desktop", a_c2x:"Mobile", a_c3x:"Bots", a_disk_m:"nightly backup · one UDP port", a_server:"YOUR SERVER", a_srvs:"single binary · Rust · Debian/Ubuntu",
+  a_m1:"Accounts", a_m2:"Channels · DMs", a_m3:"Files · search", a_m4:"Roles · moderation", a_m5:"Voice · video (SFU)", a_m6:"E-mail · DKIM", a_m7:"Events · radio · game referee · panel", a_disk:"SQLite · /var/lib/magnupd · nightly backup",
+  t1k:"Client", t1h:"As easy as what you're used to", t1p:"Channels, private messages, voice rooms, events and games. Connects to several servers at once, and to classic IRC networks if you like.",
+  t2k:"Protocol", t2h:"Open and documented", t2p:"magnup/1 defines how clients and servers talk. The spec is public, so nobody is locked into a single app.",
+  t3k:"Server", t3h:"On your machine", t3p:"magnupd is a single program. Accounts, messages, files, voice rooms and the games' referee run on your server, under your rules.",
+  pr_label:"Developers", pr_title:"magnup/1: simple, open, documented.",
+  pr_p:"Client and server speak JSON over a single WebSocket. There are three kinds of frames: request, reply and event. Files travel over HTTPS, voice over WebRTC. The protocol is versioned and grows without breaking older clients.",
+  pr_l1:"One connection: messages, presence, typing, voice signalling", pr_l2:"Unknown fields are ignored, so new features never break older clients", pr_l3:"Everything you need to write your own client, bot or bridge is in the spec",
+  pr_s1:"methods", pr_s2:"connection", pr_s3:"frame types", pr_link:"Read the protocol spec",
+  code_c1:"connect and say hello", code_c2:"resume a saved session", code_c3:"send a message, listen for events",
+  c_label:"Communication", c_title:"Write. Talk. See.", c_lede:"Everything a community needs all day, in one place: lasting channels, private messages, shared moments, voice and video rooms you join in one click.",
+  c1_title:"Chat, the way it should be.", c1_p:"History lives on the server, so a message you read on your phone shows as read on your computer too. Drop a picture, reply to a message, fix a typo.",
+  f1b:"Channels and DMs", f1s:"Lasting history on every device", f2b:"Images and files", f2s:"Previews inside the message", f3b:"React, reply, edit", f3s:"With your server's own emoji", f7b:"Threads", f7s:"Without crowding the channel", f8b:"Fast search", f8s:"Across all channels; Turkish letters (ı/i, ş/s) don't matter", f4b:"Read sync", f4s:"Across your devices", f5b:"Roles and moderation", f5s:"Custom roles, detailed permissions, audit log", f6b:"Presence and notifications", f6s:"Online, away, do not disturb",
+  c2_title:"Voice and video, built into the server.", c2_p:"No separate app or account. Audio and video are relayed to the room through the SFU on your server: never decoded, mixed or recorded.",
+  c2_l1:"Camera and screen sharing in one click", c2_l2:"One-to-one voice and video calls from a private chat", c2_l3:"Works where UDP is blocked, over TCP or the built-in TURN server", c2_l4:"See who is speaking; text chat keeps going in the room", c2_l5:"On a weak connection the video adapts (simulcast): the server sends each viewer the quality their connection can handle. Video sent from Android is single-quality for now", c2_l6:"Call permissions and blocking: you decide who can call you",
+  soon_t:"Bots and webhooks", soon_p:"Write your own bot on the open protocol, or let GitHub, monitoring tools and scripts drop messages into a channel through a single address.", soon_pill:"COMING SOON", new_pill:"NEW",
+  cm_label:"Community", cm_title:"Your server, your community's home.", cm_lede:"Beyond chat: see at a glance what's going on, plan events, listen to the radio together. Everyone meets in one place.",
+  cm1_title:"What's happening, at a glance.", cm1_p:"The home page greets you on every server: who is in voice, upcoming events, latest announcements, open game tables and the friends who are online.",
+  cf1b:"Home page", cf1s:"Voice, events, announcements, tables on one screen", cf2b:"Inbox", cf2s:"Mentions, replies and thread answers in one list", cf3b:"Events", cf3s:"Going / Maybe / Not going; a reminder by private message and phone notification 15 minutes before", cf4b:"Radio", cf4s:"Listen together; see what's playing now", cf5b:"Rules and announcements", cf5s:"A short tour for newcomers", cf6b:"Member list", cf6s:"Filter by online and by role", cf7b:"Server identity", cf7s:"Logo, banner, colour and welcome text; shown on the login screen and above the channel list", cf8b:"Admin panel", cf8s:"Overview with charts, user search and suspension, announcements, backups", cf9b:"Commands", cf9s:"A menu that opens when you type “/”: /dice, /poll, /game, /remind, /slowmode, /clear and bots' commands, described in your language", cf10b:"Bots and webhooks", cf10s:"Cards, buttons, menus; Discord, Slack and AzuraCast (now playing) formats",
+  gm_label:"Games", gm_title:"Take a seat, play and talk.", gm_lede:"Backgammon (tavla), chess, okey, 101 okey, Turkish draughts (dama), pişti, batak and King feel like a real table, plus tic-tac-toe, rock-paper-scissors, dice and a quiz. The rules run on the server, so nobody can cheat. While you play, you chat and talk at the table.",
+  gm0b:"Tavla (backgammon).", gm0:"A wooden board, rolling dice, drag-and-drop checkers; gammon, hitting and bearing-off rules.", gm1b:"Chess.", gm1:"Drag-and-drop pieces, a chess clock (1+0 to 30+0), promotion, draw offers, a move list.", gm2b:"Okey.", gm2:"A two-tier rack, free arranging and automatic sorting; the computer fills empty seats.",
+  g4_1b:"Table chat and voice", g4_1s:"Players and spectators chat; voice with one tap", g4_2b:"Time and clocks", g4_2s:"If time runs out the computer makes that move; miss three in a row and you forfeit", g4_3b:"Rating, ranks, league", g4_3s:"A separate Elo rating per game; everyone starts at 1200 (Gümüş, silver). Seven ranks from Çaylak (rookie) to Usta (master), plus a weekly league", g4_4b:"Watch again", g4_4s:"Replay any finished game move by move",
+  gm3_title:"The game room and its management.", gm3_p:"In the lobby you see open tables, the weekly league and your own rating. Open a table in a channel, a private chat or a voice room and invite people; you can also join as a spectator. The server's admin turns games on and off, sets time limits, manages live tables and edits quiz questions from the web panel.",
+  gm3_l1:"The server is the referee: it rolls the dice, deals the okey tiles and applies the rules", gm3_l2:"Games against the computer don't change your rating; “Quick play” seats you at a table with a free seat, and a rematch is one tap", gm3_l4:"The quiz ships with 120 Turkish questions in 6 categories; admins add more", gm3_l3:"In the panel: statistics, live tables, questions (CSV import and export), leaderboards", gm3_l6:"In backgammon, send your move with “Confirm” and undo before that; premoves and arrows in chess; a two-tier okey rack on phones; move lists in replays", gm3_l5:"Open a table and go elsewhere, you still hear about it: when someone sits down, the game starts or it's your turn, a banner and a sound on any page; a phone notification when the app is closed",
+  gm_api_t:"Build your own game", gm_api_p:"With the Game API and JS SDK anyone can add games to Magnup: a game bot runs the rules, a web page draws the board. It goes live once the server's admin approves it.", gm_api_b:"Game API",
+  g_label:"Privacy and encryption", g_title:"Privacy isn't a setting. It's architecture.", g_lede:"The best-protected data is data that never sits on someone else's server. Run Magnup on your own server and your conversations stay on your machine, with no third-party company in between.",
+  g1h:"Your data, your server", g1p:"Messages, files and accounts live on the machine you set up. You never have to use the official server.",
+  g2h:"No tracking", g2p:"No ads, no analytics, no telemetry. Neither the app nor this website follows you.",
+  g3h:"Encrypted in transit", g3p:"Chat and files use TLS 1.3, voice and video use DTLS-SRTP. Certificates are obtained and renewed automatically.",
+  g4h:"Passwords protected", g4p:"Passwords are stored with argon2id, session keys only as hashes. The app keeps keys in the operating system's keyring, or in its own storage where there is none (e.g. in the browser).",
+  g5h:"Voice and video are never recorded", g5p:"The server only relays audio and video. No recording, decoding or mixing.",
+  g6h:"Your rules", g6p:"You decide who joins, which channels exist and who becomes an admin.",
+  g7h:"Private messages, end-to-end encrypted", g7p:"Opt-in: when both people turn it on, text, files, images and voice messages are encrypted on the sender's device, with a new key for every message (forward secrecy). Verify each other with a safety number. The server, the official one included, cannot read them.",
+  g8h:"Encrypted on your device too", g8p:"Desktop IRC history is encrypted with AES-256-GCM when a system keyring is available; the key lives in the keyring.",
+  g9h:"Block and limit", g9p:"Choose who can call you and block people you don't want to hear from; admins see reports in one place.",
+  h_title:"Let's be clear", h_p:"End-to-end encryption protects private messages on Magnup servers (text, files, images and voice messages). Channel messages; reactions, read receipts, and who wrote to whom and when are stored on the server without end-to-end encryption, and whoever runs it can access them. IRC messages are never encrypted end to end. Until you compare safety numbers, the server hands out the other person's key; the encrypted history backup is only as strong as your recovery passphrase. That's why we recommend running your own server, or choosing one run by someone you trust.", h_link:"How does the encryption work?",
+  dv1k:"Protocol", dv1h:"The magnup/1 spec", dv1p:"Connection, sessions, channels, messages, files, voice signalling, events, games: everything to write a client or a bridge.",
+  dv2k:"Game API", dv2h:"Build your own game", dv2p:"The game bot (referee) protocol, the game page and JS SDK, and a working sample game. Goes live with the admin's approval.",
+  foot_bots:"Bot API", foot_lua:"Lua scripts", dv4p:"No bot needed: ready-made bots are turned on with one click on the Store page of the dashboard, bots install from the community catalog, and the server owner can write small Lua scripts that run sandboxed inside the server.", dv4a:"Lua scripts →", dv3k:"Bot API", dv3h:"Commands, embeds, buttons", dv3p:"Slash commands, embeds and buttons like on Discord; Python and JavaScript libraries and tested example bots. Webhooks also understand Discord, Slack and AzuraCast bodies.",
+  s_label:"Run your own server", s_title:"Build a home for your community.", s_p:"For your friends, your gaming clan, your open-source project or your school club. One command to install, settings in the browser. A small virtual server is enough, for about the price of a coffee a month.",
+  s_t1:"Automatic HTTPS", s_t2:"Setup wizard", s_t3:"Admin panel", s_t4:"Invite codes", s_t5:"Built-in e-mail", s_t6:"Nightly backup", s_t7:"Roles and permissions", s_t8:"Game and event management", s_t9:"Logo and banner", s_t10:"Suspensions",
+  st1h:"Run the command", st1p:"One line on your Debian or Ubuntu server. The program is downloaded, the service and firewall are set up, and a one-time setup address is printed.",
+  st2h:"Finish in the browser", st2p:"Enter the server name, domain and admin account, and choose how e-mail is sent. The certificate is obtained automatically.",
+  st3h:"Bring your people", st3p:"Create an invite code in the admin panel and share the ready-made message. Users, channels and settings in one place.",
+  fcopy:"© 2026 Magnec · Ümit Altun — Magnup® is a registered trademark of Magnec. All rights reserved.", cap1b:"Setup wizard", cap1:"Ready in seven steps", cap2b:"Admin panel", cap2:"Overview, users, branding, games, backups, system",
+  who:"Who is it for?", who1:"Friend groups", who2:"Gaming communities", who3:"Open-source projects", who4:"Schools and clubs", who5:"Small teams", who6:"Families",
+  ap_label:"App", ap_title:"Your way.", ap_lede:"A modern interface or the classic one-line view; night, day or your own colours. Besides Magnup servers it also connects to IRC networks.",
+  ap1b:"Themes.", ap1:"Built-in themes, a theme editor, and one-line codes to share them.", ap2b:"Classic view and IRC support.", ap2:"Libera, OFTC and Turkish IRC networks, with IRCv3 support. Magnup users on IRC see each other's profile pictures when “Share on IRC networks” is on.",
+  a4_1b:"Quick switcher", a4_1s:"Any window with Ctrl+K", a4_2b:"Smart notifications", a4_2s:"Per window, do not disturb", a4_3b:"Many servers", a4_3s:"All in one window", a4_4b:"Little touches", a4_4s:"Nudges, now playing, animations",
+  r_label:"Roadmap", r_title:"We tell you exactly where we are.", r_lede:"Magnup is new and growing fast. Here is what's ready and what's on the way.",
+  r_now:"Today", r_now_p:"READY", rn1:"Channels, private messages, files", rn2:"Voice and video rooms, screen sharing", rn7:"One-to-one voice and video calls", rn8:"Search, threads, pins, custom emoji", rn9:"Bots and webhooks", rn3:"magnup/1 protocol and spec", rn4:"One-command install, admin panel", rn5:"Linux desktop, Android and browser apps", rn10:"Roles and permissions, reports, two-step login", rn11:"Voice messages, polls, forums, stage rooms, push-to-talk", rn6:"Connect to IRC networks, with profile pictures on IRC", rn18:"Commands; cards and buttons for bots; Python and JavaScript libraries", rn19:"IRC operator panel (/oper)", rn12:"Home page, inbox, events, radio", rn13:"Games: tavla, chess, okey and four mini games; ratings, league, replays", rn14:"Game API and JS SDK", rn15:"End-to-end encrypted private messages: files too, forward secrecy, safety numbers, encrypted history backup", rn16:"Simulcast: video quality that follows the connection (from desktop and browser)", rn17:"Game alerts, server logo and banner, a new admin panel",
+  r_next:"Next", r_next_p:"COMING SOON", rx1:"Video calls", rx2:"Screen sharing", rx3:"Windows and macOS", rx4:"iOS", rx6:"Google Play", rx7:"Four-player okey and 101 tournaments", rx8:"Community games inside the app", rx9:"Passkey login without typing a username", rx10:"Client certificates and SASL EXTERNAL on IRC", rx11:"Sound when sharing the screen on Android", rx12:"Bulk delete in channels", rx13:"Yakındakiler: messaging nearby phones without internet", rx14:"Güvendeyim safety check", rx15:"Telsiz channels (push-to-talk)", rx16:"Folders in the server list", rl5:"F-Droid", rl5s:"A Google-free, fully free Android version", rl6:"English interface", rl6s:"The app and the admin dashboard", rx5:"Voice on restricted networks (TURN)",
+  r_later:"Planned", r_later_p:"PLANNED", rl1:"Encrypted files, images and voice messages", rl1s:"In private chats, like text", rl2:"Forward secrecy and safety numbers", rl2s:"Verify keys by comparing them", rl4:"Simulcast from Android", rl4s:"Layered video from phones too", rl3:"Community games inside the desktop app", gm3_l7:"Card games: pişti (one-on-one or in partnerships), batak with bidding or spades as trump, 20-hand King; rules on the server, computer players fill the table", gm3_l8:"Tournaments: single elimination, round robin and Swiss, with four-player okey and 101 tables too; tables open by themselves, the winner gets a prize role", gm3_l9:"Invite someone to a game from their profile card; spectators chat among themselves, players can see it if they want", cf11b:"Server discovery", cf11s:"Public servers in one list; owners join from the dashboard", cf12b:"Auto-moderation", cf12s:"Profanity, ads, spam bursts; optional, off by default", cf13b:"Role rewards and welcome", cf14b:"Yakındakiler and Güvendeyim", cf14s:"Messaging through nearby phones when there is no internet; one tap to say you are safe", cf15b:"Telsiz channels", cf15s:"Push-to-talk; one person speaks at a time, everyone hears", cf13s:"Roles for messages, game rating, membership or voice time; a step-by-step welcome for newcomers", g10h:"Disappearing messages", g10p:"From 5 minutes to 1 week, in private chats and channels; when time is up the message and its files are deleted from the server too.", g11h:"Sign in with a passkey", g11p:"In the web app, the dashboard and on Android: passwordless login, or a passkey instead of the two-step code.", g12h:"Retention", g12p:"The server owner chooses how long messages are kept: forever, 30 days, 90 days or 1 year, also per channel.", rn20:"Pişti, batak, King, 101 okey, dama and tournaments", rn21:"Server discovery, auto-moderation, role rewards", rn22:"Bot store, community catalog, Lua scripts", rn23:"Disappearing messages, passkeys, message retention", rn24:"One-click updates on the desktop", r_changelog:"All releases and changes", foot_changelog:"Changelog", foot_servers:"Server list", foot_license:"License · AGPL-3.0", cm_servers:"Browse public servers", rl3s:"Inside the app on Android; in the browser on desktop",
+  d_label:"Download", d_title:"Get the app, connect to a server.", d_lede:"Open the app and use \"Add server\" to connect to a Magnup server: your own, a friend's, or the official one.",
+  d_linux:"Ubuntu, Debian, Linux Mint, Pop!_OS · 64-bit", d_desk:"Nothing to install: open it in Chrome, Firefox, Edge or Safari. On Windows and macOS, use this for now.", d_web_h:"Browser", d_web_b:"Open app.magnup.com", d_web_note:"Every Magnup server also serves the web app at its own address.", d_mob:"Android 8 or later. Notifications arrive without content; the phone fetches the message from the server itself.", d_mob_note:"Coming to Google Play soon. To install the APK your phone will ask for permission to install unknown apps.",
+  q_label:"Questions", q_title:"Frequently asked questions",
+  q1:"What is Magnup, and who is it for?", a1:"Magnup is a platform for communities to run their own communication network: an open protocol, a server you set up yourself, and an app. For friend groups, gaming communities, open-source projects, school clubs and small teams.",
+  q2:"Why run my own server?", a2:"Your conversations live on your server, not another company's. You set the rules, who joins and how long data is kept; a service shutting down or changing its terms can't affect your community.",
+  q3:"Are messages end-to-end encrypted?", a3:"Private messages, yes: when both people turn encryption on, text, files, images and voice messages are encrypted on your device and the server cannot read them. Every message uses a new key (forward secrecy), and you can verify each other with a 60-digit safety number. On a new device your recovery passphrase opens your encrypted history backup. Channel messages are not end-to-end encrypted; connections are always encrypted (TLS 1.3, voice and video DTLS-SRTP). Details are on the encryption page.",
+  q9:"Can anyone cheat in the games?", a9:"No. The server is the referee: it rolls the dice, deals the okey tiles and checks every move against the rules. The app only draws the board; it can't see anyone else's hand or send an illegal move.",
+  q10:"Can I add my own game?", a10:"Yes. With the Game API you write a game bot (the referee) and a web page (the board); the JS SDK and a working sample game are ready. To go live on a server, that server's admin has to approve it.",
+  q4:"Is the protocol open? Can I write my own client or bot?", a4:"Yes. The magnup/1 spec is public and covers connection, sessions, channels, messages, files and voice room signalling in detail. A WebSocket and JSON are all you need.",
+  q5:"What do I need to run a server?", a5:"A small virtual server with Debian 12/13 or Ubuntu 22.04/24.04 (2 GB RAM is plenty) and a domain name. One A record in DNS is all you set up yourself; certificate, firewall and backups come with the install.",
+  q6:"Do I need to set up a mail server?", a6:"No. Magnup can sign and send verification codes itself; you can use Postfix or a service like Brevo, or run without e-mail and approve accounts in the panel.",
+  q7:"Does it cost anything?", a7:"Magnup is free right now, both the app and the server. With your own server you only pay your hosting provider.",
+  q8:"How does it relate to IRC?", a8:"Magnup runs on its own protocol; the app can also connect to classic IRC networks, so you can use Magnup servers without leaving your IRC communities.",
+  fin_t:"Let your community meet here.", fin_p:"Set up a server, invite a few friends. The rest follows.",
+  back:"Home", foot_p:"An open protocol, your own server and a modern app, for communities.", foot_prod:"Product", foot_dev:"Developers", foot_spec:"Protocol spec", foot_script:"Install script", foot_legal:"Legal", foot_privacy:"Privacy", foot_game:"Game API", dl_all:"Downloads", foot_legal2:"Legal and security", foot_e2ee:"End-to-end encryption",
+});
+</script>
+</body>
+</html>

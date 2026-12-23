@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dört Taş</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b1020; --panel: #151c33; --text: #e8ecf8; --muted: #8d97b5; --a: #ff6b4a; --b: #f5c542; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
+  #status { font-weight: 700; min-height: 1.4em; }
+  #status.me { color: var(--a); }
+  #board { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 12px; background: #2346a8; border-radius: 14px;
+           width: min(92vw, 520px); box-shadow: 0 10px 30px #0008; }
+  .cell { aspect-ratio: 1; border-radius: 50%; background: var(--bg); border: 0; padding: 0; cursor: pointer; transition: transform .1s; }
+  .cell:hover { transform: scale(1.05); }
+  .cell.s0 { background: var(--a); }
+  .cell.s1 { background: var(--b); }
+  .cell.last { outline: 3px solid #fff8; }
+  .cell.win { outline: 4px solid #fff; }
+  #players { display: flex; gap: 10px; color: var(--muted); }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+  #toast { position: fixed; bottom: 20px; background: var(--panel); padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .2s; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div id="players"></div>
+  <div id="status">Bağlanıyor…</div>
+  <div id="board"></div>
+  <div id="toast"></div>
+
+<script>
+  // SDK'yı Magnup sunucusundan yükle (ya da magnup-oyun.js'i kendi sitenize kopyalayın).
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const server = hash.get("server") || "https://chat.magnup.com";
+  const s = document.createElement("script");
+  s.src = server.replace(/\/$/, "") + "/sdk/magnup-oyun.js";
+  s.onload = start;
+  s.onerror = () => (document.getElementById("status").textContent = "SDK yüklenemedi");
+  document.head.appendChild(s);
+
+  const $ = (id) => document.getElementById(id);
+  function toast(text) {
+    $("toast").textContent = text;
+    $("toast").classList.add("show");
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => $("toast").classList.remove("show"), 2200);
+  }
+
+  async function start() {
+    let game;
+    try {
+      game = await MagnupOyun.baglan();
+    } catch (e) {
+      $("status").textContent = e.message;
+      return;
+    }
+    game.on("red", toast);
+    game.on("masa", (t) => draw(game, t));
+  }
+
+  function draw(game, t) {
+    const v = t.game || {};
+    const seats = t.seats || [];
+    $("players").innerHTML = seats
+      .map((n, i) => `<span><span class="dot" style="background:var(--${i ? "b" : "a"})"></span>${n ?? "Boş"}${t.you === i ? " (sen)" : ""}</span>`)
+      .join("");
+
+    const me = game.koltuk();
+    let status;
+    if (t.status === "waiting") status = "Oyuncular bekleniyor…";
+    else if (t.status === "done") status = t.outcome?.draw ? "Berabere" : t.outcome?.winners?.includes(me) ? "Kazandın!" : (t.outcome?.reason || "Oyun bitti");
+    else status = game.siraBende() ? "Sıra sende" : me === null ? "İzliyorsun" : "Rakip düşünüyor…";
+    $("status").textContent = status;
+    $("status").classList.toggle("me", game.siraBende());
+
+    const board = v.board || Array.from({ length: 6 }, () => Array(7).fill(null));
+    const win = new Set((v.win || []).map(([r, c]) => r + "," + c));
+    const last = v.last ? v.last.join(",") : "";
+    $("board").innerHTML = "";
+    board.forEach((row, r) =>
+      row.forEach((x, c) => {
+        const b = document.createElement("button");
+        b.className = "cell" + (x === null ? "" : " s" + x) + (last === r + "," + c ? " last" : "") + (win.has(r + "," + c) ? " win" : "");
+        b.ariaLabel = `Sütun ${c + 1}`;
+        b.onclick = () => {
+          if (!game.siraBende()) return toast("Sıra sende değil");
+          game.hamle({ col: c }).catch((e) => toast(e.message));
+        };
+        $("board").appendChild(b);
+      })
+    );
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Places i18n-check.py does not flag in Dart code (docs/COK-DIL.md §9).
+# A line with a path skips the whole file; "path | text" skips literals containing text.
+# Prefer an `i18n-ignore` comment next to the literal; use this file only when that is not possible.
+
+# Bilingual on purpose.
+app/lib/main.dart | Magnec ve Ümit Altun / Magnec and Ümit Altun

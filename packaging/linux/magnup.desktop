@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Magnup
+GenericName=Sohbet
+Comment=Yazılı, sesli ve görüntülü sohbet; IRC sunucularına bağlanır
+Exec=magnup
+Icon=magnup
+Terminal=false
+Categories=Network;Chat;InstantMessaging;IRCClient;
+Keywords=irc;chat;sohbet;mesaj;
+StartupWMClass=com.magnup.magnup

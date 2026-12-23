@@ -1,0 +1,8 @@
+# Flutter gen-l10n (docs/COK-DIL.md). English is the source language; every other
+# language translates app_en.arb. Generated Dart files are not committed (`flutter pub get`
+# and every build regenerate them).
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

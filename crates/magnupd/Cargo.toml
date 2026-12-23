@@ -1,0 +1,64 @@
+[package]
+name = "magnupd"
+description = "Magnup server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "magnupd"
+path = "src/main.rs"
+
+[lib]
+name = "magnupd"
+path = "src/lib.rs"
+
+[dependencies]
+magnup-proto = { path = "../magnup-proto" }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+argon2 = "0.5"
+sha2 = "0.10"
+rand = "0.9"
+base64 = { workspace = true }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "builder", "dkim"] }
+rsa = { version = "0.9", features = ["pem", "getrandom"] }
+hickory-resolver = { version = "0.25", default-features = false, features = ["tokio", "system-config"] }
+rustls-acme = { version = "0.14", default-features = false, features = ["ring", "axum", "tls12", "webpki-roots"] }
+axum-server = "0.7"
+str0m = "0.11"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+clap = { version = "4", features = ["derive"] }
+toml = "0.9"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+percent-encoding = "2"
+hmac = "0.12"
+sha1 = "0.10"
+md-5 = "0.10"
+crc32fast = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+p256 = { version = "0.13", features = ["ecdh"] }
+hkdf = "0.12"
+aes-gcm = "0.10"
+webauthn-rs = { version = "0.6", default-features = false, features = ["conditional-ui"] }
+url = "2"
+# Lua scripts (karar 0048 §F): Lua 5.4 built from source, sandboxed in scripts.rs. MIT.
+mlua = { version = "0.12", features = ["lua54", "vendored"] }
+# RSS/Atom feeds for the store's feed bot. MIT.
+quick-xml = "0.41"
+
+[package.metadata.cargo-machete]
+# md-5's library is called md5 (TURN credentials, turn.rs).
+ignored = ["md-5"]
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+tempfile = "3"
+# The voice benchmark opens a TCP media connection with a small receive buffer.
+socket2 = "0.6"

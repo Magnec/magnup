@@ -1,0 +1,121 @@
+<style>
+article.prose:has(#sv-grid){max-width:none;width:100%}
+.sv-bar{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 18px}
+.sv-bar input,.sv-bar select{background:var(--panel,#0e1424);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:15px}
+.sv-bar input{flex:1 1 240px;min-width:0}
+.sv-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
+.sv-chip{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13.5px;color:var(--muted);background:none;cursor:pointer;font:inherit}
+.sv-chip.on{color:var(--text);border-color:var(--accent2);background:var(--violet-soft)}
+.sv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.sv-card{border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;background:rgba(255,255,255,.02)}
+.sv-banner{height:84px;background:linear-gradient(135deg,#2a2f6b,#16203d) center/cover no-repeat}
+.sv-body{padding:0 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1}
+.sv-head{display:flex;align-items:flex-end;gap:12px;margin-top:-26px}
+.sv-icon{width:56px;height:56px;border-radius:14px;border:3px solid var(--bg,#070B16);background:#1b2340 center/cover no-repeat;flex:none;display:grid;place-items:center;font-weight:700;font-size:22px;color:#fff}
+.sv-head>div:last-child{padding-top:32px;min-width:0}
+.sv-name{font-weight:650;font-size:16.5px;line-height:1.25;margin:0;overflow-wrap:anywhere}
+.sv-host{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.sv-desc{color:var(--text2);font-size:14.5px;line-height:1.5;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.sv-meta{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--muted);font-size:13px;margin-top:auto}
+.sv-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3ccf7a;margin-right:5px;vertical-align:1px}
+.sv-feat{font-size:12px;color:#f5c451;border:1px solid rgba(245,196,81,.4);border-radius:999px;padding:1px 8px}
+.sv-card .btn{align-self:flex-start;margin-top:6px}
+.sv-empty{color:var(--muted);padding:30px 0}
+.sv-more{margin:22px auto 0;display:block}
+</style>
+
+<div class="sv-bar">
+  <input id="sv-q" type="search" autocomplete="off" aria-label="Ara">
+  <select id="sv-lang" aria-label="Dil"></select>
+  <select id="sv-sort" aria-label="Sıralama"></select>
+</div>
+<div class="sv-chips" id="sv-cats"></div>
+<div class="sv-grid" id="sv-grid" aria-live="polite"></div>
+<button class="btn sv-more hidden" id="sv-more" type="button"></button>
+<p class="meta" id="sv-note" style="margin-top:28px"></p>
+
+<script>
+(function () {
+  const API = "https://chat.magnup.com/api/directory";
+  const T = {
+    tr: {search: "Sunucu ara…", lang: "Bütün diller", sort: {"": "Önerilen", members: "En kalabalık", new: "En yeni"}, all: "Hepsi",
+         members: "üye", online: "çevrimiçi", open: "Sunucuyu aç", closed: "Kayıt kapalı", invite: "Davetle", featured: "Öne çıkan",
+         empty: "Bu aramaya uyan sunucu yok.", error: "Liste şu an okunamadı. Biraz sonra yeniden dene.", loading: "Yükleniyor…", more: "Daha fazla göster",
+         note: "Liste canlı olarak chat.magnup.com dizininden okunur. Sunucu sahipleri yönetim panelindeki Keşif sayfasından listeye katılır. Uygunsuz bir sunucuyu uygulamadaki Sunucu keşfet ekranından şikâyet edebilirsin."},
+    en: {search: "Search servers…", lang: "All languages", sort: {"": "Recommended", members: "Most members", new: "Newest"}, all: "All",
+         members: "members", online: "online", open: "Open server", closed: "Registration closed", invite: "Invite only", featured: "Featured",
+         empty: "No server matches this search.", error: "The list cannot be read right now. Try again in a moment.", loading: "Loading…", more: "Show more",
+         note: "The list is read live from the chat.magnup.com directory. Server owners join it from the Discovery page of their admin dashboard. You can report an unsuitable server from the Discover servers screen in the app."},
+  };
+  const CAT_EN = {genel: "General chat", oyun: "Gaming", teknoloji: "Technology and software", muzik: "Music", egitim: "Education", bilim: "Science",
+    sanat: "Art and design", film: "Film and TV", kitap: "Books and literature", anime: "Anime and comics", spor: "Sports", yerel: "City and region",
+    topluluk: "Associations and communities", diger: "Other"};
+  const LANG_EN = {tr: "Turkish", en: "English", de: "German", az: "Azerbaijani", ku: "Kurdish", ar: "Arabic", ru: "Russian", fr: "French", es: "Spanish", nl: "Dutch"};
+  const $ = id => document.getElementById(id);
+  const st = {q: "", category: "", lang: "", sort: "", page: 1, servers: [], total: 0, cats: [], langs: [], error: false, loading: true};
+  const L = () => (document.documentElement.lang === "en" ? "en" : "tr");
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  // Goes into a CSS url('…') inside a style attribute: no quotes, brackets, backslashes or spaces.
+  const safeUrl = u => (typeof u === "string" && /^https:\/\/[^\s'"()\\<>]+$/.test(u) ? u : "");
+  const nf = n => Number(n || 0).toLocaleString(L() === "en" ? "en-US" : "tr-TR");
+
+  async function load(more) {
+    st.loading = true; st.error = false; render();
+    const p = new URLSearchParams({per: "24", page: String(st.page)});
+    for (const k of ["q", "category", "lang", "sort"]) if (st[k]) p.set(k, st[k]);
+    try {
+      const r = await fetch(API + "?" + p, {headers: {accept: "application/json"}});
+      if (!r.ok) throw new Error(r.status);
+      const v = await r.json();
+      st.servers = more ? st.servers.concat(v.servers || []) : (v.servers || []);
+      st.total = v.total || 0; st.cats = v.categories || []; st.langs = v.languages || [];
+    } catch (_) { st.error = true; if (!more) st.servers = []; }
+    st.loading = false; render();
+  }
+
+  function card(s) {
+    const t = T[L()];
+    const icon = safeUrl(s.icon), banner = safeUrl(s.banner);
+    const initial = esc((s.name || s.host || "?").trim().charAt(0).toUpperCase());
+    const color = /^#[0-9a-fA-F]{6}$/.test(s.color || "") ? s.color : "";
+    const cat = L() === "en" ? (CAT_EN[s.category] || s.category_name) : s.category_name;
+    const reg = s.registration === "closed" ? t.closed : s.registration === "invite" ? t.invite : "";
+    return `<article class="sv-card">
+      <div class="sv-banner" style="${banner ? `background-image:url('${esc(banner)}')` : color ? `background:${color}` : ""}"></div>
+      <div class="sv-body">
+        <div class="sv-head"><div class="sv-icon" style="${icon ? `background-image:url('${esc(icon)}')` : color ? `background:${color}` : ""}">${icon ? "" : initial}</div>
+          <div><p class="sv-name">${esc(s.name || s.host)}</p><div class="sv-host">${esc(s.host)}</div></div></div>
+        ${s.featured ? `<span class="sv-feat" style="align-self:flex-start">★ ${t.featured}</span>` : ""}
+        ${s.description ? `<p class="sv-desc">${esc(s.description)}</p>` : ""}
+        <div class="sv-meta"><span><span class="sv-dot"></span>${nf(s.online)} ${t.online}</span><span>${nf(s.members)} ${t.members}</span><span>${esc(cat)}</span>${reg ? `<span>${reg}</span>` : ""}</div>
+        <a class="btn" href="https://${encodeURIComponent(s.host).replace(/%3A/gi, ":")}/" rel="noopener">${t.open}</a>
+      </div></article>`;
+  }
+
+  function render() {
+    const l = L(), t = T[l];
+    $("sv-q").placeholder = t.search;
+    $("sv-lang").innerHTML = `<option value="">${t.lang}</option>` + st.langs.map(x => `<option value="${esc(x.key)}"${x.key === st.lang ? " selected" : ""}>${esc(l === "en" ? (LANG_EN[x.key] || x.name) : x.name)}</option>`).join("");
+    $("sv-sort").innerHTML = Object.entries(t.sort).map(([k, n]) => `<option value="${k}"${k === st.sort ? " selected" : ""}>${n}</option>`).join("");
+    const cats = st.cats.filter(c => c.count > 0 || c.key === st.category);
+    $("sv-cats").innerHTML = [`<button type="button" class="sv-chip${st.category ? "" : " on"}" data-cat="">${t.all}</button>`]
+      .concat(cats.map(c => `<button type="button" class="sv-chip${c.key === st.category ? " on" : ""}" data-cat="${esc(c.key)}">${esc(l === "en" ? (CAT_EN[c.key] || c.name) : c.name)} · ${nf(c.count)}</button>`)).join("");
+    $("sv-grid").innerHTML = st.servers.length ? st.servers.map(card).join("")
+      : `<div class="sv-empty">${st.loading ? t.loading : st.error ? t.error : t.empty}</div>`;
+    const more = $("sv-more");
+    more.textContent = st.loading && st.servers.length ? t.loading : t.more;
+    more.classList.toggle("hidden", !(st.servers.length < st.total));
+    $("sv-note").textContent = t.note;
+  }
+
+  let timer = 0;
+  $("sv-q").addEventListener("input", e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value.trim(); st.page = 1; load(false); }, 300); });
+  $("sv-lang").addEventListener("change", e => { st.lang = e.target.value; st.page = 1; load(false); });
+  $("sv-sort").addEventListener("change", e => { st.sort = e.target.value; st.page = 1; load(false); });
+  $("sv-cats").addEventListener("click", e => { const b = e.target.closest("[data-cat]"); if (!b) return; st.category = b.dataset.cat; st.page = 1; load(false); });
+  $("sv-more").addEventListener("click", () => { st.page += 1; load(true); });
+  // The site's language switch changes <html lang>: draw the texts again.
+  new MutationObserver(render).observe(document.documentElement, {attributes: true, attributeFilter: ["lang"]});
+  load(false);
+})();
+</script>

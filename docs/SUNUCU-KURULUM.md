@@ -1,0 +1,116 @@
+# Magnup sunucusu kurulumu
+
+Karar: [0035](kararlar/0035-tak-calistir-kurulum-ve-web-panel.md). Kurulum tek komut; geri kalan her şey tarayıcıda yapılır.
+
+## Yeni kurulum
+Debian 12/13 ya da Ubuntu 22.04/24.04 (amd64) çalışan bir sunucuda root olarak:
+
+```bash
+curl -fsSL https://magnup.com/install | sh
+```
+
+Betik programı indirir, servisi ve gece yedeğini kurar, güvenlik duvarını açar (TCP 22, 80, 443; ses ve görüntü için UDP/TCP 50000; TURN için UDP/TCP 3478). Sonunda ekrana şöyle bir adres yazar:
+
+```
+http://SUNUCU_IP/setup#ANAHTAR
+```
+
+Bu adresi tarayıcıda açın. Kurulum ekranındaki adımlar:
+
+1. **Sunucu adı**
+2. **Alan adı:** Ekran eklenecek A kaydını gösterir ve kaydın gelip gelmediğini kontrol eder. Sertifika otomatik alınır, sunucu kendini HTTPS'e geçirir.
+3. **Yönetici hesabı:** Sunucunun sahibi olur. E-posta doğrulaması istenmez.
+4. **E-posta:** Bu sunucudan doğrudan / Postfix / harici servis / şimdilik e-postasız. 25 portunun açık olup olmadığını ekran kendisi gösterir.
+5. **Kayıt kuralı** (davetle, açık, kapalı) ve yeni gelenlerin gireceği kanallar.
+
+Adresteki anahtar tek kullanımlıktır; adresi sizden önce açan biri sunucuyu ele geçiremez. Kaybederseniz sunucuda `cat /var/lib/magnupd/setup-token` gösterir.
+
+Sunucu firmanızın panelinde ayrı bir güvenlik duvarı varsa orada da TCP 22, 80, 443 ile UDP ve TCP 50000 ve 3478 açık olmalı.
+
+## Yönetim paneli
+`https://ALAN_ADINIZ/dashboard`: sunucu sahibi ya da yöneticilerin kendi hesaplarıyla girdiği sayfa. Bölümler:
+- **Genel bakış:** kullanıcı, kanal ve mesaj sayıları, durum
+- **Kullanıcılar:** rol verme (sahip/yönetici/üye), e-postası doğrulanmamış hesabı onaylama, silme
+- **Davetler:** davet kodu oluşturma; paylaşılacak hazır mesaj
+- **Kanallar:** listeleme, silme (1.1'den itibaren silinen kanalın sunucuda hiçbir izi kalmaz; denetim kaydında yalnızca kimin sildiği yazar)
+- **E-posta:** yöntem seçimi, gerekli DNS kayıtları (SPF, DKIM, DMARC, ters DNS) ve canlı kontrolleri, deneme e-postası
+- **Roller:** özel roller, ayrıntılı izinler, sıralama; kullanıcılara rol verme
+- **Şikâyetler, Denetim kaydı, Güvenlik:** gelen şikâyetler, yöneticilerin yaptığı her işlem, doğrulama seviyesi, kurallar, yöneticilere iki adımlı giriş zorunluluğu
+- **Ayarlar:** ad, kayıt kuralı, **e-posta doğrulaması (açık/kapalı, 1.1)**, **yeni üyelerin gireceği kanallar**, alan adları, web istemcisine izin verilen adresler, telefon bildirimleri ağ geçidi. E-posta doğrulaması kapalıyken kayıt olan kişi kod beklemeden girer; aynı iki ayar uygulamada Sunucu ayarları → Güvenlik'te de var.
+
+## Resmi sunucuyu tek komutla güncellemek
+
+İndirilen paketlerin (`magnup_server-…`, `magnup_site-…`, `magnup_client-…-android…`, `magnup_client-….deb`; 1.5 ve öncesinin eski adları da tanınır) bulunduğu klasörde, kendi bilgisayarında:
+
+```bash
+./magnup-update.sh              # ilk seferde sunucu adresini sorar ve hatırlar
+./magnup-update.sh --dry-run    # ne yapacağını gösterir, hiçbir şey değiştirmez
+```
+
+Sırayla: masaüstü uygulamasını kurar → Android paketlerini senin anahtarınla imzalar → imzalı APK'ları site paketine koyar → sunucuda veritabanını yedekler (son 5 yedek kalır), sunucuyu ve siteyi kurar, geçici dosyaları siler → `https://chat…/api/info` ile sürümü doğrular → indirilen paketleri siler. İmzalı AAB ve APK'lar `~/Magnup-releases/SÜRÜM/` içinde kalır (eski `~/Magnup-yayin` klasörü varsa orası kullanılır). Seçenekler: `--help` (`--server`, `--port`, `--skip-deb`, `--skip-android`, `--skip-site`, `--keep`, `--yes`, `--dry-run`; 4.1'in Türkçe seçenek adları bir sürüm daha uyarıyla çalışır). Betik paketleri bu klasörde, kendi klasöründe ve İndirilenler klasöründe arar (`xdg-user-dir DOWNLOAD`; yoksa `~/Downloads`, `~/İndirilenler`).
+
+## Web istemcisi ve telefonlar (1.0)
+- Sunucu web uygulamasını kendi adresinde sunar: `https://ALAN_ADINIZ/` tarayıcıda açılınca uygulama gelir, sunucu kendiliğinden eklenir. Davet bağlantıları (`/invite/KOD`) doğrudan kayıt ekranını açar. Yönetim paneli `/dashboard`'de kalır.
+- app.magnup.com'daki web uygulaması da varsayılan olarak bağlanabilir; panelde **Ayarlar → Web istemcisi** listesinden değiştirilir.
+- Android telefonlara bildirim: içeriksiz uyandırma, Google servisli telefonlar için `https://push.magnup.com` üzerinden (panelde **Ayarlar → Telefon bildirimleri**). Boş bırakılırsa yalnızca UnifiedPush kullanan telefonlar bildirim alır. Ayrıntı: [ANDROID.md](ANDROID.md).
+
+## E-posta yöntemleri
+| Yöntem | Ne zaman |
+|---|---|
+| Bu sunucudan | 25 portu açıksa. Ek kurulum yok; magnupd postayı imzalayıp alıcının sunucusuna kendisi teslim eder. |
+| Postfix | 25 portu açıksa, kuyruk/yeniden deneme isteniyorsa. Panelden seçilince Postfix otomatik kurulur. |
+| Harici servis | 25 portu kapalıysa (birçok bulut firması kapatır). Brevo, Zoho vb. bilgileri girilir. |
+| E-postasız | Kodlar sunucu kaydına yazılır, hesaplar panelden onaylanır. Ya da Ayarlar'dan e-posta doğrulaması kapatılır (1.1). |
+
+İlk iki yöntemde postaların spam'e düşmemesi için panelin gösterdiği DNS kayıtları eklenmelidir. Ters DNS alan adı panelinde değil, sunucu firmasının panelinde ayarlanır (Hetzner: Sunucu → Networking → IPv4 → Reverse DNS).
+
+## Güncelleme
+Aynı komutu yeniden çalıştırın; ayarlar ve veriler korunur:
+```bash
+curl -fsSL https://magnup.com/install | sh
+```
+Paketle de güncellenebilir: `tar xzf magnup_server-SÜRÜM-linux-amd64.tar.gz && cd magnup_server-SÜRÜM-linux-amd64 && ./install.sh`
+
+## Dosyalar
+| Yer | Ne |
+|---|---|
+| `/etc/magnupd/magnupd.toml` | Başlangıç ayarları (portlar). Diğer ayarlar veritabanında. |
+| `/var/lib/magnupd/magnupd.db` | Veritabanı |
+| `/usr/share/magnupd/web/` | Web istemcisi |
+| `/var/lib/magnupd/files/`, `avatars/` | Yüklenen dosyalar ve avatarlar |
+| `/var/lib/magnupd/acme/` | Sertifikalar |
+| `/var/lib/magnupd/dkim.pem` | E-posta imza anahtarı |
+| `/var/backups/magnupd/` | Gece yedekleri (14 gün) |
+
+## Komut satırı (isteğe bağlı)
+```bash
+journalctl -u magnupd -f        # canlı kayıt
+C="--config /etc/magnupd/magnupd.toml"
+runuser -u magnupd -- magnupd $C setup-url                  # kurulum / panel adresi
+runuser -u magnupd -- magnupd $C invite create --uses 5
+runuser -u magnupd -- magnupd $C user set-role ayse admin   # owner | admin | moderator | member
+runuser -u magnupd -- magnupd $C user reset-password ayse
+```
+
+## Yedekleri dışarı almak
+```bash
+rsync -a root@SUNUCU_IP:/var/backups/magnupd/ ~/magnup-yedek/db/
+rsync -a root@SUNUCU_IP:/var/lib/magnupd/files/ ~/magnup-yedek/files/
+```
+
+## Ters vekil arkasında (ör. aynı makinede başka siteler)
+`/etc/magnupd/magnupd.toml`:
+```toml
+data_dir = "/var/lib/magnupd"
+public_url = "https://chat.ornek.com"
+[http]
+listen = "127.0.0.1:8080"
+[tls]
+mode = "proxy"
+```
+**Kaynak kodu bağlantısı (AGPL-3.0, karar 0049):** sunucu, panelde ve uygulamalarda "Kaynak kodu"
+bağlantısı gösterir. Varsayılanı `https://github.com/Magnec/magnup`. `magnupd`'yi **değiştirip**
+çalıştırıyorsanız yapılandırmanın en üstüne kendi kaynağınızı yazmak zorundasınız:
+`source_url = "https://ornek.com/magnupd-kaynak"`.
+
+Caddy için örnek: `chat.ornek.com { reverse_proxy 127.0.0.1:8080 }`. Ses ve görüntü için 50000 (UDP ve TCP) ile TURN için 3478 (UDP ve TCP) portları yine doğrudan açık olmalı. Resmi sunucuda magnup.com sitesi bu şekilde çalışır (`site/`, karar 0036).

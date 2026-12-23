@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="call_channel_name">Gelen aramalar</string>
+    <string name="call_channel_desc">Uygulama kapalıyken ya da arkadayken gelen sesli ve görüntülü aramalar</string>
+    <string name="call_voice">Sesli arama</string>
+    <string name="call_video">Görüntülü arama</string>
+    <string name="call_answer">Yanıtla</string>
+    <string name="call_decline">Reddet</string>
+    <string name="service_channel_name">Bağlantı</string>
+    <string name="service_channel_desc">Magnup arka planda bağlıyken görünen sessiz bildirim</string>
+    <string name="ptt_stop">Durdur</string>
+</resources>

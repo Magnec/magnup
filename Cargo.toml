@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/magnup-irc",
+    "crates/magnup-core",
+    "crates/magnup-cli",
+    "crates/magnup-ffi",
+    "crates/magnup-proto",
+    "crates/magnupd",
+    "crates/magnup-push",
+]
+
+[workspace.package]
+version = "4.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/magnup/magnup"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
+base64 = "0.22"
+encoding_rs = "0.8"
+thiserror = "2"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Password hashing is deliberately slow; keep it fast enough in debug builds and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+# Smaller server binary (karar 0053 Ek 2; numbers and reasons in docs/PERFORMANS.md §8):
+# fat LTO and one codegen unit (magnupd 36.9 → 31.1 MB stripped, the -j1 build is not
+# slower), symbols stripped (the 3.x package was already stripped; panic messages keep
+# their file:line). Panics still unwind: scripts and tasks catch them.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

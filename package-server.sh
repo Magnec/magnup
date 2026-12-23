@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Builds the server package:  ./package-server.sh  →  magnup_server-VERSION-linux-amd64.tar.gz
+#
+# The package holds magnupd, install.sh (= packaging/server/install.sh) and web/ (the web
+# client). The magnup.com website is a separate package: ./package-site.sh
+set -euo pipefail
+cd "$(dirname "$0")"
+VER="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+cargo build --release -p magnupd
+OUT="magnup_server-$VER-linux-amd64"
+rm -rf "target/$OUT" && mkdir -p "target/$OUT"
+cp target/release/magnupd "target/$OUT/"
+# Already stripped by the release profile (Cargo.toml); kept for builds with other profiles.
+strip "target/$OUT/magnupd" || true
+# Web client: every server serves it at its own address (decision 0039).
+# Flutter: FLUTTER_BIN, otherwise the one on PATH. /tmp/flutter-sdk is used only if it is
+# ours and nobody else can write to it (someone could put a fake flutter into a shared /tmp).
+FL="${FLUTTER_BIN:-}"
+if [[ -z "$FL" && -d /tmp/flutter-sdk/bin && -O /tmp/flutter-sdk && -O /tmp/flutter-sdk/bin ]] \
+   && [[ -z "$(find /tmp/flutter-sdk /tmp/flutter-sdk/bin -maxdepth 0 -perm /022)" ]]; then
+  FL=/tmp/flutter-sdk/bin
+fi
+( cd app && PATH="${FL:+$FL:}$PATH" flutter build web --release --no-wasm-dry-run >/dev/null )
+cp -r app/build/web "target/$OUT/web"
+tar -C app/build -czf "target/magnupd-web-$VER.tar.gz" web
+cp packaging/server/install.sh "target/$OUT/install.sh"
+chmod +x "target/$OUT/install.sh"
+tar -C target -czf "$OUT.tar.gz" "$OUT"
+sha256sum "$OUT.tar.gz" > "$OUT.tar.gz.sha256"
+tools/sign-release.sh "$OUT.tar.gz"   # if MAGNUP_SIGN_KEY is set (docs/SURUM-IMZA.md)
+echo "$OUT.tar.gz"

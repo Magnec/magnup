@@ -1,0 +1,132 @@
+name: magnup
+description: "Magnup: yazılı, sesli ve görüntülü sohbet."
+publish_to: "none"
+version: 4.1.0+30
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  ffi: ^2.1.0
+  path_provider: ^2.1.0
+  flutter_secure_storage: ^11.0.0
+  flutter_local_notifications: ^23.2.0
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_linux: ^1.2.1
+  # Karar 0058: the Windows app (mpv for videos and voice messages).
+  media_kit_libs_windows_video: ^1.0.11
+  url_launcher: ^6.3.3
+  dbus: ^0.8.1
+  file_selector: ^1.1.0
+  flutter_svg: ^2.6.0
+  flutter_webrtc: ^1.8.0
+  scrollable_positioned_list: ^0.3.8
+  qr_flutter: ^4.1.0
+  record: ^7.2.0
+  web: ^1.1.2
+  firebase_core: ^5.3.0
+  firebase_messaging: ^17.2.0
+  media_kit_libs_android_video: ^1.3.8
+  unifiedpush_android: ^3.5.1
+  unifiedpush_platform_interface: ^4.1.0
+  cryptography: ^2.9.0
+  # Karar 0050 §E: game pages inside the app; Android WebView and WebKitGTK on Linux.
+  webview_all: ^1.5.5
+  # Karar 0048 §G: QR safety numbers on Android (camera), passkeys on Android
+  # (Credential Manager). The web app uses the browser's WebAuthn directly.
+  mobile_scanner: ^7.1.0
+  passkeys_android: ^2.15.0
+  passkeys_platform_interface: ^2.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # Karar 0058: the Microsoft Store package (`dart run msix:create`, see msix_config).
+  msix: ^3.18.0
+
+flutter:
+  uses-material-design: true
+  # gen-l10n: lib/l10n/*.arb -> AppLocalizations (l10n.yaml)
+  generate: true
+  assets:
+    - assets/sounds/
+    - assets/brand/
+    - assets/chess/
+    - assets/fonts/Manrope-OFL.txt
+    - assets/fonts/Inter-OFL.txt
+    - assets/fonts/JetBrainsMono-OFL.txt
+    - assets/fonts/MagnupGlyphs-LICENSE.txt
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope-400.ttf
+          weight: 400
+        - asset: assets/fonts/Manrope-500.ttf
+          weight: 500
+        - asset: assets/fonts/Manrope-600.ttf
+          weight: 600
+        - asset: assets/fonts/Manrope-700.ttf
+          weight: 700
+        - asset: assets/fonts/Manrope-800.ttf
+          weight: 800
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-400.ttf
+          weight: 400
+        - asset: assets/fonts/Inter-500.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-600.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-700.ttf
+          weight: 700
+        - asset: assets/fonts/Inter-800.ttf
+          weight: 800
+    - family: MagnupGlyphs
+      fonts:
+        - asset: assets/fonts/MagnupGlyphs.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-400.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-700.ttf
+          weight: 700
+
+# The Windows app's Microsoft Store package (karar 0058, docs/WINDOWS.md). Built in CI
+# (.github/workflows/windows.yml) after `flutter build windows`. The package identity
+# below is a placeholder: CI passes the values Partner Center gives (Product
+# identity: Package/Identity/Name, Package/Identity/Publisher,
+# Package/Properties/PublisherDisplayName) as --identity-name, --publisher and
+# --publisher-display-name. They are not secret. `store: true` makes an unsigned
+# package; the Store signs it.
+msix_config:
+  display_name: Magnup
+  publisher_display_name: Magnec
+  identity_name: Magnec.Magnup
+  publisher: CN=00000000-0000-0000-0000-000000000000
+  logo_path: assets/brand/ikon-1024.png
+  languages: tr-tr, en-us
+  # Microphone and camera for calls; private networks for servers on the LAN.
+  capabilities: internetClient, internetClientServer, privateNetworkClientServer, microphone, webcam
+  # magnup:// links from the push gateway's WNS toasts (PROTOCOL §37).
+  protocol_activation: magnup
+  # "Start with Windows" (Settings → Windows); off until the user turns it on.
+  # The id is read in app/windows/runner/winrt_bridge.cpp.
+  startup_task:
+    task_id: MagnupStartup
+    enabled: false
+  # Clicks on the app's own toasts (flutter_local_notifications); the CLSID is
+  # `windowsToastGuid` in lib/core/notifier.dart.
+  toast_activator:
+    clsid: 580af74f-37a4-475e-8bf7-2c095badc366
+    arguments: "-ToastActivated"
+    display_name: Magnup
+  store: true
+  build_windows: false
+  install_certificate: false
+

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Android side (notifications shown without the Flutter engine).
+     English is the source; translations in values-<lang>/strings.xml (docs/COK-DIL.md). -->
+<resources>
+    <string name="call_channel_name">Incoming calls</string>
+    <string name="call_channel_desc">Voice and video calls that arrive while the app is closed or in the background</string>
+    <string name="call_voice">Voice call</string>
+    <string name="call_video">Video call</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="service_channel_name">Connection</string>
+    <string name="service_channel_desc">Silent notification shown while Magnup stays connected in the background</string>
+    <string name="ptt_stop">Stop</string>
+</resources>
