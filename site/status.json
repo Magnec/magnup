@@ -1,0 +1,21 @@
+{
+  "_comment": "Incidents shown on /status (karar 0060). Newest first. date: YYYY-MM-DD; resolved: true/false. Entries older than 90 days are hidden.",
+  "incidents": [
+    {
+      "date": "2026-12-23",
+      "resolved": true,
+      "title_tr": "Bazı yeni üyelere doğrulama e-postası gitmiyordu",
+      "title_en": "Some new members did not receive the verification e-mail",
+      "body_tr": "Alıcı posta sunucusu ilk e-postayı geçici olarak geri çevirince kod e-postası kayboluyordu. 4.1.0 ile e-postalar yeniden deneniyor.",
+      "body_en": "When the receiving mail server temporarily turned the first e-mail away, the code e-mail was lost. Since 4.1.0 e-mails are retried."
+    },
+    {
+      "date": "2026-12-23",
+      "resolved": true,
+      "title_tr": "Aramalar cevaplanınca kapanıyordu",
+      "title_en": "Calls ended as soon as they were answered",
+      "body_tr": "4.0.0 sunucusunda bir zamanlayıcı hatası aramaların ve sesli odaların bağlanmasını engelliyordu. 4.0.1 ile düzeltildi.",
+      "body_en": "A timer bug in the 4.0.0 server kept calls and voice rooms from connecting. Fixed in 4.0.1."
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "_comment": "Official details shown on /imprint, /privacy and /terms (karar 0060). Empty fields show as [to be filled in] and package-site.sh warns about them. Do not put passwords or keys here: this file is published.",
+  "trade_name": "Magnec",
+  "legal_name": "",
+  "address": "",
+  "country": "Türkiye",
+  "mersis": "",
+  "tax_office": "",
+  "tax_number": "",
+  "trade_registry": "",
+  "kep": "",
+  "phone": "",
+  "email_general": "dev@magnup.com",
+  "email_privacy": "dev@magnup.com",
+  "email_security": "dev@magnup.com",
+  "email_press": "dev@magnup.com",
+  "email_abuse": "dev@magnup.com",
+  "hosting": "Hetzner Online GmbH, Almanya",
+  "hosting_en": "Hetzner Online GmbH, Germany",
+  "github": "https://github.com/Magnec/magnup",
+  "microsoft_store_url": "",
+  "updated": "2026-12-23"
+}

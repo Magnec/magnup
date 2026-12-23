@@ -10,9 +10,14 @@ BIN="target/magnup_server-$VER-linux-amd64/magnupd"
 [[ -f "$BIN" ]] || { echo "run ./package-server.sh first"; exit 1; }
 OUT="magnup_site-$VER"
 rm -rf "target/$OUT" && mkdir -p "target/$OUT/www/download"
-cp -r site/index.html site/style.css site/site.js site/img site/fonts site/mascot.svg "target/$OUT/www/"
+cp -r site/index.html site/style.css site/site.js site/img site/fonts site/mascot.svg site/brand site/status.json "target/$OUT/www/"
 # The /protocol, /game-api, /encryption, /bots, /en/bots, /lua, /en/lua, /changelog, /en/changelog, /servers, /en/servers, /license, /en/license pages; version and method count on the home page (decisions 0045, 0047)
-python3 site/build_doc.py "target/$OUT/www"
+# Since decision 0060 also /privacy, /terms, /imprint, /help, /self-hosting, /brand, /status, /blog (and /en/…), the RSS
+# feeds, the brand kit zip and sitemap.xml. Company details come from site/company.json.
+python3 site/build_doc.py "target/$OUT/www" | tee "target/$OUT.build.log"
+if grep -q "site/company.json: empty fields" "target/$OUT.build.log"; then
+  echo "    warning: site/company.json has empty fields; the legal pages show [to be filled in] for them"
+fi
 # Bot libraries: magnup.com/sdk/magnup.py and /sdk/magnup.js (decision 0047)
 mkdir -p "target/$OUT/www/sdk" && cp sdk/python/magnup.py sdk/js/magnup.js "target/$OUT/www/sdk/"
 # The one-line installer: curl -fsSL https://magnup.com/install | sh

@@ -24,6 +24,7 @@
     document.querySelectorAll("[data-t]").forEach(el => { const v = d[el.dataset.t]; if (v != null) el.textContent = v; });
     document.querySelectorAll("[data-th]").forEach(el => { const v = d[el.dataset.th]; if (v != null) el.innerHTML = v; });
     document.querySelectorAll("[data-lang]").forEach(b => { b.classList.toggle("on", b.dataset.lang === l); b.setAttribute("aria-pressed", String(b.dataset.lang === l)); });
+    document.querySelectorAll("[data-aria-en]").forEach(e => { if (!e.dataset.ariaTr) e.dataset.ariaTr = e.getAttribute("aria-label") || ""; e.setAttribute("aria-label", l === "en" ? e.dataset.ariaEn : e.dataset.ariaTr); });
     document.querySelectorAll("img[data-alt-en]").forEach(i => { if (!i.dataset.altTr) i.dataset.altTr = i.alt; i.alt = l === "en" ? i.dataset.altEn : i.dataset.altTr; });
     document.querySelectorAll("a[data-href-en]").forEach(a => { if (!a.dataset.hrefTr) a.dataset.hrefTr = a.getAttribute("href"); a.setAttribute("href", l === "en" ? a.dataset.hrefEn : a.dataset.hrefTr); });
     document.querySelectorAll(".tr-only").forEach(e => e.classList.toggle("hidden", l !== "tr"));
@@ -33,21 +34,25 @@
   }
 
   function initialLang() {
+    // A page written in one language (/en/privacy, a blog post) opens in that language.
+    const fixed = document.documentElement.dataset.pageLang;
+    if (fixed === "tr" || fixed === "en") return fixed;
     let saved = null;
     try { saved = localStorage.getItem("magnup.lang"); } catch (_) {}
     if (saved === "tr" || saved === "en") return saved;
     return (navigator.language || "tr").toLowerCase().startsWith("tr") ? "tr" : "en";
   }
 
-  // ---- pages inside index.html (/privacy)
-  function route() {
-    const home = document.getElementById("home"), policy = document.getElementById("policy");
-    if (!home || !policy) return;
-    const p = location.pathname.replace(/\/+$/, "");
-    const isPolicy = p === "/privacy";
-    home.classList.toggle("hidden", isPolicy);
-    policy.classList.toggle("hidden", !isPolicy);
-    if (isPolicy) window.scrollTo(0, 0);
+  // The TR/EN switch on a page that has a version in the other language goes to that version
+  // (data-alt-en / data-alt-tr on <html>, written by build_doc.py).
+  function switchTo(l) {
+    const alt = document.documentElement.dataset["alt" + (l === "en" ? "En" : "Tr")];
+    if (alt && l !== lang) {
+      try { localStorage.setItem("magnup.lang", l); } catch (_) {}
+      location.href = alt;
+      return;
+    }
+    apply(l);
   }
 
   // ---- downloads (/download/versions.json is written when the site package is built)
@@ -108,9 +113,8 @@
   function start() {
     if (started) return;
     started = true;
-    route();
     preferAndroid();
-    document.querySelectorAll("[data-lang]").forEach(b => b.addEventListener("click", () => apply(b.dataset.lang)));
+    document.querySelectorAll("[data-lang]").forEach(b => b.addEventListener("click", () => switchTo(b.dataset.lang)));
     document.addEventListener("click", e => {
       const c = e.target.closest("[data-copy]");
       if (!c) return;
@@ -141,6 +145,25 @@
       document.querySelectorAll(".reveal").forEach(el => io.observe(el));
     } else {
       document.querySelectorAll(".reveal").forEach(el => el.classList.add("in"));
+    }
+    // Tour gallery: a click shows the picture large; Escape, the close button or a click
+    // outside it closes it.
+    const lb = document.getElementById("lightbox");
+    if (lb) {
+      const img = lb.querySelector("img"), cap = lb.querySelector("p"), closeBtn = lb.querySelector(".lb-close");
+      let opener = null;
+      const close = () => { lb.classList.add("hidden"); img.removeAttribute("src"); if (opener) opener.focus(); };
+      document.querySelectorAll("[data-full]").forEach(b => b.addEventListener("click", () => {
+        opener = b;
+        const thumb = b.querySelector("img"), label = b.querySelector("span");
+        img.src = b.dataset.full; img.alt = thumb ? thumb.alt : "";
+        cap.textContent = label ? label.textContent : "";
+        closeBtn.setAttribute("aria-label", lang === "en" ? "Close" : "Kapat");
+        lb.classList.remove("hidden"); closeBtn.focus();
+      }));
+      closeBtn.addEventListener("click", close);
+      lb.addEventListener("click", e => { if (e.target === lb) close(); });
+      document.addEventListener("keydown", e => { if (e.key === "Escape" && !lb.classList.contains("hidden")) close(); });
     }
     loadDownloads();
     apply(initialLang());

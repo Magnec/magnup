@@ -7,13 +7,22 @@ Pages (karar 0045, 0047, 0048): /protocol (protokol/PROTOCOL.md), /game-api (doc
 (docs/LUA.md) and /en/lua (docs/LUA.en.md). The header, footer and English strings are taken from
 site/index.html, so every page shows the same navigation.
 
+Since karar 0060 it also renders the site's own pages from site/content/*.{tr,en}.md (privacy,
+terms, imprint, help, self-hosting, brand), the blog (site/blog/*.md, with RSS feeds), the status
+page, the brand kit zip and sitemap.xml. {{c:KEY}} in those pages is filled from site/company.json.
+
 It also writes the numbers that must never go stale into index.html in OUTDIR:
 elements with data-auto="version" get "magnupd X.Y.Z", data-auto="methods" the number of
 methods in the protocol spec.
 """
+import datetime
+import email.utils
+import html as htmllib
+import json
 import os
 import re
 import sys
+import zipfile
 
 import markdown
 from markdown.extensions.toc import slugify_unicode
@@ -22,6 +31,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out_dir = sys.argv[1]
 index = open(os.path.join(ROOT, "site/index.html"), encoding="utf-8").read()
 tpl = open(os.path.join(ROOT, "site/doc.tpl.html"), encoding="utf-8").read()
+company = json.load(open(os.path.join(ROOT, "site/company.json"), encoding="utf-8"))
+SITE_URL = "https://magnup.com"
+MISSING = {"tr": "[doldurulacak]", "en": "[to be filled in]"}
+
+
+def fill(text, lang):
+    """{{c:KEY}} → the value from site/company.json, or a visible placeholder when empty."""
+    def one(m):
+        v = str(company.get(m.group(1), "") or "").strip()
+        return v or MISSING[lang]
+    return re.sub(r"\{\{c:([a-z_]+)\}\}", one, text)
 
 
 def between(s, start, end):
@@ -51,6 +71,8 @@ LINKS = [
 # The example blocks' markers (tools/bot-ornekleri.py) are not shown.
 MARKERS = re.compile(r"^<!-- /?example[^>]*-->\n", re.M)
 UNPUBLISHED = re.compile(r"\[([^\]]+)\]\((?!https?://|/|#)[^)]*\)")
+
+SITEMAP = []
 
 PAGES = [
     dict(
@@ -152,40 +174,92 @@ PAGES = [
 ]
 
 
-def render_html(page):
-    """A hand-written page part (the server list) in the same frame as the documents."""
-    html = open(os.path.join(ROOT, page["html"]), encoding="utf-8").read()
+# The site's own pages (karar 0060): one Markdown file per language in site/content/.
+CONTENT = [
+    dict(name="privacy", back="/",
+         tr=("Gizlilik ve KVKK", "magnup.com, resmi Magnup sunucusu ve uygulamalar hangi kişisel verileri neden ve ne kadar süre işler; KVKK kapsamındaki hakların."),
+         en=("Privacy Policy", "Which personal data magnup.com, the official Magnup server and the apps process, why and for how long; your rights.")),
+    dict(name="terms", back="/",
+         tr=("Kullanım koşulları", "Resmi Magnup sunucusunun (chat.magnup.com) ve magnup.com'un kullanım koşulları."),
+         en=("Terms of Use", "Terms of use for the official Magnup server (chat.magnup.com) and magnup.com.")),
+    dict(name="imprint", back="/", no_toc=True,
+         tr=("Künye ve iletişim", "Magnup'ı geliştiren Magnec'in bilgileri ve iletişim adresleri."),
+         en=("Imprint and contact", "Details of Magnec, the company behind Magnup, and contact addresses.")),
+    dict(name="help", back="/",
+         tr=("Yardım merkezi", "Magnup'ı kullanırken aklına takılanlar: hesap, sunucu ekleme, mesajlaşma, görüşmeler, bildirimler, şifreleme, hesap silme ve veriler."),
+         en=("Help center", "Common questions about using Magnup: accounts, adding servers, messaging, calls, notifications, encryption, deleting your account and your data.")),
+    dict(name="self-hosting", back="/#server",
+         tr=("Sunucu rehberi", "Kendi Magnup sunucunu kur ve işlet: gereksinimler, tek komutla kurulum, yönetim paneli, e-posta, bildirimler, güncelleme, yedekler."),
+         en=("Self-hosting guide", "Set up and run your own Magnup server: requirements, one-command install, admin dashboard, e-mail, notifications, updates, backups.")),
+    dict(name="brand", back="/",
+         tr=("Basın ve marka", "Magnup logo dosyaları, renkler, hazır tanıtım metinleri ve marka kullanım kuralları."),
+         en=("Press and brand", "Magnup logo files, colours, ready-made copy and brand usage rules.")),
+]
+for c in CONTENT:
+    for lang in ("tr", "en"):
+        title, desc = c[lang]
+        other = "en" if lang == "tr" else "tr"
+        PAGES.append(dict(
+            src=f"site/content/{c['name']}.{lang}.md", fill=True, lang=lang, no_toc=c.get("no_toc", False),
+            out=(f"{c['name']}.html" if lang == "tr" else f"en/{c['name']}.html"),
+            alt=(f"/en/{c['name']}" if lang == "tr" else f"/{c['name']}"),
+            back=c["back"], title=title, title_en=c["en"][0], desc=desc,
+        ))
+PAGES += [
+    dict(html="site/status.part.html", out="status.html", back="/", lang="tr", alt="/en/status",
+         title="Magnup durum", title_en="Magnup status",
+         desc="Resmi Magnup sunucusunun, web uygulamasının, sunucu dizininin ve bildirim ağ geçidinin canlı durumu."),
+    dict(html="site/status.part.html", out="en/status.html", back="/", lang="en", alt="/status",
+         title="Magnup status", title_en="Magnup status",
+         desc="Live status of the official Magnup server, the web app, the server directory and the notification gateway."),
+]
+
+
+def write_page(page, toc, content):
+    """Puts a page's content into the shared frame and writes it to OUTDIR/page["out"]."""
+    lang = page.get("lang", "tr")
     values = {
         "TITLE": page["title"], "TITLE_EN": page["title_en"], "DESC": page["desc"],
         "HEADER": header, "FOOTER": footer, "EN": en, "BACK": page["back"],
-        "INTRO_TR": page["intro_tr"], "INTRO_EN": page["intro_en"],
-        "TOC": "", "CONTENT": html,
+        "INTRO_TR": page.get("intro_tr", ""), "INTRO_EN": page.get("intro_en", ""),
+        "TOC": toc, "CONTENT": content,
     }
+    # The same icon set as the home page (menu button, footer links).
     out = tpl.replace(between(tpl, '<svg width="0" height="0"', "</svg>"), sprite)
-    # No table of contents: the list uses the whole width.
-    out = out.replace('<main class="wrap doc">\n  <aside class="toc">{{TOC}}</aside>', '<main class="wrap doc" style="grid-template-columns:1fr">')
+    if not toc:
+        # No table of contents: the content uses the whole width.
+        out = out.replace('<main class="wrap doc">\n  <aside class="toc">{{TOC}}</aside>', '<main class="wrap doc" style="grid-template-columns:1fr">')
+    if not page.get("intro_tr") and not page.get("intro_en"):
+        out = re.sub(r'\s*<div class="intro tr-only"[^\n]*\n\s*<div class="intro en-only[^\n]*', "", out)
     for k, v in values.items():
         out = out.replace("{{" + k + "}}", v)
-    if page.get("lang") == "en":
-        out = out.replace('<html lang="tr"', '<html lang="en"', 1)
+    # A page written in one language (karar 0060): the TR/EN switch goes to the other version,
+    # and the page opens with its own language whatever the visitor chose before.
+    attrs = f' data-page-lang="{lang}"' if page.get("alt") or page.get("fixed_lang") else ""
+    if page.get("alt"):
+        other = "tr" if lang == "en" else "en"
+        attrs += f' data-alt-{other}="{page["alt"]}"'
+    out = out.replace('<html lang="tr"', f'<html lang="{lang}"{attrs}', 1)
+    if page.get("back_label"):
+        out = out.replace('<span data-t="back">Ana sayfa</span>', f'<span>{page["back_label"]}</span>', 1)
+    if page.get("head"):
+        out = out.replace("</head>", page["head"] + "\n</head>", 1)
     path = os.path.join(out_dir, page["out"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w", encoding="utf-8").write(out)
+    SITEMAP.append(page["out"])
     print(page["out"])
 
 
-def render(page):
-    if "html" in page:
-        return render_html(page)
-    text = open(os.path.join(ROOT, page["src"]), encoding="utf-8").read()
-    for pat, rep in LINKS:
-        text = re.sub(pat, rep, text)
-    text = UNPUBLISHED.sub(r"\1", text)
-    text = MARKERS.sub("", text)
-    # Internal decision numbers mean nothing to readers of the site.
-    text = re.sub(r" · Karar: [^\n]*", "", text)
+def render_html(page):
+    """A hand-written page part (the server list, the status page) in the same frame."""
+    html = open(os.path.join(ROOT, page["html"]), encoding="utf-8").read()
+    write_page(page, "", html)
+
+
+def markdown_to_html(text):
     md = markdown.Markdown(
-        extensions=["tables", "fenced_code", "toc", "attr_list"],
+        extensions=["tables", "fenced_code", "toc", "attr_list", "md_in_html"],
         extension_configs={"toc": {"toc_depth": "2-3", "slugify": slugify_unicode}},
     )
     html = md.convert(text)
@@ -195,26 +269,128 @@ def render(page):
     for s in sections:
         toc.append(f'<a href="#{s["id"]}">{s["name"]}</a>')
         toc += [f'<a class="sub" href="#{c["id"]}">{c["name"]}</a>' for c in s.get("children", [])]
-    values = {
-        "TITLE": page["title"], "TITLE_EN": page["title_en"], "DESC": page["desc"],
-        "HEADER": header, "FOOTER": footer, "EN": en, "BACK": page["back"],
-        "INTRO_TR": page["intro_tr"], "INTRO_EN": page["intro_en"],
-        "TOC": "\n".join(toc), "CONTENT": html,
-    }
-    # The same icon set as the home page (menu button, footer links).
-    out = tpl.replace(between(tpl, '<svg width="0" height="0"', "</svg>"), sprite)
-    for k, v in values.items():
-        out = out.replace("{{" + k + "}}", v)
-    if page.get("lang") == "en":
-        out = out.replace('<html lang="tr"', '<html lang="en"', 1)
-    path = os.path.join(out_dir, page["out"])
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w", encoding="utf-8").write(out)
-    print(page["out"])
+    return html, "\n".join(toc)
+
+
+def render(page):
+    if "html" in page:
+        return render_html(page)
+    text = open(os.path.join(ROOT, page["src"]), encoding="utf-8").read()
+    if page.get("fill"):
+        text = fill(text, page.get("lang", "tr"))
+    for pat, rep in LINKS:
+        text = re.sub(pat, rep, text)
+    text = UNPUBLISHED.sub(r"\1", text)
+    text = MARKERS.sub("", text)
+    # Internal decision numbers mean nothing to readers of the site.
+    text = re.sub(r" · Karar: [^\n]*", "", text)
+    html, toc = markdown_to_html(text)
+    write_page(page, "" if page.get("no_toc") else toc, html)
 
 
 for p in PAGES:
     render(p)
+
+# ---- blog (karar 0060): site/blog/YYYY-MM-DD-name.{tr,en}.md, a few "key: value" lines, a blank
+# line, then Markdown.
+MONTHS = {"tr": ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
+          "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]}
+BLOG_T = {
+    "tr": dict(title="Magnup blog", desc="Magnup'tan haberler: yeni sürümler, yol haritası, açık kaynak.", rss="RSS akışı",
+               intro="Yeni sürümler, yol haritası ve Magnup'ın arkasındaki kararlar. Yeni yazılardan haberdar olmak için RSS akışını okuyucuna ekle.",
+               read="Devamını oku", all="Bütün yazılar"),
+    "en": dict(title="Magnup blog", desc="News from Magnup: new releases, the roadmap, open source.", rss="RSS feed",
+               intro="New releases, the roadmap and the decisions behind Magnup. Add the RSS feed to your reader to hear about new posts.",
+               read="Read more", all="All posts"),
+}
+
+
+def nice_date(d, lang):
+    return f"{d.day} {MONTHS[lang][d.month - 1]} {d.year}"
+
+
+def load_posts(lang):
+    posts = []
+    folder = os.path.join(ROOT, "site/blog")
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(f".{lang}.md"):
+            continue
+        raw = fill(open(os.path.join(folder, name), encoding="utf-8").read(), lang)
+        head, body = raw.split("\n\n", 1)
+        meta = dict(line.split(": ", 1) for line in head.splitlines())
+        slug = name[len("YYYY-MM-DD-"):-len(f".{lang}.md")]
+        posts.append(dict(meta, slug=slug, body=body, date=datetime.date.fromisoformat(meta["date"]), file=name))
+    return sorted(posts, key=lambda p: (p["date"], p["file"]), reverse=True)
+
+
+def blog(lang):
+    t = BLOG_T[lang]
+    base = "/blog" if lang == "tr" else "/en/blog"
+    other_base = "/en/blog" if lang == "tr" else "/blog"
+    feed = f"{base}/feed.xml"
+    head = f'<link rel="alternate" type="application/rss+xml" title="{t["title"]}" href="{feed}">'
+    posts = load_posts(lang)
+    cards = []
+    for p in posts:
+        url = f"{base}/{p['slug']}"
+        html, _ = markdown_to_html(p["body"])
+        page = dict(out=f"{base.lstrip('/')}/{p['slug']}.html", back=base, lang=lang, alt=f"{other_base}/{p['slug']}",
+                    title=p["title"], title_en=p["title"], desc=p["summary"], head=head, back_label="Blog")
+        article = (f'<p class="meta"><time datetime="{p["date"]}">{nice_date(p["date"], lang)}</time></p>\n<h1>{htmllib.escape(p["title"])}</h1>\n'
+                   f'<p class="lede">{htmllib.escape(p["summary"])}</p>\n{html}\n<p style="margin-top:2.2em"><a class="btn" href="{base}">{t["all"]}</a></p>')
+        write_page(page, "", article)
+        cards.append(f'<a class="post-card" href="{url}"><time datetime="{p["date"]}">{nice_date(p["date"], lang)}</time>'
+                     f'<h2>{htmllib.escape(p["title"])}</h2><p>{htmllib.escape(p["summary"])}</p><span class="more">{t["read"]} →</span></a>')
+    index = (f'<h1>{t["title"]}</h1>\n<p class="lede">{t["intro"]}</p>\n'
+             f'<p><a class="btn sm" href="{feed}"><svg class="ic"><use href="#i-wave"/></svg>{t["rss"]}</a></p>\n'
+             f'<div class="post-list">{"".join(cards)}</div>')
+    write_page(dict(out=f"{base.lstrip('/')}.html", back="/", lang=lang, alt=other_base, title=t["title"], title_en="Magnup blog",
+                    desc=t["desc"], head=head), "", index)
+    # RSS 2.0
+    items = []
+    for p in posts:
+        link = f"{SITE_URL}{base}/{p['slug']}"
+        when = email.utils.format_datetime(datetime.datetime.combine(p["date"], datetime.time(9, 0), datetime.timezone.utc))
+        items.append(f"<item><title>{htmllib.escape(p['title'])}</title><link>{link}</link><guid>{link}</guid>"
+                     f"<pubDate>{when}</pubDate><description>{htmllib.escape(p['summary'])}</description></item>")
+    rss = (f'<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0"><channel><title>{t["title"]}</title>'
+           f'<link>{SITE_URL}{base}</link><description>{htmllib.escape(t["desc"])}</description><language>{lang}</language>'
+           + "".join(items) + "</channel></rss>\n")
+    path = os.path.join(out_dir, feed.lstrip("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w", encoding="utf-8").write(rss)
+    print(feed.lstrip("/"))
+
+
+blog("tr")
+blog("en")
+
+# ---- brand kit (karar 0060): the logo files and the screenshots in one zip.
+brand_dir = os.path.join(out_dir, "brand")
+if os.path.isdir(brand_dir):
+    with zipfile.ZipFile(os.path.join(brand_dir, "magnup-brand.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(os.listdir(brand_dir)):
+            if f.endswith((".svg", ".png")):
+                z.write(os.path.join(brand_dir, f), f"magnup-brand/logo/{f}")
+        img_dir = os.path.join(out_dir, "img")
+        for f in sorted(os.listdir(img_dir)) if os.path.isdir(img_dir) else []:
+            if f.endswith(".jpg"):
+                z.write(os.path.join(img_dir, f), f"magnup-brand/screenshots/{f}")
+    print("brand/magnup-brand.zip")
+
+# ---- sitemap.xml and robots.txt
+urls = ["/"] + ["/" + re.sub(r"(index)?\.html$", "", u) for u in SITEMAP]
+sm = '<?xml version="1.0" encoding="utf-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+sm += "".join(f"  <url><loc>{SITE_URL}{u}</loc></url>\n" for u in dict.fromkeys(urls))
+sm += "</urlset>\n"
+open(os.path.join(out_dir, "sitemap.xml"), "w", encoding="utf-8").write(sm)
+open(os.path.join(out_dir, "robots.txt"), "w", encoding="utf-8").write(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
+print("sitemap.xml, robots.txt")
+
+# Fields of site/company.json still empty: the pages show a placeholder; package-site.sh warns.
+empty = [k for k, v in company.items() if not k.startswith("_") and k != "microsoft_store_url" and not str(v).strip()]
+if empty:
+    print("UYARI/WARNING site/company.json: empty fields: " + ", ".join(empty))
 
 # Numbers on the home page that must follow the code.
 version = re.search(r'^version = "([^"]+)"', open(os.path.join(ROOT, "Cargo.toml")).read(), re.M).group(1)
@@ -229,5 +405,11 @@ if os.path.exists(home_path):
     home = open(home_path, encoding="utf-8").read()
     home = re.sub(r'(data-auto="version"[^>]*>)[^<]*', rf"\g<1>magnupd {version}", home)
     home = re.sub(r'(data-auto="methods"[^>]*>)[^<]*', rf"\g<1>{len(methods)}", home)
+    # Windows card: the Microsoft Store link once the app is published (site/company.json).
+    store = str(company.get("microsoft_store_url", "") or "").strip()
+    if store.startswith("https://"):
+        button = (f'<a class="btn primary" href="{htmllib.escape(store)}" style="margin-top:6px"><svg class="ic"><use href="#i-download"/></svg>'
+                  '<span data-t="d_win_get">Microsoft Store\'dan al</span></a>')
+        home = re.sub(r"<!--msstore-->.*?<!--/msstore-->", lambda m: button, home, flags=re.S)
     open(home_path, "w", encoding="utf-8").write(home)
     print(f"index.html: magnupd {version}, {len(methods)} metot")

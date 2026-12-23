@@ -1,0 +1,115 @@
+<style>
+article.prose:has(#st-list){max-width:none;width:100%}
+.st-sum{display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin:8px 0 22px;background:rgba(255,255,255,.02)}
+.st-sum b{font-size:19px}
+.st-dot{width:12px;height:12px;border-radius:50%;background:var(--dim);flex:none;box-shadow:0 0 0 4px rgba(255,255,255,.04)}
+.st-dot.ok{background:var(--green);box-shadow:0 0 0 4px rgba(61,220,151,.15)}
+.st-dot.slow{background:var(--amber);box-shadow:0 0 0 4px rgba(245,184,61,.15)}
+.st-dot.down{background:#ff5d5d;box-shadow:0 0 0 4px rgba(255,93,93,.15)}
+.st-list{display:grid;gap:10px}
+.st-row{display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:14px;padding:14px 18px}
+.st-row .st-name{font-weight:650}
+.st-row .st-what{color:var(--muted);font-size:14px}
+.st-row .st-state{margin-left:auto;text-align:right;font-size:14px;color:var(--text2);white-space:nowrap}
+.st-row .st-state small{display:block;color:var(--muted);font-size:12.5px}
+.st-inc{border-left:3px solid var(--amber);padding:10px 14px;margin:10px 0;background:rgba(245,184,61,.05);border-radius:0 10px 10px 0}
+.st-inc.resolved{border-left-color:var(--green);background:rgba(61,220,151,.04)}
+.st-inc time{color:var(--muted);font-size:13px}
+</style>
+
+<h1 id="st-h"></h1>
+<div class="st-sum" aria-live="polite"><span class="st-dot" id="st-all-dot"></span><div><b id="st-all"></b><div class="meta" id="st-checked"></div></div></div>
+<div class="st-list" id="st-list"></div>
+<h2 id="st-inc-h"></h2>
+<div id="st-incidents"></div>
+<p class="meta" id="st-note" style="margin-top:26px"></p>
+
+<script>
+(function () {
+  const T = {
+    tr: {title: "Magnup durum", ok: "Bütün hizmetler çalışıyor", partial: "Bazı hizmetlerde sorun var", down: "Hizmetlere ulaşılamıyor", checking: "Kontrol ediliyor…",
+         checked: "Son kontrol: {t} · her dakika yenilenir", up: "Çalışıyor", slow: "Yavaş", fail: "Ulaşılamıyor", ms: "{n} ms",
+         incH: "Son olaylar", noInc: "Son 90 günde kayıtlı bir olay yok.", resolved: "Çözüldü", ongoing: "Sürüyor",
+         note: "Durum senin tarayıcından ölçülür; senin bağlantındaki bir sorun da burada \"ulaşılamıyor\" görünebilir. Başka bir Magnup sunucusunun durumu için o sunucunun sahibine sor.",
+         s: {chat: ["Resmi sunucu", "chat.magnup.com · sohbet, sesli odalar, hesaplar"], app: ["Web uygulaması", "app.magnup.com"],
+             dir: ["Sunucu dizini", "Sunucu keşfet ve sunucu listesi"], push: ["Bildirim ağ geçidi", "push.magnup.com · Android ve Windows bildirimleri"],
+             site: ["Site ve indirmeler", "magnup.com"]}},
+    en: {title: "Magnup status", ok: "All services are running", partial: "Some services have problems", down: "Services can't be reached", checking: "Checking…",
+         checked: "Last checked: {t} · refreshes every minute", up: "Running", slow: "Slow", fail: "Unreachable", ms: "{n} ms",
+         incH: "Recent incidents", noInc: "No incidents recorded in the last 90 days.", resolved: "Resolved", ongoing: "Ongoing",
+         note: "Status is measured from your browser, so a problem with your own connection can also show up here as \"unreachable\". For another Magnup server, ask its owner.",
+         s: {chat: ["Official server", "chat.magnup.com · chat, voice rooms, accounts"], app: ["Web app", "app.magnup.com"],
+             dir: ["Server directory", "Discover servers and the server list"], push: ["Notification gateway", "push.magnup.com · Android and Windows notifications"],
+             site: ["Website and downloads", "magnup.com"]}},
+  };
+  // cors: the answer can be read (status, JSON); opaque: only "the server answered".
+  const CHECKS = [
+    {id: "chat", url: "https://chat.magnup.com/api/info", mode: "cors", detail: j => j && j.version ? "magnupd " + j.version : ""},
+    {id: "app", url: "https://app.magnup.com/", mode: "no-cors"},
+    {id: "dir", url: "https://chat.magnup.com/api/directory?per_page=1", mode: "cors"},
+    {id: "push", url: "https://push.magnup.com/health", mode: "cors", fallback: "no-cors"},
+    {id: "site", url: "/download/versions.json", mode: "cors"},
+  ];
+  const $ = id => document.getElementById(id);
+  const L = () => (document.documentElement.lang === "en" ? "en" : "tr");
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const results = {};
+  let checkedAt = null, incidents = null;
+
+  async function probe(c, mode) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 10000);
+    const t0 = performance.now();
+    try {
+      const r = await fetch(c.url + (c.url.includes("?") ? "&" : "?") + "_=" + Date.now(), {mode, cache: "no-store", signal: ctl.signal});
+      const ms = Math.round(performance.now() - t0);
+      if (mode === "cors" && !r.ok) return {state: "down", ms};
+      let detail = "";
+      if (mode === "cors" && c.detail) { try { detail = c.detail(await r.json()); } catch (_) {} }
+      return {state: ms > 2500 ? "slow" : "ok", ms, detail};
+    } catch (_) {
+      if (c.fallback && mode !== c.fallback) return probe(c, c.fallback);
+      return {state: "down"};
+    } finally { clearTimeout(timer); }
+  }
+
+  function render() {
+    const t = T[L()];
+    $("st-h").textContent = t.title;
+    const states = CHECKS.map(c => (results[c.id] || {}).state);
+    const done = states.every(Boolean);
+    const bad = states.filter(s => s === "down").length;
+    const all = !done ? "" : bad === 0 ? (states.includes("slow") ? "slow" : "ok") : bad === CHECKS.length ? "down" : "slow";
+    $("st-all-dot").className = "st-dot " + all;
+    $("st-all").textContent = !done ? t.checking : bad === 0 ? t.ok : bad === CHECKS.length ? t.down : t.partial;
+    $("st-checked").textContent = checkedAt ? t.checked.replace("{t}", checkedAt.toLocaleTimeString(L() === "en" ? "en-GB" : "tr-TR")) : "";
+    $("st-list").innerHTML = CHECKS.map(c => {
+      const r = results[c.id] || {}, [name, what] = t.s[c.id];
+      const label = !r.state ? t.checking : r.state === "ok" ? t.up : r.state === "slow" ? t.slow : t.fail;
+      const sub = [r.ms != null && r.state !== "down" ? t.ms.replace("{n}", r.ms) : "", r.detail || ""].filter(Boolean).join(" · ");
+      return `<div class="st-row"><span class="st-dot ${r.state || ""}"></span><div><div class="st-name">${esc(name)}</div><div class="st-what">${esc(what)}</div></div>
+        <div class="st-state">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</div></div>`;
+    }).join("");
+    $("st-inc-h").textContent = t.incH;
+    const list = (incidents || []).filter(i => Date.now() - Date.parse(i.date) < 90 * 86400000);
+    $("st-incidents").innerHTML = !list.length ? `<p class="meta">${esc(t.noInc)}</p>` : list.map(i => {
+      const title = (L() === "en" ? i.title_en : i.title_tr) || i.title_tr || i.title_en;
+      const body = (L() === "en" ? i.body_en : i.body_tr) || i.body_tr || i.body_en || "";
+      return `<div class="st-inc ${i.resolved ? "resolved" : ""}"><b>${esc(title)}</b> · <span>${esc(i.resolved ? t.resolved : t.ongoing)}</span><br><time>${esc(i.date)}</time><p style="margin:.4em 0 0">${esc(body)}</p></div>`;
+    }).join("");
+    $("st-note").textContent = t.note;
+  }
+
+  async function run() {
+    await Promise.all(CHECKS.map(async c => { results[c.id] = await probe(c, c.mode); render(); }));
+    checkedAt = new Date();
+    render();
+  }
+  fetch("/status.json", {cache: "no-store"}).then(r => r.ok ? r.json() : {incidents: []}).then(d => { incidents = d.incidents || []; render(); }).catch(() => { incidents = []; render(); });
+  render();
+  run();
+  setInterval(run, 60000);
+  // The page's language follows the TR/EN switch.
+  new MutationObserver(render).observe(document.documentElement, {attributes: true, attributeFilter: ["lang"]});
+})();
+</script>

@@ -477,7 +477,8 @@ fn app(g: Arc<Gate>) -> Router {
     Router::new()
         .route("/v1/wake", post(wake))
         .route("/", get(|| async { "magnup-push: Magnup telefon ve Windows bildirimleri için ağ geçidi (mesaj içeriği taşımaz; gelen aramada yalnızca arayanın adı geçer). https://magnup.com\n" }))
-        .route("/health", get(|| async { "ok" }))
+        // The status page on magnup.com checks this from the visitor's browser (karar 0060).
+        .route("/health", get(|| async { ([(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], "ok") }))
         .with_state(g)
 }
 

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="137 222 458 458" role="img" aria-label="Magnup">
+<title>Magnup</title>
+<g id="maskot">
+<path fill="#FF643D" d="M207.5 562.5Q157 533 157 475C157 435 175 375 198 327C220 281 242 270 283 294L351 338Q369 350 387 337L446 294C483 268 509 277 533 323C559 374 575 428 575 472C575 561 508 598.5 377 598.5Q316 598.5 265 586.5L201 622Q192 626 194 617Z"/>
+<g fill="#fff"><rect x="257.5" y="408" width="45" height="93" rx="22.5"/><rect x="442" y="408" width="45" height="93" rx="22.5"/></g>
+<path d="M341.5 486.5Q371.5 513 401.5 486.5" stroke="#fff" stroke-linecap="round" fill="none" stroke-width="21"/>
+</g>
+</svg>
