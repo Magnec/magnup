@@ -26,3 +26,10 @@
   derlemesine dokunmamak için); WNS'te arka plan görevi yerine Windows'un gösterdiği
   toast'lar; Windows kanallarına bekleme kuyruğu yok; başlangıç görevi kapalı başlar.
 
+
+## 2026-12-23: GitHub Actions
+
+GitHub erişimi bağlandı. İlk "Tests" çalışması başlamadı: GitHub, Magnec kuruluşunun ödeme
+bilgisi ya da harcama sınırı nedeniyle işleri başlatmıyor ("recent account payments have failed
+or your spending limit needs to be increased"). Proje sahibinin Billing & plans ayarını düzeltmesi
+ya da depoyu herkese açması gerekiyor (herkese açık depolarda Actions ücretsiz).
