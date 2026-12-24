@@ -25,6 +25,7 @@ python3 tools/e2e/run.py --list                       # senaryolar
 python3 tools/e2e/run.py                              # hepsi (webui_call --web olmadan atlanır)
 python3 tools/e2e/run.py call_voice loss5 blackout    # bazıları
 python3 tools/e2e/run.py webui_call --web app/build/web
+python3 tools/e2e/run.py webui_notify --web app/build/web
 python3 tools/e2e/run.py loss5 --magnupd /yol/magnupd --secs 30 --out sonuc.json
 ```
 
@@ -48,6 +49,7 @@ Yeni ve eski sunucuyu karşılaştırmak için aynı senaryolar iki `--magnupd` 
 | `relay.py` | Bir katılımcının medya yoluna giren UDP aktarıcı: kayıp (rastgele ya da ardışık), gecikme, titreşim, sıra bozma, bant sınırı (200 ms kuyruklu), kesinti; RTP başlıklarından yük türü başına paket sayısı/boyutu |
 | `speech.py` | Sahte mikrofon için konuşmaya benzer sinyal (hece, vurgu, duraklama): DTX ve titreşim tamponu gerçek konuşmadaki gibi çalışır |
 | `webui.py` | Gerçek Flutter web uygulaması: giriş, gelen arama kartı (telefon 390 px ve masaüstü genişliğinde ekran görüntüsü), Yanıtla düğmesine tıklama, ses gerçekten çalıyor mu (uygulamanın kendi RTCPeerConnection'ı izlenir), reddetme, arayanın vazgeçmesi |
+| `webui_notify.py` | Gerçek web uygulaması arka plan sekmesinde (sekme gizli/odaksız gösterilir): yüklemede izin sorulmaz, izin şeridi, arama bildirimi Cevapla/Reddet ile, sekmenin çalması, başlığın ve simgenin yanıp sönmesi, aramayla birlikte kalkması, mesaj bildirimi ve başlıktaki sayı, tıklamanın konuşmayı açması, Cevapla; servis çalışanına DevTools ile push verilerek Web Push bildirimleri ([docs/BILDIRIMLER-4-2-3.md](../../docs/BILDIRIMLER-4-2-3.md)) |
 
 ### Bozulma nasıl yapılıyor?
 

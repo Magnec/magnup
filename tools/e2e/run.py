@@ -839,6 +839,18 @@ def webui_call(ctx):
     return run_webui(ctx)
 
 
+@scenario
+def webui_notify(ctx):
+    """The real web app in a background tab: the permission explainer, a call notification
+    with Answer/Decline, the tab ringing and flashing, a message notification, a click
+    opening the conversation and answering the call."""
+    if not ctx.args.web:
+        return {"skipped": "no --web build"}
+    from webui_notify import run_notify
+
+    return run_notify(ctx)
+
+
 # ---------------------------------------------------------------------- main
 
 

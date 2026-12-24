@@ -17,6 +17,8 @@ import 'markdown.dart';
 import 'mobile.dart' if (dart.library.js_interop) 'mobile_web.dart';
 import 'native.dart' if (dart.library.js_interop) 'native_web.dart';
 import 'notifier.dart' if (dart.library.js_interop) 'notifier_web.dart';
+import 'notification_router.dart';
+import 'desktop_window.dart';
 import 'plat/plat.dart' as plat;
 import 'now_playing.dart' if (dart.library.js_interop) 'now_playing_web.dart';
 import 'secrets.dart';
@@ -59,6 +61,15 @@ class AppState extends ChangeNotifier {
   String version = '';
 
   final Notifier _notifier = Notifier();
+
+  /// What system notifications go to: the platform's notifier, a fake in tests.
+  @visibleForTesting
+  NoticeSink? debugNoticeSink;
+  NoticeSink get _notices => debugNoticeSink ?? _notifier;
+  static const _router = NotificationRouter();
+
+  /// A notification clicked before the accounts were loaded (the app was started by it).
+  NotifClick? _pendingClick;
   final SoundPlayer _sound = SoundPlayer();
   final NowPlaying _nowPlaying = NowPlaying();
   String? _prefsFile;
@@ -412,7 +423,7 @@ class AppState extends ChangeNotifier {
 
   /// Registers a wake-up address with Magnup servers: Android phones, and the Windows
   /// app (its WNS channel, karar 0058).
-  bool get pushCapable => isPhone || plat.isWindows;
+  bool get pushCapable => isPhone || plat.isWindows || (plat.isWeb && _notifier.pushSupported);
 
   /// Windows: tray, links from WNS toasts, the startup task (windows_ops.dart).
   final winShell = WindowsShell();
@@ -616,6 +627,8 @@ class AppState extends ChangeNotifier {
         throw StateError(l10n.startupCoreFailed);
       }
       _core = core;
+      // Web: events are handled as they arrive, not at the next (throttled) poll.
+      core.onEvent = _pollSoon;
       version = (core.call({'cmd': 'version'})['version'] as String?) ?? '';
       historyEnabled = core.call({'cmd': 'settings'})['history_enabled'] == true;
       await _initHistoryKey();
@@ -629,6 +642,11 @@ class AppState extends ChangeNotifier {
       _call({'cmd': 'set_locale', 'locale': localeTag ?? L10n.tag});
       await _notifier.init(_onNotificationTap);
       _loadAccounts();
+      if (plat.isWeb) {
+        addListener(_webBadge);
+        _notifier.onCallClick = _webCallClick;
+        _callKeysFrom(await loadCreds());
+      }
       // Users coming from an older version already have servers: no welcome tour for them.
       if (!onboarded && (sessions.isNotEmpty || hadPrefs)) {
         onboarded = true;
@@ -681,6 +699,13 @@ class AppState extends ChangeNotifier {
         final launch = await mobile.callLaunch();
         if (launch != null) handleCallPush(launch.$1, launch.$2, launched: true, shownFor: launch.$3);
       }
+      // Started by a click on a notification: followed now that the accounts are there.
+      final click = _pendingClick;
+      _pendingClick = null;
+      if (click != null) unawaited(followNotification(click));
+      final callClick = _pendingCallClick;
+      _pendingCallClick = null;
+      if (callClick != null) _webCallClick(callClick.$1, callClick.$2, callClick.$3);
       _timer = Timer.periodic(const Duration(milliseconds: 50), (_) => _poll());
       Timer.periodic(const Duration(seconds: 3), (_) => _refreshNowPlaying());
       Timer.periodic(const Duration(seconds: 5), (_) => sweepDisappearing());
@@ -745,11 +770,28 @@ class AppState extends ChangeNotifier {
 
   Future<void> _pushRegister(AccountSession s) async {
     if (!pushCapable) return;
-    final a = isPhone ? mobile.address : wnsAddress;
-    // Windows asks for its channel at start: until the answer, keep what is registered.
-    if (!isPhone && a == null && pushMode != 'off' && !wnsAsked) return;
     final creds = await loadCreds();
-    if (a == null || pushMode == 'off') {
+    Map<String, dynamic>? params;
+    if (plat.isWeb) {
+      // The browser (4.2.3): a push subscription to this server's own key, once the person
+      // allowed notifications.
+      if (pushMode != 'off' && _notifier.permission == 'granted') {
+        final v = await mreq(s.info.id, 'push.vapid');
+        final key = v.ok ? v.r['key'] : null;
+        // A server before 4.2.3 has no Web Push: the tab's own notifications only.
+        if (key is! String || key.isEmpty) return;
+        final sub = await _notifier.pushSubscribe(s.info.id, key);
+        if (sub == null) return;
+        params = {'kind': 'webpush', 'target': sub.endpoint, 'p256dh': sub.p256dh, 'auth': sub.auth, 'device': 'Web'};
+      }
+    } else {
+      final a = isPhone ? mobile.address : wnsAddress;
+      // Windows asks for its channel at start: until the answer, keep what is registered.
+      if (!isPhone && a == null && pushMode != 'off' && !wnsAsked) return;
+      if (a != null && pushMode != 'off') params = a.toParams();
+    }
+    if (params == null) {
+      if (plat.isWeb) unawaited(_notifier.pushUnsubscribe(s.info.id));
       callPushState.remove(s.info.id);
       if (creds.containsKey(s.info.id)) {
         await mreq(s.info.id, 'push.unregister');
@@ -762,7 +804,7 @@ class AppState extends ChangeNotifier {
     // The call key stays the same for the account (a push already on its way still checks).
     final old = creds[s.info.id];
     final callKey = old is Map && old['call_key'] is String ? old['call_key'] as String : newCallKey();
-    final r = await mreq(s.info.id, 'push.register', {...a.toParams(), 'call_key': callKey});
+    final r = await mreq(s.info.id, 'push.register', {...params, 'call_key': callKey});
     if (!r.ok) return;
     final mac = r.r['call_mac'] == true;
     final cp = r.r['call_push'];
@@ -810,6 +852,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     if (plat.isWindows) {
       await windowsPushStart();
+      return;
+    }
+    if (plat.isWeb) {
+      _pushAddressChanged();
       return;
     }
     await mobile.start(pushMode, pushDistributor, onAddress: (_) => _pushAddressChanged());
@@ -1069,6 +1115,7 @@ class AppState extends ChangeNotifier {
       if (text != null) {
         final j = jsonDecode(text) as Map<String, dynamic>;
         notificationsEnabled = j['notifications'] as bool? ?? true;
+        webNotifAsked = j['web_notif_asked'] as bool? ?? false;
         previewsAuto = j['previews'] as bool? ?? true;
         soundEnabled = j['sound'] as bool? ?? true;
         nudgesEnabled = j['nudges'] as bool? ?? true;
@@ -1165,6 +1212,7 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   Map<String, dynamic> debugPrefsJson() => {
         'notifications': notificationsEnabled,
+        if (webNotifAsked) 'web_notif_asked': true,
         'previews': previewsAuto,
         'sound': soundEnabled,
         'nudges': nudgesEnabled,
@@ -1667,20 +1715,191 @@ class AppState extends ChangeNotifier {
     nearby.setActive(app: active);
     if (isPhone) _phoneActive(active);
     if (active) {
+      // Back at the app while a call rings: the ringing card takes over from the
+      // notification.
+      if (!isPhone) _closeCallNotice();
       final b = currentBuffer;
       if (b != null) {
         b.unread = 0;
         b.highlighted = false;
         final ses = current;
         if (ses != null && ses.isMagnup) _magnupMarkReadIfVisible(ses, b);
+        final acc = selectedAccount;
+        if (acc != null && b.name.isNotEmpty && !b.name.startsWith('~')) _closeConversationNotices(acc, b.name);
       }
       notifyListeners();
     }
   }
 
-  void _onNotificationTap(String payload) {
-    final parts = payload.split('\n');
-    if (parts.length == 2 && sessions.containsKey(parts[0])) select(parts[0], parts[1]);
+  void _onNotificationTap(String payload, String? action) {
+    final click = NotificationRouter.parseClick(payload, action);
+    if (click == null) {
+      _bringToFront();
+      return;
+    }
+    if (!ready || sessions.isEmpty) {
+      _pendingClick = click;
+      return;
+    }
+    unawaited(followNotification(click));
+  }
+
+  /// The window comes to the front (from the tray on Windows, minimised on Linux). The
+  /// browser focuses the tab itself (notifier_web.dart, the service worker).
+  void _bringToFront() {
+    if (plat.isWindows) {
+      unawaited(winShell.show());
+    } else if (plat.isLinux) {
+      unawaited(linuxPresent());
+    }
+  }
+
+  /// A click on a notification, from any platform (docs/BILDIRIMLER-4-2-3.md): the window
+  /// comes to the front and shows what the notification was about: the conversation and
+  /// the message, or the call (its buttons answer or decline it).
+  Future<void> followNotification(NotifClick click) async {
+    final t = click.target;
+    if (click.action != 'decline') _bringToFront();
+    final s = sessions[t.account];
+    if (s == null) return;
+    if (s.state != ConnState.connected && s.state != ConnState.connecting) {
+      _sleeping.remove(t.account);
+      unawaited(connect(t.account));
+    }
+    if (click.isCall) {
+      final c = call;
+      final same = c != null && c.accountId == t.account && c.id == t.callId;
+      if (same && c.incoming && c.state == 'ringing') {
+        switch (click.action) {
+          case 'answer':
+            await acceptCall();
+            return;
+          case 'decline':
+            await declineCall();
+            return;
+        }
+        // The notification itself: the ringing card is on screen with its buttons.
+        if (selectedAccount != t.account) select(t.account, selectedBuffer);
+        changed();
+        return;
+      }
+      if (same) {
+        // Answered already: the call's conversation.
+        select(t.account, s.buffer(c.peer).name);
+        return;
+      }
+      // The call is over: the conversation with the caller (a decline does nothing more).
+      if (click.action == 'decline') return;
+    }
+    final buffer = t.buffer;
+    if (t.msgid != null && buffer.isNotEmpty && s.isMagnup) {
+      final ok = await openMessage(t.account, buffer, t.msgid!);
+      if (ok) return;
+    }
+    if (buffer.isEmpty || buffer.startsWith('~')) {
+      select(t.account, buffer);
+    } else {
+      select(t.account, s.buffer(buffer).name);
+    }
+  }
+
+  /// Shows a system notification when the person is not looking at the app.
+  void _systemNotice(Notice n) {
+    if (!NotificationRouter.shouldShow(notificationsEnabled: notificationsEnabled, appActive: appActive, dnd: dnd, kind: n.kind)) return;
+    unawaited(_notices.showNotice(n));
+  }
+
+  (Map<String, dynamic>, String, bool)? _pendingCallClick;
+
+  /// Web: a click on a call notification that came by Web Push (the service worker), or
+  /// the address the app was opened with for one. `fromUrl`: any page can make such a
+  /// link, so it presses a button only when the call's mac checks under this browser's
+  /// call key for the account (PROTOCOL §36), like the Windows `magnup://` links.
+  void _webCallClick(Map<String, dynamic> m, String action, bool fromUrl) {
+    if (!ready || sessions.isEmpty) {
+      _pendingCallClick = (m, action, fromUrl);
+      return;
+    }
+    final p = CallPush.fromMap(m);
+    if (p == null || p.isEnd) return;
+    final acc = accountForCallMac(p, callKeys);
+    if (fromUrl && acc == null) {
+      // Not provably ours: at most the conversation with the caller, never a ringing call.
+      final named = accountForServer(p.server, {
+        for (final s in sessions.values)
+          if (s.isMagnup) s.info.id: [s.info.magnup!.server, s.info.magnup!.host],
+      }, strict: true);
+      if (named != null && p.from.isNotEmpty) unawaited(followNotification(NotifClick(NotifTarget(account: named, buffer: p.from))));
+      return;
+    }
+    // Already ringing here over the connection: the same as a click on its own notification.
+    final c = call;
+    if (c != null && acc != null && c.accountId == acc && c.id == p.callId) {
+      unawaited(followNotification(NotifClick(NotifTarget(account: acc, buffer: c.peer, callId: c.id), action)));
+      return;
+    }
+    handleCallPush(p, action.isEmpty ? 'open' : action, launched: fromUrl);
+  }
+
+  /// The browser's notification permission ('default', 'granted', 'denied',
+  /// 'unsupported'); elsewhere always 'granted'.
+  String get webNotifPermission => _notifier.permission;
+  bool get webPushSupported => _notifier.pushSupported;
+
+  /// True while the browser refused to start the ringing sound (no click on the page yet).
+  bool get webRingBlocked => _notifier.ringBlocked;
+
+  /// "Not now" in the explainer: not asked again on this browser.
+  bool webNotifAsked = false;
+
+  /// Should the app show its explainer about browser notifications? Only after the person
+  /// is signed in somewhere (never at the first page load), while the browser has not been
+  /// asked, and until they answered it.
+  bool get showWebNotifPrompt =>
+      plat.isWeb && !webNotifAsked && onboarded && _notifier.permission == 'default' && sessions.values.any((s) => s.state == ConnState.connected);
+
+  /// The explainer's "Turn on" (a click: browsers ask only from one).
+  Future<String> enableWebNotifications() async {
+    final p = await _notifier.requestPermission();
+    webNotifAsked = true;
+    if (p == 'granted' && !notificationsEnabled) notificationsEnabled = true;
+    _savePrefs();
+    notifyListeners();
+    if (p == 'granted') _pushAddressChanged();
+    return p;
+  }
+
+  void dismissWebNotifPrompt() {
+    webNotifAsked = true;
+    _savePrefs();
+    notifyListeners();
+  }
+
+  /// The call notification on screen (desktop and web), closed when the call stops ringing.
+  String? _callNoticeTag;
+
+  /// Web: the count in the tab's title and icon (private messages and mentions).
+  int get attentionCount {
+    var n = 0;
+    for (final s in sessions.values) {
+      for (final b in s.buffers.values) {
+        if (b.isServer) continue;
+        if (b.isChannel) {
+          if (b.highlighted) n += b.unread > 0 ? b.unread : 1;
+        } else {
+          n += b.unread;
+        }
+      }
+    }
+    return n;
+  }
+
+  int _webBadgeShown = -1;
+  void _webBadge() {
+    final n = attentionCount;
+    if (n == _webBadgeShown) return;
+    _webBadgeShown = n;
+    _notices.setUnread(n);
   }
 
   void _themeCommand(AccountSession s, String arg) {
@@ -2293,7 +2512,17 @@ class AppState extends ChangeNotifier {
       b.highlighted = false;
       if (ses != null && ses.isMagnup) _magnupMarkReadIfVisible(ses, b);
     }
+    // Its notifications are read now: they leave the notification list.
+    if (buffer.isNotEmpty && !buffer.startsWith('~')) _closeConversationNotices(accountId, buffer);
     notifyListeners();
+  }
+
+  void _closeConversationNotices(String accountId, String buffer) {
+    if (debugNoticeSink == null && isPhone) {
+      unawaited(_notifier.closeConversation(accountId, buffer));
+    } else {
+      unawaited(_notices.closeNotice(NotificationRouter.convTag(accountId, buffer)));
+    }
   }
 
   void closeBuffer(String accountId, String name) {
@@ -2382,6 +2611,7 @@ class AppState extends ChangeNotifier {
   /// can be, and the push key is forgotten in any case.
   Future<void> _pushForget(String id) async {
     if (!pushCapable) return;
+    if (plat.isWeb) unawaited(_notifier.pushUnsubscribe(id));
     final s = sessions[id];
     final creds = await loadCreds();
     if (!creds.containsKey(id)) return;
@@ -2394,6 +2624,19 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- events
+
+  bool _pollQueued = false;
+
+  /// Drains the core's queue right after the current event (web: a background tab's
+  /// timers are slowed down to once a minute; the socket's events are not).
+  void _pollSoon() {
+    if (_pollQueued) return;
+    _pollQueued = true;
+    scheduleMicrotask(() {
+      _pollQueued = false;
+      _poll();
+    });
+  }
 
   void _poll() {
     final core = _core;
@@ -2512,15 +2755,16 @@ class AppState extends ChangeNotifier {
     if (important && (!visible || !appActive) && !b.isServer) {
       final from = line.from ?? '';
       final body = line.spans.map((x) => x.text).join();
-      _notify(s, b.name, b.isChannel ? '$from · ${b.name}' : from, line.kind == LineKind.action ? '* $from $body' : body);
+      _notify(s, b.name, b.isChannel ? '$from · ${b.name}' : from, line.kind == LineKind.action ? '* $from $body' : body,
+          msgid: line.msgid, kind: b.isChannel ? NotifKind.mention : NotifKind.dm);
     }
     if (important && soundEnabled && !dnd && (!visible || !appActive)) _sound.play('mention');
   }
 
   /// Shows an in-app toast, keeps it in the bell list and, when enabled and the window is in
   /// the background, a desktop notification.
-  void _notify(AccountSession s, String buffer, String title, String body) {
-    final n = AppNotification(accountId: s.info.id, buffer: buffer, title: title, body: body);
+  void _notify(AccountSession s, String buffer, String title, String body, {String? msgid, NotifKind kind = NotifKind.message}) {
+    final n = AppNotification(accountId: s.info.id, buffer: buffer, title: title, body: body, msgid: msgid);
     notifications.insert(0, n);
     if (notifications.length > 50) notifications.removeLast();
     if (dnd) return; // Rahatsız etme: only the bell list.
@@ -2529,9 +2773,7 @@ class AppState extends ChangeNotifier {
     Timer(const Duration(seconds: 6), () {
       if (toasts.remove(n)) notifyListeners();
     });
-    if (notificationsEnabled && !appActive) {
-      _notifier.show(title: title, body: body, payload: '${s.info.id}\n$buffer');
-    }
+    _systemNotice(_router.message(account: s.info.id, buffer: buffer, title: title, body: body, msgid: msgid, kind: kind));
   }
 
   void setGameAlerts({bool? on, bool? sound}) {
@@ -2559,9 +2801,7 @@ class AppState extends ChangeNotifier {
     notifications.insert(0, AppNotification(accountId: s.info.id, buffer: '~games', title: a.title, body: a.body));
     if (notifications.length > 50) notifications.removeLast();
     if (!dnd && gameAlertSound && soundEnabled) _sound.play(a.kind == 'turn' ? 'game_turn' : 'game_start');
-    if (!dnd && notificationsEnabled && !appActive) {
-      _notifier.show(title: a.title, body: a.body, payload: '${s.info.id}\n~games');
-    }
+    if (!dnd) _systemNotice(_router.other(account: s.info.id, buffer: '~games', title: a.title, body: a.body, kind: NotifKind.game));
     notifyListeners();
   }
 
@@ -2599,11 +2839,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A toast or an item of the bell list: the same place a system notification goes.
   void openNotification(AppNotification n) {
     n.read = true;
     toasts.remove(n);
     if (sessions.containsKey(n.accountId)) {
       final s = sessions[n.accountId]!;
+      if (n.msgid != null && n.buffer.isNotEmpty && s.isMagnup) {
+        unawaited(openMessage(n.accountId, n.buffer, n.msgid!).then((ok) {
+          if (!ok) select(n.accountId, s.buffer(n.buffer).name);
+        }));
+        return;
+      }
       if (n.buffer.isNotEmpty) s.buffer(n.buffer);
       select(n.accountId, n.buffer);
     } else {

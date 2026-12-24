@@ -2999,5 +2999,16 @@
   "e2eeChServerDowngrade": "Sunucu bu kanalı artık şifreli olarak bildirmiyor; mesajlar gönderilmiyor. Bu, sunucuda bir sorun olduğunu gösterebilir.",
   "e2eeChPlainMark": "⚠ Şifresiz:",
   "setTelecom": "Android'in arama sistemini kullan",
-  "setTelecomSub": "Bluetooth kulaklık ve araç düğmeleriyle yanıtlama, telefon görüşmesi sırasında Magnup görüşmesini bekletme. Bu telefonda sesiniz gitmiyorsa kapatın."
+  "setTelecomSub": "Bluetooth kulaklık ve araç düğmeleriyle yanıtlama, telefon görüşmesi sırasında Magnup görüşmesini bekletme. Bu telefonda sesiniz gitmiyorsa kapatın.",
+  "webCallTabTitle": "📞 Arama: {user}",
+  "webNotifBanner": "Magnup başka bir sekmedeyken arama ve mesajları kaçırmamak için tarayıcı bildirimlerini açın.",
+  "webNotifTurnOn": "Aç",
+  "webNotifNotNow": "Şimdi değil",
+  "setWebNotifTitle": "Tarayıcı bildirimleri",
+  "setWebNotifOn": "Açık: Magnup başka bir sekmede ya da pencerede iken arama ve mesajlar bildirim olarak gelir. Tıklayınca buraya dönersiniz.",
+  "setWebNotifDefault": "Kapalı: Magnup başka bir sekmedeyken aramaları kaçırmamak için açın.",
+  "setWebNotifDenied": "Bu site için bildirimler engellenmiş. Adresin yanındaki simgeye (kilit ya da ayarlar) tıklayın, Site ayarları → Bildirimler'i açın, İzin ver'i seçin ve sayfayı yenileyin.",
+  "setWebNotifUnsupported": "Bu tarayıcı bu sayfada bildirim gösteremiyor (güvenli bir https adresi gerekir).",
+  "setWebPush": "Hiçbir sekme açık değilken de",
+  "setWebPushSub": "Tarayıcı çalıştığı sürece, Magnup kapalıyken de arama ve mesajlar bu tarayıcıya ulaşır (4.2.3 ve sonrası sunucular). İçerik yalnız bu tarayıcı için şifrelenir."
 }

@@ -1083,7 +1083,7 @@
   "message.e2ee_channel": "🔒 This channel is end-to-end encrypted. Update Magnup to 4.2 or later to read its messages.",
   "push.err.https": "A UnifiedPush endpoint must be an https:// address",
   "push.err.keys": "p256dh/auth: not valid Web Push keys",
-  "push.err.kind": "kind: fcm, unifiedpush or wns",
+  "push.err.kind": "kind: fcm, unifiedpush, wns or webpush",
   "push.err.login": "Log in on this device first",
   "push.err.target": "target is required",
   "push.err.wns": "A WNS address must be https://….notify.windows.com",
@@ -1521,5 +1521,11 @@
   "upload.err.too_many": "Too many pictures, try again later",
   "webapp.wrong_origin": "This server cannot be used from this web address",
   "welcome.err.max_roles": "You can pick at most {max, plural, one{# role} other{# roles}}.",
-  "welcome.err.role_not_offered": "One of these roles is not among the roles you can pick."
+  "welcome.err.role_not_offered": "One of these roles is not among the roles you can pick.",
+  "push.call.title": "{user} is calling",
+  "push.call.voice": "Voice call",
+  "push.call.video": "Video call",
+  "push.call.answer": "Answer",
+  "push.call.decline": "Decline",
+  "push.call.missed": "Missed call: {user}"
 }

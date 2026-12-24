@@ -725,8 +725,9 @@ in their inbox (§17.1, since 3.2). The phone then fetches the messages itself.
 
 | Method | Params | Reply |
 |---|---|---|
-| `push.register` | `kind: "fcm"\|"unifiedpush"\|"wns", target, p256dh?, auth?, device?, call_key?` | `{device: id, key, call_mac?}` — one address per session; logging out removes it. `call_key` (4.1, §36): the phone's key for authenticating call notifications; `call_mac: true` says the server will sign them. `target` is the FCM token, the UnifiedPush endpoint (`https://`) or (4.2, §37) the Windows app's WNS channel URI (`https://*.notify.windows.com/...`). With `p256dh` and `auth` (Web Push keys) UnifiedPush bodies are encrypted (RFC 8291, `aes128gcm`). |
+| `push.register` | `kind: "fcm"\|"unifiedpush"\|"wns"\|"webpush", target, p256dh?, auth?, device?, call_key?` | `{device: id, key, call_mac?}` — one address per session; logging out removes it. `call_key` (4.1, §36): the phone's key for authenticating call notifications; `call_mac: true` says the server will sign them. `target` is the FCM token, the UnifiedPush endpoint (`https://`) or (4.2, §37) the Windows app's WNS channel URI (`https://*.notify.windows.com/...`). With `p256dh` and `auth` (Web Push keys) UnifiedPush bodies are encrypted (RFC 8291, `aes128gcm`). |
 | `push.unregister` | `device?` | `{}` — without `device`: this session's address. |
+| `push.vapid` | — | `{key}` — since 4.2.3 (§40): the server's VAPID public key (uncompressed P-256 point, unpadded base64url), the `applicationServerKey` a browser subscribes to before `push.register {kind: "webpush"}`. |
 | `push.status` | — | `{registered, call_push, gateway}` — since 4.2: what `push.register` would say now about this session's address (`call_push: "none"` when it has none); `gateway`: the server has a push gateway set. |
 
 Since 4.2 the `push.register` reply adds `call_push`: whether a call can ring this
@@ -2567,3 +2568,28 @@ Schema 37: `channels.e2ee_id`, `channels.e2ee_epoch`, `channels.e2ee_since`, `ch
 created)`; triggers `members_e2ee_left` and `devices_e2ee_left` (epoch, and waiting keys of a
 member who left). Schema 36 was reserved during 4.2 work and is unused (there is no
 schema 36 change); the 37 block checks what it adds.
+
+## 40. Browser notifications: Web Push (since 4.2.3)
+
+The web app subscribes each account's service worker registration (scope
+`magnup-sw/<account>/`) to the server's VAPID key (`push.vapid`) and registers the
+subscription with `push.register {kind: "webpush", target: <endpoint>, p256dh, auth,
+call_key}`. `p256dh` and `auth` are required; `target` follows the UnifiedPush rules
+(`https://`, a public host). `call_push` is always `"ok"`.
+
+A browser cannot fetch with its tab closed, so each push carries what the notification
+shows, always encrypted for that browser (RFC 8291, `aes128gcm`) and sent with
+`Authorization: vapid t=<JWT>, k=<key>` (RFC 8292; ES256, `aud` = the push service's origin,
+`exp` 12 hours, `sub` = the server's https address), `TTL`, `Urgency: high` and a `Topic`:
+
+- A message (the same rule as phones: private messages, mentions, replies, not muted,
+  the user has no open connection): `{"type": "msg", "id", "target", "dm", "from", "text",
+  "ts", "server", "server_name"}`, the fields of a `/api/push/pending` item. Every message
+  is its own push (no queue, no 10-second gap); `Topic` is per conversation, so an
+  undelivered push is replaced by the next one of the same conversation. TTL 24 hours.
+- A call and its end: the bodies of §13 / §36 (with `mac` under the subscription's call
+  key), plus `"l": {title, body, answer, decline, missed}` — the words of the notification
+  in the account's language. TTL 60 seconds, `Topic: call<id>`.
+
+A `404`/`410` answer forgets the subscription.
+

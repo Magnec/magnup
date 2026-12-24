@@ -9,6 +9,11 @@
 //! and builds the notification itself. Google and UnifiedPush distributors never see who
 //! wrote what.
 //!
+//! Since 4.2.3 the web app registers a browser's Web Push subscription (`kind: "webpush"`,
+//! docs/BILDIRIMLER-4-2-3.md): a browser cannot fetch with the tab closed, so the push
+//! itself carries what the notification shows, encrypted for that browser (RFC 8291), and
+//! the server signs it with its VAPID key (RFC 8292, `push.vapid`).
+//!
 //! Since 4.2 (karar 0058) the Windows app registers a WNS channel URI (`kind: "wns"`).
 //! Its wake-ups go through the same gateway, which turns them into toasts Windows shows
 //! by itself (a closed Windows app cannot fetch): "New message" without content, in the
@@ -41,6 +46,17 @@ pub fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                 "wns" => {
                     if !wns_channel_ok(target) {
                         return Err(bad(tx!("push.err.wns")));
+                    }
+                }
+                // 4.2.3: a browser's subscription; its keys are required (the push carries the
+                // notification's text, always encrypted).
+                "webpush" => {
+                    if !endpoint_ok(target, dev_targets(app)) {
+                        return Err(bad(tx!("push.err.https")));
+                    }
+                    match (os(p, "p256dh"), os(p, "auth")) {
+                        (Some(k), Some(a)) if crate::webpush::keys_ok(k, a) => {}
+                        _ => return Err(bad(tx!("push.err.keys"))),
                     }
                 }
                 "unifiedpush" => {
@@ -78,7 +94,7 @@ pub fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             };
             let key = util::new_token();
             let keys = match (os(p, "p256dh"), os(p, "auth")) {
-                (Some(k), Some(a)) if kind == "unifiedpush" => Some(json!({"p256dh": k, "auth": a}).to_string()),
+                (Some(k), Some(a)) if kind == "unifiedpush" || kind == "webpush" => Some(json!({"p256dh": k, "auth": a}).to_string()),
                 _ => None,
             };
             c.execute(
@@ -93,6 +109,11 @@ pub fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             // 4.2: can a call ring this phone while the app is closed (PROTOCOL §13)?
             out["call_push"] = json!(call_push_status(app, kind));
             Ok(out)
+        }
+        // 4.2.3: the key browsers subscribe to (`applicationServerKey`).
+        "push.vapid" => {
+            let key = crate::webpush::vapid_key(&c).ok_or_else(|| bad(tx!("push.err.keys")))?;
+            Ok(json!({ "key": crate::webpush::vapid_public(&key) }))
         }
         // 4.2: the same answer without registering (the app's settings page asks).
         "push.status" => {
@@ -186,6 +207,7 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
         return;
     }
     let mut wake: Vec<(i64, String, String, Option<String>)> = Vec::new();
+    let mut web: Vec<(i64, String, Option<String>, Value)> = Vec::new();
     let reply_author = row.reply_to.and_then(|r| db::message_by_id(c, r).ok().flatten()).map(|m| m.from_id);
     let all_allowed = match row.conv {
         Conv::Channel(ch) => ch_perms_id(c, ch, row.from_id).map(|p| p & perms::MENTION_ALL != 0).unwrap_or(false),
@@ -218,6 +240,15 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
             .map(|rows| rows.filter_map(Result::ok).collect())
             .unwrap_or_default();
         for (id, kind, target, last, keys) in devices {
+            // A browser cannot fetch with its tab closed: each message goes in its own push,
+            // encrypted for that browser (the same fields /api/push/pending gives a phone).
+            if kind == "webpush" {
+                if let Some(item) = pending_item(c, row, u) {
+                    let _ = c.execute("UPDATE push_devices SET last_push = ?1 WHERE id = ?2", rusqlite::params![now, id]);
+                    web.push((id, target, keys, item));
+                }
+                continue;
+            }
             // A Windows app never fetches (its toast says only "new message"; the app
             // reads the inbox when it opens): nothing to queue for it.
             if kind != "wns" {
@@ -228,6 +259,18 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
                 let keys = if kind == "wns" { Some(db::user_lang(c, u).code().to_string()) } else { keys };
                 wake.push((id, kind, target, keys));
             }
+        }
+    }
+    if !web.is_empty() {
+        let vapid = crate::webpush::vapid_key(c).map(std::sync::Arc::new);
+        let (server, server_name) = (app.public_url(), fit(&app.settings().name));
+        for (id, target, keys, mut item) in web {
+            item["type"] = json!("msg");
+            item["server"] = json!(server);
+            item["server_name"] = json!(server_name);
+            // A newer message of the same conversation replaces one not delivered yet.
+            let topic = format!("m{}", util::sha256_hex(item["target"].as_str().unwrap_or("")).get(..24).unwrap_or(""));
+            send_web(app, id, target, keys, vapid.clone(), item, 86_400, topic);
         }
     }
     if wake.is_empty() {
@@ -313,8 +356,10 @@ pub struct Phone {
     pub session: Option<i64>,
     /// The phone's call key (4.1): its call pushes carry `mac`.
     pub call_key: Option<String>,
-    /// The account's language (4.2): a Windows toast's words.
+    /// The account's language (4.2): a Windows toast's words, a browser's notification.
     pub lang: String,
+    /// This server's VAPID key, for a browser (4.2.3).
+    pub vapid: Option<std::sync::Arc<p256::SecretKey>>,
 }
 
 /// A call key: 32 bytes, unpadded base64url (43 characters).
@@ -358,9 +403,19 @@ pub fn call_targets(app: &App, callee: i64, caller: i64) -> Vec<Phone> {
         }
         let lang = db::user_lang(&c, callee).code().to_string();
         let Ok(mut st) = c.prepare_cached("SELECT id, kind, target, keys, session_id, call_key FROM push_devices WHERE user_id = ?1") else { return vec![] };
-        st.query_map([callee], |r| Ok(Phone { id: r.get(0)?, kind: r.get(1)?, target: r.get(2)?, keys: r.get(3)?, session: r.get(4)?, call_key: r.get(5)?, lang: lang.clone() }))
+        let mut phones: Vec<Phone> = st
+            .query_map([callee], |r| {
+                Ok(Phone { id: r.get(0)?, kind: r.get(1)?, target: r.get(2)?, keys: r.get(3)?, session: r.get(4)?, call_key: r.get(5)?, lang: lang.clone(), vapid: None })
+            })
             .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if phones.iter().any(|p| p.kind == "webpush") {
+            let key = crate::webpush::vapid_key(&c).map(std::sync::Arc::new);
+            for p in phones.iter_mut().filter(|p| p.kind == "webpush") {
+                p.vapid = key.clone();
+            }
+        }
+        phones
     };
     phones.into_iter().filter(|p| p.session.is_none_or(|s| !app.hub.session_online(s))).collect()
 }
@@ -417,6 +472,14 @@ fn send_call(app: &App, id: u64, body: Value, phones: &[Phone]) {
             if let Some(m) = ph.call_key.as_deref().and_then(|k| call_mac(k, &body)) {
                 body["mac"] = json!(m);
             }
+            if ph.kind == "webpush" {
+                // The browser's service worker shows it as it comes: its words in the
+                // account's language.
+                body["l"] = call_words(&body, &ph.lang);
+                let res = web_request(&client, dev, &ph.target, ph.keys.as_deref(), ph.vapid.as_deref(), &body, CALL_TTL_S, &topic).await;
+                web_result(ph.id, res);
+                continue;
+            }
             let res = if ph.kind == "fcm" {
                 if gateway.is_empty() {
                     continue;
@@ -465,6 +528,132 @@ fn send_call(app: &App, id: u64, body: Value, phones: &[Phone]) {
             }
         }
     });
+}
+
+/// A call notification's words for a browser (4.2.3), in the account's language.
+fn call_words(body: &Value, lang: &str) -> Value {
+    let lang = crate::i18n::Lang::from_tag(lang);
+    let f = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    if f("type") != "call" {
+        return json!({});
+    }
+    let who = if f("from_name").trim().is_empty() { f("from") } else { f("from_name").trim().to_string() };
+    let kind = if f("video") == "true" { crate::i18n::t(lang, "push.call.video", None) } else { crate::i18n::t(lang, "push.call.voice", None) };
+    let server = f("server_name");
+    json!({
+        "title": crate::i18n::t(lang, "push.call.title", Some(&json!({"user": who}))),
+        "body": if server.is_empty() { kind } else { format!("{kind} · {server}") },
+        "answer": crate::i18n::t(lang, "push.call.answer", None),
+        "decline": crate::i18n::t(lang, "push.call.decline", None),
+        "missed": crate::i18n::t(lang, "push.call.missed", Some(&json!({"user": who}))),
+    })
+}
+
+/// What a queued message shows (the phone's `/api/push/pending` item, a browser's push):
+/// None when `user` may not read it any more.
+fn pending_item(c: &Connection, m: &db::MessageRow, user: i64) -> Option<Value> {
+    if m.deleted {
+        return None;
+    }
+    // Still allowed to read it? (left the channel, lost access…)
+    let visible = match m.conv {
+        Conv::Channel(ch) => db::membership(c, ch, user).ok().flatten().is_some(),
+        Conv::Dm(_) => true,
+    };
+    if !visible {
+        return None;
+    }
+    let target = target_for(c, m.conv, user).ok()?;
+    let lang = db::user_lang(c, user);
+    // In the account's language (docs/COK-DIL.md §4): server-written lines too.
+    let raw = if db::is_encrypted(m.extra.as_ref()) {
+        String::new()
+    } else {
+        crate::i18n::message_text(m.extra.as_ref()).map(|t| crate::i18n::render_text(&t, lang).into_owned()).unwrap_or_else(|| m.text.clone())
+    };
+    let mut text: String = plain(&raw).chars().take(300).collect();
+    if text.trim().is_empty() {
+        let key = match m.extra.as_ref() {
+            Some(e) if e.get("e2ee").is_some() || e.get("e2ee_ch").is_some() => "push.encrypted",
+            Some(e) if e.get("ptt").is_some() => "push.ptt",
+            Some(e) if e.get("voice").is_some() => "push.voice",
+            Some(e) if e.get("poll").is_some() => "push.poll",
+            _ => "push.file",
+        };
+        text = crate::i18n::t(lang, key, None);
+    }
+    Some(json!({ "id": m.id, "target": target, "dm": matches!(m.conv, Conv::Dm(_)), "from": m.from, "text": text, "ts": m.ts }))
+}
+
+/// Sends one Web Push to a browser (4.2.3): encrypted for it, signed with VAPID.
+#[allow(clippy::too_many_arguments)]
+fn send_web(app: &App, id: i64, target: String, keys: Option<String>, vapid: Option<std::sync::Arc<p256::SecretKey>>, body: Value, ttl: u64, topic: String) {
+    let dev = dev_targets(app);
+    let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+    rt.spawn(async move {
+        let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build() else { return };
+        let res = web_request(&client, dev, &target, keys.as_deref(), vapid.as_deref(), &body, ttl, &topic).await;
+        web_result(id, res);
+    });
+}
+
+/// The request itself. `dev`: a development server may push to its own machine.
+#[allow(clippy::too_many_arguments)]
+async fn web_request(
+    client: &reqwest::Client,
+    dev: bool,
+    target: &str,
+    keys: Option<&str>,
+    vapid: Option<&p256::SecretKey>,
+    body: &Value,
+    ttl: u64,
+    topic: &str,
+) -> Result<reqwest::Response, String> {
+    let k: Value = keys.and_then(|k| serde_json::from_str(k).ok()).ok_or("no keys")?;
+    let enc = crate::webpush::encrypt(k["p256dh"].as_str().unwrap_or(""), k["auth"].as_str().unwrap_or(""), body.to_string().as_bytes()).ok_or("encrypt")?;
+    let vapid = vapid.ok_or("no vapid key")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let sub = web_push_sub(body["server"].as_str().unwrap_or(""));
+    let auth = crate::webpush::vapid_header(vapid, target, &sub, now).ok_or("vapid")?;
+    // The address is the browser's choice: its name must not lead into the server's own
+    // network (checked when it registered only by its text).
+    let pinned = match dev {
+        true => None,
+        false => Some(crate::api::store::public_client(target, std::time::Duration::from_secs(10)).await.map_err(|e| e.to_string())?),
+    };
+    pinned
+        .as_ref()
+        .unwrap_or(client)
+        .post(target)
+        .header("TTL", ttl.to_string())
+        .header("Urgency", "high")
+        .header("Topic", topic)
+        .header("Authorization", auth)
+        .header("Content-Encoding", "aes128gcm")
+        .header("Content-Type", "application/octet-stream")
+        .body(enc)
+        .send()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn web_result(id: i64, res: Result<reqwest::Response, String>) {
+    match res {
+        // The subscription is gone (the browser unsubscribed, its data was cleared).
+        Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND || r.status() == reqwest::StatusCode::GONE => GONE.lock().unwrap().push(id),
+        Ok(r) if !r.status().is_success() => tracing::debug!("push webpush {id}: {}", r.status()),
+        Ok(_) => {}
+        Err(e) => tracing::debug!("push webpush {id}: {e}"),
+    }
+}
+
+/// VAPID's `sub`: the server's https address, else a mailto (RFC 8292 §2.1).
+fn web_push_sub(server: &str) -> String {
+    if server.starts_with("https://") {
+        server.to_string()
+    } else {
+        "mailto:push@magnup.com".to_string()
+    }
 }
 
 /// Text without IRC formatting codes, for a notification line.
@@ -549,7 +738,7 @@ fn note_wake(gateway: &str, kind: &str, status: reqwest::StatusCode) {
 /// / WNS credentials), "unreachable", or "unknown" (an older gateway, or not checked yet).
 /// UnifiedPush goes straight to the phone's distributor: "ok".
 pub fn call_push_status(app: &App, kind: &str) -> &'static str {
-    if kind == "unifiedpush" {
+    if kind == "unifiedpush" || kind == "webpush" {
         return "ok";
     }
     let url = app.settings().push_gateway.trim().trim_end_matches('/').to_string();
@@ -657,7 +846,6 @@ pub async fn pending(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
     if hash != util::sha256_hex(key) {
         return (StatusCode::UNAUTHORIZED, "wrong key").into_response();
     }
-    let lang = db::user_lang(&c, user);
     let ids: Vec<i64> = match c.prepare_cached("SELECT message_id FROM push_pending WHERE device_id = ?1 ORDER BY message_id LIMIT 50") {
         Ok(mut st) => st.query_map([dev], |r| r.get(0)).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default(),
         Err(_) => vec![],
@@ -666,36 +854,9 @@ pub async fn pending(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
     let mut items = Vec::new();
     for id in ids {
         let Ok(Some(m)) = db::message_by_id(&c, id) else { continue };
-        if m.deleted {
-            continue;
+        if let Some(item) = pending_item(&c, &m, user) {
+            items.push(item);
         }
-        // Still allowed to read it? (left the channel, lost access…)
-        let visible = match m.conv {
-            Conv::Channel(ch) => db::membership(&c, ch, user).ok().flatten().is_some(),
-            Conv::Dm(_) => true,
-        };
-        if !visible {
-            continue;
-        }
-        let Ok(target) = target_for(&c, m.conv, user) else { continue };
-        // In the account's language (docs/COK-DIL.md §4): server-written lines too.
-        let raw = if db::is_encrypted(m.extra.as_ref()) {
-            String::new()
-        } else {
-            crate::i18n::message_text(m.extra.as_ref()).map(|t| crate::i18n::render_text(&t, lang).into_owned()).unwrap_or_else(|| m.text.clone())
-        };
-        let mut text: String = plain(&raw).chars().take(300).collect();
-        if text.trim().is_empty() {
-            let key = match m.extra.as_ref() {
-                Some(e) if e.get("e2ee").is_some() || e.get("e2ee_ch").is_some() => "push.encrypted",
-                Some(e) if e.get("ptt").is_some() => "push.ptt",
-                Some(e) if e.get("voice").is_some() => "push.voice",
-                Some(e) if e.get("poll").is_some() => "push.poll",
-                _ => "push.file",
-            };
-            text = crate::i18n::t(lang, key, None);
-        }
-        items.push(json!({ "id": m.id, "target": target, "dm": matches!(m.conv, Conv::Dm(_)), "from": m.from, "text": text, "ts": m.ts }));
     }
     let server = app.settings().name.clone();
     axum::Json(json!({ "server": server, "items": items })).into_response()

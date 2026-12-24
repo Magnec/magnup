@@ -1,6 +1,10 @@
-// Web build: no phone notifications or background service (see mobile.dart).
+// Web build: no phone notifications or background service (see mobile.dart). The push
+// keys (Web Push, 4.2.3) are kept in the browser's storage.
+
+import 'dart:convert';
 
 import 'call_push.dart';
+import 'plat/plat.dart' as plat;
 
 bool get isAndroid => false;
 
@@ -64,9 +68,31 @@ class Mobile {
   Future<void> keepAwake(int seconds) async {}
 }
 
-Future<Map<String, dynamic>> loadCreds() async => {};
-Future<void> saveCred(String account, Map<String, dynamic>? cred) async {}
-Future<void> deleteCreds() async {}
+const _credsFile = 'push.json';
+
+/// Per account: {server, name, device, key, call_key}: this browser's Web Push
+/// registration with each server (notifier_web.dart, AppState._pushRegister).
+Future<Map<String, dynamic>> loadCreds() async {
+  try {
+    final t = plat.readText(_credsFile);
+    if (t == null) return {};
+    return (jsonDecode(t) as Map<String, dynamic>?) ?? {};
+  } catch (_) {
+    return {};
+  }
+}
+
+Future<void> saveCred(String account, Map<String, dynamic>? cred) async {
+  final all = await loadCreds();
+  if (cred == null) {
+    all.remove(account);
+  } else {
+    all[account] = cred;
+  }
+  plat.writeText(_credsFile, jsonEncode(all));
+}
+
+Future<void> deleteCreds() async => plat.deleteFile(_credsFile);
 Future<void> fetchPending({bool foreground = false}) async {}
 void registerFirebaseBackground() {}
 Future<void> unifiedPushBackground() async {}

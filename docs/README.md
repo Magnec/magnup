@@ -40,6 +40,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [SUNUCU-KLASORLERI.md](SUNUCU-KLASORLERI.md) | Sunucu listesi (3.1): sürükle-bırak sıralama, klasörler (ad, renk, daralt/aç), IRC ağları aynı listede, cihazda saklama | Güncel |
 | [ARAMA-AKISI.md](ARAMA-AKISI.md) | Bire bir arama akışı (4.2.1): sunucu ve uygulama durum makinesi, birden çok cihaz, kopan bağlantılar, senaryolar ve testleri, 4.2.0 "yanıtla düğmesi yok" kök nedenleri | Güncel |
 | [MEDYA-TESTLERI.md](MEDYA-TESTLERI.md) | 4.2.1: gerçek Chrome ile ses/görüntü ölçümü (tools/e2e), bozuk ağ senaryoları, önce/sonra sayılar; web'de çalmayan ses, RED, dolgu, susturma, kesinti sonrası görüntü; Android biçimli göndericiler | Güncel |
+| [BILDIRIMLER-4-2-3.md](BILDIRIMLER-4-2-3.md) | 4.2.3: bildirimler her platformda: tek karar yeri (NotificationRouter), web'de arama bildirimi (Cevapla/Reddet), sekmenin çalması, izin şeridi, Web Push (VAPID), tıklamanın gittiği yer; tarayıcıların izin verdikleri, testler, elle denenecekler | Güncel |
 | [TELSIZ.md](TELSIZ.md) | Telsiz kanalı (3.1): bas-konuş, bir anda tek kişi, sesler sırayla çalar ve süre dolunca silinir; izin, tasarım, sunucu ve uygulama ayrıntısı | Güncel |
 | [GELEN-KUTUSU.md](GELEN-KUTUSU.md) | Mesaj kutusu (3.2): Mesajlar ve Etkinlik sekmeleri, gruplama, öğe öğe okundu, kaydırma, sessize alma, arama; sunucu tabloları ve hız | Güncel |
 | [PERFORMANS.md](PERFORMANS.md) | Sunucu akıcılığı (3.0, 3.2): ölçümler, veritabanı kilidi ve iş parçacığı kuralları, dizinler, dakika işleri, hazır deyim önbelleği | Güncel |

@@ -124,7 +124,9 @@ class _MagnupAppState extends State<MagnupApp> with WidgetsBindingObserver {
           }
           return MaterialApp(
             // On the web the tab shows the server's name (karar 0046).
-            title: plat.isWeb && (state.current?.isMagnup ?? false) ? '${state.current!.title} · Magnup' : 'Magnup',
+            // The browser tab: the server's name, with the private messages and mentions
+            // waiting in front ("(3) Server · Magnup").
+            title: plat.isWeb ? webTabTitle(state) : 'Magnup',
             debugShowCheckedModeBanner: false,
             // The device's language unless one is chosen in Settings; English when the
             // app does not have it (docs/COK-DIL.md §6). Flutter's own texts (tooltips,
@@ -251,3 +253,10 @@ This program is free software: you can redistribute it and/or modify it under th
 Additional permission under GNU AGPL version 3 section 7: If you modify this Program, or any covered work, by linking or combining it with Google Play services, Firebase Cloud Messaging or Google ML Kit (or modified versions of those libraries), containing parts covered by the terms of their respective licenses, the licensors of this Program grant you additional permission to convey the resulting work. Corresponding Source for a non-source form of such a combination shall not include the source code for the parts of those libraries used as well as that of the covered work.
 
 Kaynak kodu / Source code: https://github.com/Magnec/magnup''';
+
+/// The tab's title on the web (4.2.3: the unread count in front).
+String webTabTitle(AppState state) {
+  final base = (state.current?.isMagnup ?? false) ? '${state.current!.title} · Magnup' : 'Magnup';
+  final n = state.attentionCount;
+  return n > 0 ? '(${n > 99 ? '99+' : n}) $base' : base;
+}

@@ -6,6 +6,14 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 4.2.3 — (yayımlanmadı)
+
+- **Bildirimler her platformda** ([docs/BILDIRIMLER-4-2-3.md](docs/BILDIRIMLER-4-2-3.md)). **Web'de başka sekmedeyken arama kaçırılıyordu:** web uygulaması sunucudan geleni 50 ms'lik bir zamanlayıcıyla işliyordu, Chrome ise arka plan sekmesinin zamanlayıcılarını dakikada bire kadar yavaşlatır; arama çoğu zaman görülmeden bitiyordu. Artık her mesaj geldiği anda işlenir. Bildirim izni sayfa açılınca değil, uygulamanın kendi şeridindeki **Aç** ile istenir (tarayıcılar tıklamasız soruyu gizliyor ya da reddediyordu; bildirim hiç çıkmıyordu). Gelen aramada sekme arkadaysa ya da pencere odakta değilse **Cevapla / Reddet** düğmeli, kalıcı bir sistem bildirimi çıkar; sekme çalar, başlığı "📞 Arama: X" ile yanıp söner, simgesinde yeşil nokta belirir; arama cevaplanınca, reddedilince, iptal edilince ya da başka cihazda cevaplanınca hepsi kalkar, cevapsızsa "Cevapsız arama" kalır. Başlıkta ve simgede okunmamış sayısı. İzin engellenmişse Ayarlar → Bildirimler → Tarayıcı bildirimleri nasıl açılacağını söyler.
+- **Sekme kapalıyken de (Web Push):** tarayıcı çalıştığı sürece mesajlar ve aramalar (düğmeli) gelir; içerik yalnız o tarayıcının çözebileceği biçimde şifreli (RFC 8291), sunucu VAPID ile imzalar (RFC 8292). Sunucu: `push.vapid`, `push.register {kind: "webpush"}` (PROTOCOL §40).
+- **Bildirime tıklamak** her platformda aynı yere gider: pencere/sekme öne gelir (Windows'ta tepsiden de, Linux'ta simge durumundan da), doğru sunucu, konuşma ve mesaj açılır (özel konuşma penceresi yoksa açılır); arama bildiriminde Cevapla cevaplar, Reddet pencereyi açmadan reddeder, bildirimin kendisi çalma kartını gösterir. Sekme kapalıysa uygulama o konuşmayla açılır. Uygulama içi bildirimler (köşe kutucukları, zil listesi) de mesaja gider. Ne gösterileceğine ve tıklamanın nereye gideceğine artık tek bir yer karar verir (`NotificationRouter`).
+- Linux ve Windows: arama bildiriminde Cevapla / Reddet (Windows'ta gelen arama toast'ı); Windows'ta kapalı uygulamanın yerel toast'ına tıklamak uygulamayı açıp konuşmaya gider.
+- Android: mesaj bildirimine dokunmak uygulama kapalıyken de tam o konuşmayı ve mesajı açar; bildirimler sunucu başına gruplanır (özetle); bir konuşma okununca bildirimleri kalkar.
+
 ## 4.2.2 — 2026-12-24
 
 - Android: Ayarlar → Telefon'da **Android'in arama sistemini kullan** anahtarı (varsayılan açık). Bir telefonda Telecom ile ses sorunu olursa kapatılır; uygulama 4.2.1'deki gibi çalışır.

@@ -5,6 +5,14 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 4.2.3 — (unreleased)
+
+- **Notifications on every platform** ([docs/BILDIRIMLER-4-2-3.md](docs/BILDIRIMLER-4-2-3.md), Turkish). **On the web, calls were missed while in another tab:** the web app handled what the server sent on a 50 ms timer, and Chrome slows a background tab's timers down to once a minute; a call often ended unseen. Every message is now handled as it arrives. The notification permission is asked from the app's own banner (**Turn on**), not at page load (browsers hid or refused the unprompted question, so no notification ever appeared). An incoming call while the tab is in the background or the window is unfocused shows a persistent system notification with **Answer / Decline**; the tab rings, its title flashes "📞 Call: X" and its icon gets a green dot; all of it goes when the call is answered, declined, cancelled or answered on another device, and a missed call leaves "Missed call". The unread count is in the title and on the icon. When notifications are blocked, Settings → Notifications → Browser notifications says how to allow them.
+- **Also with the tab closed (Web Push):** while the browser runs, messages and calls (with buttons) arrive; the contents are encrypted for that browser only (RFC 8291) and signed by the server with VAPID (RFC 8292). Server: `push.vapid`, `push.register {kind: "webpush"}` (PROTOCOL §40).
+- **Clicking a notification** goes to the same place on every platform: the window or tab comes to the front (from the Windows tray and a minimised Linux window too), the right server, conversation and message open (a private conversation's window is opened if needed); on a call, Answer answers, Decline declines without opening the window, the notification itself shows the ringing card. With the tab closed the app opens at that conversation. In-app notifications (toasts, the bell list) go to the message too. One place decides what a notification shows and where a click goes (`NotificationRouter`).
+- Linux and Windows: Answer / Decline on call notifications (an incoming-call toast on Windows); on Windows a local toast of a closed app opens the app at the conversation.
+- Android: tapping a message notification opens exactly that conversation and message, also from a cold start; notifications are grouped per server (with a summary); reading a conversation clears its notifications.
+
 ## 4.2.2 — 2026-12-24
 
 - Android: **Use Android's call system** switch in Settings → Phone (on by default). If a phone has audio trouble with Telecom, turn it off and the app works as in 4.2.1.

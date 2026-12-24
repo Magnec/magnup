@@ -7435,5 +7435,24 @@
   "e2eeChServerDowngrade": "The server no longer reports this channel as encrypted; messages are not sent. This may indicate a problem with the server.",
   "e2eeChPlainMark": "⚠ Not encrypted:",
   "setTelecom": "Use Android's call system",
-  "setTelecomSub": "Answer with Bluetooth headsets and car buttons, and hold Magnup calls during phone calls. Turn off if your voice doesn't get through on this phone."
+  "setTelecomSub": "Answer with Bluetooth headsets and car buttons, and hold Magnup calls during phone calls. Turn off if your voice doesn't get through on this phone.",
+  "webCallTabTitle": "📞 Call: {user}",
+  "@webCallTabTitle": {
+    "description": "Browser tab title while a call rings.",
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "webNotifBanner": "Turn on browser notifications so you don't miss calls and messages while Magnup is in another tab.",
+  "webNotifTurnOn": "Turn on",
+  "webNotifNotNow": "Not now",
+  "setWebNotifTitle": "Browser notifications",
+  "setWebNotifOn": "On: calls and messages show a notification while Magnup is in another tab or window. Clicking it brings you back here.",
+  "setWebNotifDefault": "Off: turn them on so you don't miss calls while Magnup is in another tab.",
+  "setWebNotifDenied": "Notifications are blocked for this site. Click the icon next to the address (lock or settings), open Site settings → Notifications, choose Allow, then reload the page.",
+  "setWebNotifUnsupported": "This browser can't show notifications on this page (it needs a secure https address).",
+  "setWebPush": "Also when no tab is open",
+  "setWebPushSub": "Calls and messages reach this browser while it is running, even with Magnup closed (servers from 4.2.3). Contents are encrypted for this browser only."
 }

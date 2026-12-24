@@ -95,10 +95,15 @@ object MagnupTelecom {
 
     /** Can this phone take self-managed calls at all? */
     fun supported(ctx: Context): Boolean {
-        if (broken || !wanted(ctx)) return false
+        if (broken || !wanted(ctx)) {
+            Log.i(TAG, "not used (broken=$broken, wanted=${wanted(ctx)})")
+            return false
+        }
         return try {
-            ctx.packageManager.hasSystemFeature("android.software.connectionservice") &&
+            val ok = ctx.packageManager.hasSystemFeature("android.software.connectionservice") &&
                 ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
+            if (!ok) Log.i(TAG, "not supported on this phone")
+            ok
         } catch (_: Exception) {
             false
         }
@@ -124,6 +129,7 @@ object MagnupTelecom {
                 .addSupportedUriScheme(SCHEME)
                 .build()
             tm(ctx)?.registerPhoneAccount(acc) ?: return false
+            Log.i(TAG, "phone account registered")
             registered = true
             true
         } catch (e: Exception) {
@@ -162,6 +168,7 @@ object MagnupTelecom {
             putBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS, extras)
             if (video) putInt(TelecomManager.EXTRA_INCOMING_VIDEO_STATE, VideoProfile.STATE_BIDIRECTIONAL)
         }
+        Log.i(TAG, "incoming $k active=$active")
         try {
             tm(ctx)?.addNewIncomingCall(handle(ctx), b)
         } catch (e: Exception) {
@@ -189,6 +196,7 @@ object MagnupTelecom {
             putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, extras)
             putInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, if (video) VideoProfile.STATE_BIDIRECTIONAL else VideoProfile.STATE_AUDIO_ONLY)
         }
+        Log.i(TAG, "outgoing $k")
         try {
             tm(ctx)?.placeCall(Uri.fromParts(SCHEME, peer, null), b)
         } catch (e: Exception) {
@@ -203,6 +211,7 @@ object MagnupTelecom {
             wanted[k] = "active"
             calls[k]
         }
+        Log.i(TAG, "active $k (connection ${if (c != null) "known" else "not yet"})")
         if (c != null) {
             main.post { c.talk() }
             return
@@ -263,6 +272,7 @@ object MagnupTelecom {
             if (old == null) calls[k] = c
             Pair(wanted[k], old != null)
         }
+        Log.i(TAG, "connection created $k incoming=$incoming want=$want")
         if (twice) {
             // Telecom made a second connection for a call it already has: gone at once.
             main.post { c.finish("local") }
@@ -420,6 +430,7 @@ class MagnupConnection(
     }
 
     override fun onHold() {
+        Log.i("MagnupTelecom", "hold $account|$callId")
         setOnHold()
         MagnupTelecom.toDart(ctx, this, "hold")
     }
@@ -444,6 +455,7 @@ class MagnupConnection(
     }
 
     override fun onMuteStateChanged(isMuted: Boolean) {
+        Log.i("MagnupTelecom", "mute state $isMuted")
         report(lastRoute, isMuted)
     }
 
@@ -495,6 +507,7 @@ class MagnupConnection(
     fun finish(reason: String) {
         if (done) return
         done = true
+        Log.i("MagnupTelecom", "finish $account|$callId $reason (state $state)")
         val cause = when (reason) {
             "remote" -> DisconnectCause.REMOTE
             "missed" -> DisconnectCause.MISSED
