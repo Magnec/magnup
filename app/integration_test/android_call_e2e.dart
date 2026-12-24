@@ -107,6 +107,9 @@ Future<void> _run(AppState app) async {
   if (cfg['direction'] == 'out') {
     final err = await app.startCall(id, cfg['peer'] as String, video: cfg['video'] == true);
     if (err != null) throw StateError('call: $err');
+  } else if (cfg['direction'] == 'inbg') {
+    // In the background: the host taps Answer on the call notification, as a person does.
+    _log('waiting in the background');
   } else {
     await _until(() => app.call?.incoming == true && app.call?.state == 'ringing', 60, 'incoming call');
     await Future<void>.delayed(const Duration(seconds: 1));

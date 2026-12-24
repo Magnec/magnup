@@ -116,6 +116,31 @@ def adb(*args, check=True, timeout=60):
     return r.stdout
 
 
+def tap_text(words, timeout=30):
+    """Taps the first thing on screen whose text says one of `words` (the call
+    notification's Answer button). Returns what was tapped, or None."""
+    import re
+
+    end = time.time() + timeout
+    expanded = False
+    while time.time() < end:
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False, timeout=30)
+        xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+        for node in re.findall(r"<node [^>]*>", xml):
+            attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', node))
+            label = next((attrs.get(k, "").strip() for k in ("text", "content-desc") if attrs.get(k, "").strip().lower() in words), None)
+            b = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", attrs.get("bounds", ""))
+            if label and b:
+                x1, y1, x2, y2 = map(int, b.groups())
+                adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                return label
+        if not expanded and time.time() > end - timeout + 6:
+            adb("shell", "cmd", "statusbar", "expand-notifications", check=False)
+            expanded = True
+        time.sleep(1)
+    return None
+
+
 def grow(rows, get):
     """How much a counter grew over the rows (None: never reported)."""
     vals = [get(r) for r in rows]
@@ -184,7 +209,7 @@ def main():
     ap.add_argument("--apk", required=True)
     ap.add_argument("--magnupd", default=None)
     ap.add_argument("--chrome", default="/usr/bin/google-chrome")
-    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain")
+    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain,inbg:telecom,inbg:plain")
     ap.add_argument("--secs", type=int, default=15)
     ap.add_argument("--ctrl-port", type=int, default=8799)
     ap.add_argument("--out", default=None)
@@ -241,7 +266,19 @@ def main():
             try:
                 if not ctrl.ready.wait(180):
                     raise RuntimeError("the app did not log in")
-                if direction == "in":
+                if direction == "inbg":
+                    # The app goes to the background; the call rings with its notification
+                    # and Answer is tapped there (the owner's case in 4.2.1/4.2.2).
+                    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                    time.sleep(3)
+                    r = c.ok("call.start", {"user": droid, "video": False})
+                    c.join(r["room"])
+                    res_tap = tap_text({"answer", "yanıtla", "cevapla"})
+                    print(f"    tapped: {res_tap}", flush=True)
+                    if not res_tap:
+                        adb("shell", "screencap", "-p", "/sdcard/s.png", check=False)
+                        subprocess.run(["adb", "pull", "/sdcard/s.png", str(out / f"{case.replace(':', '-')}-noanswer.png")], capture_output=True)
+                elif direction == "in":
                     r = c.ok("call.start", {"user": droid, "video": False})
                     c.join(r["room"])
                 else:
