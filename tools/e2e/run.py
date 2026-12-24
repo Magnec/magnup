@@ -50,13 +50,15 @@ def free_udp_tcp_port():
 
 
 class Server:
-    def __init__(self, magnupd, web, workdir, extra_env=None, public_ip="127.0.0.1", public_url=None):
+    def __init__(self, magnupd, web, workdir, extra_env=None, public_ip="127.0.0.1", public_url=None, tls_mode="none"):
         self.magnupd = magnupd
         self.dir = Path(workdir)
         self.http = free_port()
         self.udp = free_udp_tcp_port()
         self.turn = free_udp_tcp_port()
         self.base = f"http://127.0.0.1:{self.http}"
+        # What the pages open: the server itself, or the reverse proxy in front (--proxy).
+        self.page_base = self.base
         webdir = self.dir / "web"
         webdir.mkdir(parents=True, exist_ok=True)
         if web:
@@ -75,7 +77,7 @@ web_dir = "{webdir}"
 [http]
 listen = "127.0.0.1:{self.http}"
 [tls]
-mode = "none"
+mode = "{tls_mode}"
 [voice]
 enabled = true
 udp_port = {self.udp}
@@ -193,6 +195,7 @@ class Browser:
             is_mobile=mobile,
             has_touch=mobile,
             permissions=["microphone", "camera"],
+            ignore_https_errors=True,
         )
         p = ctx.new_page()
         p.on("console", lambda m: None)
@@ -212,8 +215,8 @@ class Client:
 
     def __init__(self, browser, server, name, token):
         self.name = name
-        self.page = browser.page(server.base + "/e2e/client.html")
-        self.page.evaluate("([b, t, n]) => E2E.login(b, t, n)", [server.base, token, name])
+        self.page = browser.page(server.page_base + "/e2e/client.html")
+        self.page.evaluate("([b, t, n]) => E2E.login(b, t, n)", [server.page_base, token, name])
 
     def js(self, expr, arg=None):
         return self.page.evaluate(expr, arg)
@@ -839,6 +842,44 @@ def webui_call(ctx):
 # ---------------------------------------------------------------------- main
 
 
+def host_ip():
+    """This host's network address (not loopback): the media address a public server has."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def start_caddy(work, https, http):
+    """Caddy terminating TLS in front of magnupd, as on the official server
+    (docs/SUNUCU-KURULUM.md: `chat.example.com { reverse_proxy 127.0.0.1:8080 }`)."""
+    cf = Path(work) / "Caddyfile"
+    cf.write_text(f"""{{
+\tadmin off
+\tauto_https disable_redirects
+\tstorage file_system {work}/caddy
+\tskip_install_trust
+}}
+https://localhost:{https} {{
+\ttls internal
+\treverse_proxy 127.0.0.1:{http}
+}}
+""")
+    log = open(Path(work) / "caddy.log", "w")
+    p = subprocess.Popen(["caddy", "run", "--config", str(cf), "--adapter", "caddyfile"], stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, HOME=str(work), XDG_DATA_HOME=str(work)))
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", https), timeout=1).close()
+            return p
+        except OSError:
+            time.sleep(0.2)
+    raise RuntimeError("caddy did not start; see caddy.log")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scenarios", nargs="*")
@@ -850,6 +891,7 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--headful", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the work folder")
+    ap.add_argument("--proxy", action="store_true", help="production topology: magnupd in tls.mode=proxy behind Caddy (HTTPS, internal certificate), media on this host's network address")
     args = ap.parse_args()
     if args.list:
         for k, f in SCENARIOS.items():
@@ -867,7 +909,16 @@ def main():
     speech = work / "speech.wav"
     subprocess.run([sys.executable, str(HERE / "speech.py"), str(speech), "60"], check=True, capture_output=True)
     sys.path.insert(0, str(HERE))
-    server = Server(args.magnupd, args.web, work)
+    caddy = None
+    if args.proxy:
+        ip = host_ip()
+        https = free_port()
+        server = Server(args.magnupd, args.web, work, public_ip=ip, public_url=f"https://localhost:{https}", tls_mode="proxy")
+        caddy = start_caddy(work, https, server.http)
+        server.page_base = f"https://localhost:{https}"
+        print(f"proxy: https://localhost:{https} -> {server.base}, media on {ip}", flush=True)
+    else:
+        server = Server(args.magnupd, args.web, work)
     browser = Browser(args.chrome, speech, headless=not args.headful)
     ctx = Ctx(args, server, browser, work)
     out = Path(args.out) if args.out else work / "results.json"
@@ -893,6 +944,8 @@ def main():
     finally:
         browser.close()
         server.stop()
+        if caddy:
+            caddy.kill()
         print(f"results: {out}  (work folder {work})")
         if not args.keep and not args.out:
             pass

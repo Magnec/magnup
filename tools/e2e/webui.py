@@ -143,6 +143,7 @@ def run_webui(ctx):
             has_touch=mobile,
             locale="tr-TR",
             permissions=["microphone", "camera", "notifications"],
+            ignore_https_errors=True,
         )
         bctx.add_init_script(HOOK)
         page = bctx.new_page()
@@ -150,7 +151,7 @@ def run_webui(ctx):
         page.on("pageerror", lambda e: errors.append(str(e)[:300]))
         r = {}
         try:
-            login(page, ctx.server.base, callee, out, tag)
+            login(page, ctx.server.page_base, callee, out, tag)
             a = Client(ctx.browser, ctx.server, caller, toks[caller])
             for kind in ("voice", "video", "decline", "cancel"):
                 video = kind == "video"

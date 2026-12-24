@@ -41,8 +41,8 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config pulseaudio
-          pip install playwright websocket-client numpy
+          sudo apt-get install -y libssl-dev pkg-config pulseaudio python3-numpy
+          python3 -m pip install --user --break-system-packages playwright websocket-client
 
       - uses: dtolnay/rust-toolchain@stable
         with:

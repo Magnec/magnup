@@ -201,7 +201,7 @@ def main():
         print("==> installing", flush=True)
         adb("install", "-r", "-g", args.apk, timeout=300)
     speech = work / "speech.wav"
-    subprocess.run([sys.executable, str(HERE / "speech.py"), str(speech), "60"], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(HERE / "speech.py"), str(speech), "60"], check=True)
     browser = e2e.Browser(args.chrome, str(speech))
     results = {}
     try:
