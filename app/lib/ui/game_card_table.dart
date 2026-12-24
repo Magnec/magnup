@@ -1536,6 +1536,7 @@ Future<void> showLastTrick(BuildContext context, CardView v) async {
     builder: (ctx) => AlertDialog(
       backgroundColor: const Color(0xFF241A14),
       title: Text(l10n.cardLastTrick, style: const TextStyle(color: GameMat.textOnRoom)),
+      scrollable: true,
       content: SizedBox(
         width: 360,
         child: Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [

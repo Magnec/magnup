@@ -55,6 +55,7 @@ Future<void> showNearbyScreen(BuildContext context, String accountId) async {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.blNearby),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: Text(l10n.nbWebHelp),
@@ -423,6 +424,7 @@ Future<void> showSafeAnswer(BuildContext context, String accountId, String statu
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(status == 'ok' ? l10n.blSafety : l10n.nbNeedHelp),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -750,6 +752,7 @@ class _SettingsSheet extends StatelessWidget {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: Text(l10n.nbDeleteCarried),
+                          scrollable: true,
                           content: Text(l10n.nbDeleteCarriedBody),
                           actions: [
                             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.commonCancel)),
@@ -935,6 +938,7 @@ class _SafetyViewState extends State<_SafetyView> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.nbEndPoll),
+        scrollable: true,
         content: Text(l10n.nbEndPollBody),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.commonCancel)),

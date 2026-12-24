@@ -281,15 +281,16 @@ class _PollCardState extends State<PollCard> {
           }),
         const SizedBox(height: 4),
         Row(children: [
-          Text(
+          Expanded(
+            child: Text(
             '${l10n.pollVoters(voters)} · ${closed ? l10n.pollEnded : l10n.pollTimeLeft(left.inHours > 0 ? l10n.durHoursShort(left.inHours) : l10n.durMinutesShort(left.inMinutes.clamp(1, 59)))}${p['anonymous'] == true ? ' · ${l10n.pollAnonymous}' : ''}',
             style: TextStyle(fontSize: 12, color: MagnupColors.muted),
+            ),
           ),
-          const Spacer(),
           if (multi && !closed && _picked != null)
-            FilledButton(onPressed: _busy ? null : () => send(_picked!), child: Text(l10n.pollVote))
+            Flexible(child: FilledButton(onPressed: _busy ? null : () => send(_picked!), child: Text(l10n.pollVote, overflow: TextOverflow.ellipsis)))
           else if (!closed && mine.isNotEmpty && widget.onVote != null)
-            TextButton(onPressed: _busy ? null : () => send(<int>{}), child: Text(l10n.pollUndoVote)),
+            Flexible(child: TextButton(onPressed: _busy ? null : () => send(<int>{}), child: Text(l10n.pollUndoVote, overflow: TextOverflow.ellipsis))),
         ]),
       ]),
     );

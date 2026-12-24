@@ -1314,3 +1314,285 @@ async fn the_room_hears_each_connections_quality() {
     let burak = st["participants"].as_array().unwrap().iter().find(|p| p["user"] == "burak").unwrap().clone();
     assert_eq!(burak["quality"], "good", "{st}");
 }
+
+// ------------------------------------------------------------------ 4.2.1: call flow scenarios
+// docs/ARAMA-AKISI.md lists them; each test names its scenario numbers.
+
+/// Another device (its own login session) of someone who already has an account.
+async fn device(s: &Srv, name: &str, label: &str) -> Peer {
+    let (ws, _) = tokio_tungstenite::connect_async(s.base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut p = Peer { ws, next: 0, events: vec![] };
+    p.ok("hello", json!({"protocol": "magnup/1"})).await;
+    p.ok("auth.login", json!({"login": name, "password": "parola123", "device": label})).await;
+    wait_event(&mut p, "ready").await;
+    p
+}
+
+/// The `call.state` events of a call, waiting a moment for them.
+async fn states_of(p: &mut Peer, id: u64) -> Vec<String> {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    p.take_events("call.state").await.into_iter().filter(|e| e["id"] == id).map(|e| e["state"].as_str().unwrap_or("").to_string()).collect()
+}
+
+/// S1 the caller cancels, S2 the callee declines, S3 answering a video call without the
+/// camera (the server does not care), S17 answering twice on the same device, S19 declining
+/// after answering, S20 a client without caps (3.x/4.1 shape) on both ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_cancel_decline_answer_twice_decline_after_answer() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+
+    // S1: cancelled while it rings: the callee stops ringing, both read a missed call.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    assert_eq!(wait_event(&mut b, "call.ringing").await["id"], id);
+    a.ok("call.end", json!({"id": id})).await;
+    let st = wait_event(&mut b, "call.state").await;
+    assert_eq!((st["state"].as_str(), st["reason"].as_str()), (Some("ended"), Some("cancelled")));
+    assert_eq!(wait_event(&mut b, "message.new").await["message"]["text"], "📞 Cevapsız sesli arama");
+    // Gone: answering it now is refused, a new call can be made.
+    assert_eq!(b.code("call.accept", json!({"id": id})).await, "not_found");
+
+    // S2: declined.
+    a.take_events("call.state").await;
+    let id = a.ok("call.start", json!({"user": "burak", "video": true})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.decline", json!({"id": id})).await;
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!(st["reason"], "declined");
+    a.take_events("message.new").await;
+
+    // S3 + S17: answered (a video call; the callee may keep the camera off), then the same
+    // device asks again (a second tap, a lost reply): it still has the call.
+    let id = a.ok("call.start", json!({"user": "burak", "video": true})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    let r = b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(r["video"], true);
+    let again = b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(again["room"], format!("call:{id}"));
+    assert_eq!(states_of(&mut a, id).await, ["active"], "one `active`, not two");
+    a.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    b.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+
+    // S19: "decline" pressed after answering: it ends the call for both, not "declined".
+    b.ok("call.decline", json!({"id": id})).await;
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!((st["state"].as_str(), st["reason"].as_str()), (Some("ended"), Some("ended")));
+    let rec = wait_event(&mut a, "message.new").await;
+    assert!(rec["message"]["text"].as_str().unwrap().starts_with("📞 Görüntülü arama · 0:0"), "{rec}");
+    // Both are out of the room.
+    assert_eq!(a.code("voice.offer", json!({"room": format!("call:{id}"), "sdp": "v=0"})).await, "not_found");
+}
+
+/// S5 the callee is in another call or in a voice room, S6 both call each other at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_busy_and_calling_each_other() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let (mut c, _) = login_token(&s, "cem").await;
+
+    // S6: Ayşe calls Burak; Burak's own call to Ayşe a moment later is refused (she is in
+    // a call: hers to him), and hers still rings for him: he answers it.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    assert_eq!(b.code("call.start", json!({"user": "ayse"})).await, "conflict");
+    assert_eq!(wait_event(&mut b, "call.ringing").await["id"], id);
+    assert!(states_of(&mut a, id).await.is_empty(), "her call is not touched");
+    b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(wait_event(&mut a, "call.state").await["state"], "active");
+
+    // S5: Cem calls Burak, who is in a call: refused at once, nothing rings.
+    assert_eq!(c.code("call.start", json!({"user": "burak"})).await, "conflict");
+    assert_eq!(c.code("call.start", json!({"user": "ayse"})).await, "conflict");
+    assert!(b.take_events("call.ringing").await.is_empty());
+    a.ok("call.end", json!({"id": id})).await;
+    wait_event(&mut b, "call.state").await;
+
+    // S5: in a voice room is not "busy": it rings; answering and joining the call takes
+    // him out of the room (one room at a time), the room carries on without him.
+    c.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    c.ok("voice.join", json!({"room": "#oda"})).await;
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.accept", json!({"id": id})).await;
+    b.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    c.take_events("voice.state").await;
+    b.take_events("voice.state").await;
+    a.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    let st = wait_event(&mut b, "voice.state").await;
+    assert_eq!(st["room"], format!("call:{id}"));
+    assert_eq!(st["participants"].as_array().unwrap().len(), 2, "{st}");
+    assert!(states_of(&mut a, id).await.iter().all(|s| s != "ended"), "the call is up");
+}
+
+/// S7 the callee has two devices, S8 the caller has two devices. Before 4.2.1 the caller's
+/// second device joined the call's room on `active` and pushed the first one out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_two_devices_on_either_side() {
+    let s = start_voice(|_| {}).await;
+    let (mut a1, _) = login_token(&s, "ayse").await;
+    let (mut b1, _) = login_token(&s, "burak").await;
+    let mut a2 = device(&s, "ayse", "telefon").await;
+    let mut b2 = device(&s, "burak", "telefon").await;
+
+    let id = a1.ok("call.start", json!({"user": "burak", "video": true})).await["id"].as_u64().unwrap();
+    let room = format!("call:{id}");
+    // Both of Burak's devices ring; Ayşe's other device shows "calling…".
+    assert_eq!(wait_event(&mut b1, "call.ringing").await["id"], id);
+    assert_eq!(wait_event(&mut b2, "call.ringing").await["id"], id);
+    let st = wait_event(&mut a2, "call.state").await;
+    assert_eq!((st["state"].as_str(), st["to"].as_str()), (Some("ringing"), Some("burak")));
+    // The device that called joins early; her other device may not.
+    a1.ok("voice.join", json!({"room": room, "caps": ["queue"]})).await;
+    assert_eq!(a2.code("voice.join", json!({"room": room})).await, "not_found");
+
+    // S7: answered on the phone: the computer stops ringing, may not answer or join.
+    b2.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(states_of(&mut b1, id).await, ["answered_elsewhere"]);
+    assert_eq!(b1.code("call.accept", json!({"id": id})).await, "conflict");
+    assert_eq!(b1.code("voice.join", json!({"room": room})).await, "not_found");
+    // S8: the calling device hears `active`; her other device stops showing the call.
+    assert_eq!(states_of(&mut a1, id).await, ["active"]);
+    assert_eq!(states_of(&mut a2, id).await, ["answered_elsewhere"]);
+    assert_eq!(a2.code("voice.join", json!({"room": room})).await, "not_found");
+    b2.ok("voice.join", json!({"room": room, "caps": ["queue"]})).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let st = wait_event(&mut a1, "voice.state").await;
+        if st["participants"].as_array().unwrap().len() == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Burak never joined: {st}");
+    }
+    // Hanging up on the device in the call ends it everywhere.
+    a1.ok("call.end", json!({"id": id})).await;
+    for p in [&mut a2, &mut b1, &mut b2] {
+        assert_eq!(states_of(p, id).await.last().map(String::as_str), Some("ended"));
+    }
+}
+
+/// S9 a dropped connection while it rings (either side), S10 during the call (back in
+/// time, and too late), S12 answered while the caller's device was away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_dropped_connections_around_a_call() {
+    let s = start_voice(|c| {
+        c.voice.resume_seconds = 2;
+        c.voice.ring_seconds = 20;
+    })
+    .await;
+    let (mut a, atoken) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+
+    // S9, callee: Burak's connection drops while it rings; back, it rings again for him.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut b = resume(&s, &btoken).await;
+    wait_event(&mut b, "ready").await;
+    assert_eq!(wait_event(&mut b, "call.ringing").await["id"], id);
+
+    // S9, caller: Ayşe's drops and comes back within the grace time: still ringing, she
+    // hears so after `ready`.
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut a = resume(&s, &atoken).await;
+    wait_event(&mut a, "ready").await;
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!((st["id"].as_u64(), st["state"].as_str()), (Some(id), Some("ringing")));
+    assert!(states_of(&mut b, id).await.is_empty(), "still ringing for him");
+
+    // S12: answered while her connection is down (she had not joined early): her device
+    // is told `active` when it is back, and joins.
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    b.ok("call.accept", json!({"id": id})).await;
+    b.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    let mut a = resume(&s, &atoken).await;
+    wait_event(&mut a, "ready").await;
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!((st["id"].as_u64(), st["state"].as_str()), (Some(id), Some("active")));
+    a.ok("voice.join", json!({"room": format!("call:{id}"), "caps": ["queue"]})).await;
+
+    // S10: her connection drops during the call and comes back in time: `ready` names the
+    // call, `voice.resume` takes her place back, the call goes on.
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut a = resume(&s, &atoken).await;
+    let ready = wait_event(&mut a, "ready").await;
+    assert_eq!(ready["voice_active"]["call_id"], id);
+    a.ok("voice.resume", json!({"room": format!("call:{id}"), "caps": ["queue"]})).await;
+    assert!(states_of(&mut b, id).await.is_empty(), "the call goes on");
+    // … and drops for longer than the grace time: the call ends for him.
+    drop(a);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let st = wait_event(&mut b, "call.state").await;
+        if st["id"] == id && st["state"] == "ended" {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    // Back later: nothing about the call is left for her.
+    let mut a = resume(&s, &atoken).await;
+    let ready = wait_event(&mut a, "ready").await;
+    assert!(ready["voice_active"].is_null(), "{}", ready["voice_active"]);
+    assert!(states_of(&mut a, id).await.is_empty());
+    // S9: the caller goes away for longer than the grace time while it rings: cancelled.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    drop(a);
+    let st = wait_event(&mut b, "call.state").await;
+    assert_eq!((st["id"].as_u64(), st["reason"].as_str()), (Some(id), Some("cancelled")));
+}
+
+/// S11 answered, but the one who answered never comes into the room (the app was closed
+/// right after): before 4.2.1 the caller waited alone in the call for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_an_answered_call_nobody_joins_ends() {
+    let s = start_voice(|c| c.voice.resume_seconds = 1).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    a.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.accept", json!({"id": id})).await;
+    assert_eq!(wait_event(&mut a, "call.state").await["state"], "active");
+    let st = wait_event(&mut a, "call.state").await;
+    assert_eq!((st["state"].as_str(), st["reason"].as_str()), (Some("ended"), Some("ended")));
+    // One that both join stays up past that time.
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.accept", json!({"id": id})).await;
+    a.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    b.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    assert!(states_of(&mut a, id).await.iter().all(|s| s != "ended"));
+}
+
+/// S9/S17: the answer's reply is lost with the connection: the same device asks again from
+/// its new connection and still has the call (it is told `active` after `ready` too); a
+/// second open tab of the same login does not get it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s_answer_again_after_a_lost_reply() {
+    let s = start_voice(|c| c.voice.resume_seconds = 5).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    b.ok("call.accept", json!({"id": id})).await;
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut b = resume(&s, &btoken).await;
+    wait_event(&mut b, "ready").await;
+    let st = wait_event(&mut b, "call.state").await;
+    assert_eq!((st["id"].as_u64(), st["state"].as_str()), (Some(id), Some("active")));
+    assert_eq!(b.ok("call.accept", json!({"id": id})).await["room"], format!("call:{id}"));
+    b.ok("voice.join", json!({"room": format!("call:{id}")})).await;
+    let mut tab = resume(&s, &btoken).await;
+    wait_event(&mut tab, "ready").await;
+    assert_eq!(tab.code("call.accept", json!({"id": id})).await, "conflict");
+    assert!(states_of(&mut a, id).await.iter().all(|s| s != "ended"));
+}

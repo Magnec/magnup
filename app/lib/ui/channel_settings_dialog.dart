@@ -8,6 +8,7 @@ import 'irc_text.dart';
 import 'magnup_people.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 Future<void> showChannelSettings(BuildContext context, String accountId, String channel, {int tab = 0}) {
@@ -47,7 +48,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
         child: DefaultTabController(
           length: 4,
           initialIndex: widget.initialTab,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: MinHeightScroll(minHeight: 440, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(24, 18, 12, 0),
               child: Row(children: [
@@ -81,7 +82,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
                 _ServiceTab.info(app: app, accountId: widget.accountId, channel: b.name),
               ]),
             ),
-          ]),
+          ])),
         ),
       ),
     );

@@ -133,21 +133,28 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 : TextButton.icon(onPressed: _back, icon: const Icon(Icons.arrow_back), label: Text(l10n.commonBack)),
           const Spacer(),
           if (!last && _step > 0 && _step != 4)
-            TextButton(
-              onPressed: () => setState(() => _step++),
-              child: Text(l10n.obSkipShort, style: TextStyle(color: MagnupColors.muted)),
+            Flexible(
+              child: TextButton(
+                onPressed: () => setState(() => _step++),
+                child: Text(l10n.obSkipShort, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.muted)),
+              ),
             ),
           if (_step == 0)
-            TextButton(
-              onPressed: () => AppScope.of(context).finishOnboarding(),
-              child: Text(phone ? l10n.obSkipShort : l10n.obSkipSetup, style: TextStyle(color: MagnupColors.muted)),
+            Flexible(
+              child: TextButton(
+                onPressed: () => AppScope.of(context).finishOnboarding(),
+                child: Text(phone ? l10n.obSkipShort : l10n.obSkipSetup, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.muted)),
+              ),
             ),
           const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: _busy ? null : (last ? _finish : _next),
-            icon: Icon(last ? Icons.rocket_launch_outlined : Icons.arrow_forward),
-            label: Text(last ? l10n.obStartMagnup : (_step == 0 ? l10n.tourLetsGo : l10n.sideContinue)),
-            style: FilledButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: phone ? 18 : 22, vertical: phone ? 14 : 16)),
+          Flexible(
+            flex: 2,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : (last ? _finish : _next),
+              icon: Icon(last ? Icons.rocket_launch_outlined : Icons.arrow_forward),
+              label: Text(last ? l10n.obStartMagnup : (_step == 0 ? l10n.tourLetsGo : l10n.sideContinue), maxLines: 1, overflow: TextOverflow.ellipsis),
+              style: FilledButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: phone ? 18 : 22, vertical: phone ? 14 : 16)),
+            ),
           ),
         ]),
       ),
@@ -362,13 +369,17 @@ class _StepBar extends StatelessWidget {
           const SizedBox(width: 8),
           // Only the current step keeps its name when space is short.
           if (i == current || MediaQuery.sizeOf(context).width >= 900)
-            Text(steps[i],
+            Flexible(
+              flex: i == current ? 3 : 1,
+              child: Text(steps[i],
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: i == current ? FontWeight.w700 : FontWeight.w400,
                   color: i == current ? MagnupColors.text : MagnupColors.muted,
                 )),
+            ),
           if (i < steps.length - 1)
             Expanded(
               child: Container(

@@ -55,10 +55,12 @@ class MagnupPageView extends StatelessWidget {
     final phone = MediaQuery.sizeOf(context).width < 600;
     final app = AppScope.of(context);
     return PanelCard(
+      child: MinHeightScroll(
+      minHeight: screenMinHeight(context) - 100,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
-          height: phone ? 56 : 68,
-          padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 16),
+          constraints: BoxConstraints(minHeight: phone ? 56 : 68),
+          padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 16, vertical: 4),
           child: Row(children: [
             if (phone)
               Builder(
@@ -75,9 +77,9 @@ class MagnupPageView extends StatelessWidget {
             Icon(info.icon, size: phone ? 21 : 26, color: MagnupColors.muted),
             SizedBox(width: phone ? 8 : 12),
             Expanded(
-              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(info.title, style: TextStyle(fontSize: phone ? 17 : 19, fontWeight: FontWeight.w800)),
-                if (!phone) Text(session.network ?? session.info.name, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(info.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: phone ? 17 : 19, fontWeight: FontWeight.w800)),
+                if (!phone) Text(session.network ?? session.info.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
               ]),
             ),
             if (phone) const NotificationBell(compact: true),
@@ -86,6 +88,7 @@ class MagnupPageView extends StatelessWidget {
         Divider(height: 1, color: MagnupColors.border),
         Expanded(child: _body(context, info.key)),
       ]),
+      ),
     );
   }
 
@@ -110,7 +113,8 @@ class EmptyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
+        // Scrolls when it does not fit (a phone on its side, large text).
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(

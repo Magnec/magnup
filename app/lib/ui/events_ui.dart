@@ -58,6 +58,7 @@ Future<String?> askEventScope(BuildContext context, Map<String, dynamic> e, Stri
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(title),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: RadioGroup<String>(
@@ -318,6 +319,7 @@ Future<void> showEventDialog(BuildContext context, AccountSession s, {Map<String
         final when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
         return AlertDialog(
           title: Text(existing == null ? l10n.evCreate : l10n.evEdit),
+          scrollable: true,
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
@@ -354,6 +356,7 @@ Future<void> showEventDialog(BuildContext context, AccountSession s, {Map<String
                 ]),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<double>(
+                  isExpanded: true,
                   initialValue: hours,
                   decoration: InputDecoration(labelText: l10n.pollDuration),
                   items: [
@@ -368,6 +371,7 @@ Future<void> showEventDialog(BuildContext context, AccountSession s, {Map<String
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
+                  isExpanded: true,
                   initialValue: place,
                   decoration: InputDecoration(labelText: l10n.evPlace),
                   items: [
@@ -386,9 +390,14 @@ Future<void> showEventDialog(BuildContext context, AccountSession s, {Map<String
                 ),
                 if (existing == null) ...[
                   const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(
+                  // Narrow screens: "every" goes under the repeat choice.
+                  Flex(direction: MediaQuery.sizeOf(context).width < 520 ? Axis.vertical : Axis.horizontal, mainAxisSize: MainAxisSize.min, crossAxisAlignment: MediaQuery.sizeOf(context).width < 520 ? CrossAxisAlignment.stretch : CrossAxisAlignment.center, children: [
+                    Flexible(
+                      // Vertical in a scrolling dialog: no flex, it takes its own height.
+                      flex: MediaQuery.sizeOf(context).width < 520 ? 0 : 1,
+                      fit: MediaQuery.sizeOf(context).width < 520 ? FlexFit.loose : FlexFit.tight,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: freq,
                         decoration: InputDecoration(labelText: l10n.evRepeat),
                         items: [
@@ -401,9 +410,9 @@ Future<void> showEventDialog(BuildContext context, AccountSession s, {Map<String
                       ),
                     ),
                     if (freq.isNotEmpty) ...[
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 10, height: 12),
                       SizedBox(
-                        width: 170,
+                        width: MediaQuery.sizeOf(context).width < 520 ? null : 170,
                         child: DropdownButtonFormField<int>(
                           isExpanded: true,
                           initialValue: interval,

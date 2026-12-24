@@ -166,6 +166,15 @@ class AppState extends ChangeNotifier {
   /// the connection yet (`call.ringing`).
   CallInfo? _pushCall;
 
+  /// Calls declined while their account was not connected: (account, call id); the "no"
+  /// goes out after `ready` (4.2.1).
+  final Set<(String, int)> _declined = {};
+
+  /// A `call.start` is on its way (a second tap does nothing), and the end of the call
+  /// hung up last (a new call waits for it).
+  bool _callStarting = false;
+  Future<void> _callEnding = Future<void>.value();
+
   /// How long a ringing call waits after `ready` for its server to repeat it (4.0 servers
   /// send `call.ringing` / `call.state ringing` right after `ready` for every call that
   /// still rings), and how long any call may ring at most (the server's 45 s and a margin).
@@ -634,6 +643,9 @@ class AppState extends ChangeNotifier {
           _call({'cmd': 'disconnect', 'id': s.info.id});
         }
       }
+      // 4.2.1: started by Android without a screen (see Mobile.headless): in the
+      // background, so an incoming call rings with the notification, not inside the app.
+      if (isPhone && await mobile.headless()) setActive(false);
       for (final s in sessions.values) {
         if (s.info.autoconnect) await connect(s.info.id);
       }
@@ -1476,9 +1488,19 @@ class AppState extends ChangeNotifier {
     voice.setBackground(!visible);
     // Back in front while a call rings: the ringing card takes over from the notification.
     final c = call;
-    if (visible && isPhone && c != null && c.incoming && c.state == 'ringing' && _pushAction == null) {
+    // Once Answer was pressed the call is no longer "ringing" for the person: nothing rings again.
+    if (visible && isPhone && c != null && c.incoming && c.state == 'ringing' && !c.answering && _pushAction == null) {
       unawaited(mobile.callCancel(c.id, account: c.accountId));
       if (_ringTimer == null) _startRing();
+    } else if (!visible && isPhone && c != null && c.incoming && c.state == 'ringing' && !c.answering && _pushAction == null) {
+      // 4.2.1: left while the ringing card was up (power button, home, another app): the
+      // ringing card is not on screen any more, so the call notification (full screen on
+      // the lock screen, with Answer / Decline) rings instead of the app's own sound.
+      final server = sessions[c.accountId]?.info.magnup?.server ?? '';
+      _stopRing();
+      unawaited(mobile.callShow(CallPush(type: 'call', callId: c.id, from: c.peer, video: c.video, server: server), account: c.accountId).then((shown) {
+        if (!shown && identical(call, c) && c.state == 'ringing' && _ringTimer == null) _startRing();
+      }));
     }
   }
 

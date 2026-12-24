@@ -96,6 +96,7 @@ class _WhoisDialogState extends State<_WhoisDialog> {
     return AlertDialog(
       backgroundColor: MagnupColors.panel,
       title: Text(l10n.profileTitle),
+      scrollable: true,
       content: SizedBox(width: 460, child: SelectionArea(child: body)),
       actions: [
         if (w != null && w.nick.toLowerCase() != (s?.nick ?? '').toLowerCase())

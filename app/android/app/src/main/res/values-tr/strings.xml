@@ -6,6 +6,8 @@
     <string name="call_video">Görüntülü arama</string>
     <string name="call_answer">Yanıtla</string>
     <string name="call_decline">Reddet</string>
+    <string name="call_channel_silent_name">Gelen aramalar (sessize alınmış)</string>
+    <string name="call_channel_silent_desc">Arama ekranında zil sesi kapatılan gelen arama</string>
     <string name="service_channel_name">Bağlantı</string>
     <string name="service_channel_desc">Magnup arka planda bağlıyken görünen sessiz bildirim</string>
     <string name="ptt_stop">Durdur</string>

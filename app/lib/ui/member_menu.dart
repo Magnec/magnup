@@ -33,13 +33,15 @@ Future<void> showMemberMenu(
     }
   }
 
+  // Finger-sized rows on phones, compact ones under a mouse.
+  final rowHeight = MediaQuery.sizeOf(context).shortestSide < 600 ? kMinInteractiveDimension : 40.0;
   PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem(
         value: value,
-        height: 40,
+        height: rowHeight,
         child: Row(children: [
           Icon(icon, size: 18, color: color ?? MagnupColors.text),
           const SizedBox(width: 12),
-          Text(label, style: TextStyle(color: color)),
+          Flexible(child: Text(label, style: TextStyle(color: color))),
         ]),
       );
 

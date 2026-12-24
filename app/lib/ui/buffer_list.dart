@@ -276,8 +276,9 @@ class _ServerCard extends StatelessWidget {
       );
 
   Widget _plainCard(AccountSession s, String statusText, Color statusColor) => Container(
-        height: 64,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        // Grows with large text instead of cutting the name and status off.
+        constraints: const BoxConstraints(minHeight: 64),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: MagnupColors.panel2,
           borderRadius: BorderRadius.circular(12),
@@ -288,7 +289,7 @@ class _ServerCard extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
@@ -312,7 +313,7 @@ class _ServerCard extends StatelessWidget {
       child: Row(children: [
         Icon(icon, size: 18, color: danger ? MagnupColors.danger : MagnupColors.muted),
         const SizedBox(width: 12),
-        Text(label, style: TextStyle(color: color)),
+        Flexible(child: Text(label, style: TextStyle(color: color))),
       ]),
     );
   }
@@ -322,6 +323,7 @@ class _ServerCard extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.blRemoveServer),
+        scrollable: true,
         content: Text(l10n.blRemoveBody(name)),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.commonCancel)),
@@ -504,12 +506,15 @@ class _MenuItem extends StatelessWidget {
 }
 
 class ChannelTile extends StatelessWidget {
-  const ChannelTile({required this.buffer, required this.selected, required this.onTap, required this.onClose});
+  const ChannelTile({required this.buffer, required this.selected, required this.onTap, required this.onClose, this.onMenu});
 
   final Buffer buffer;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// The channel's menu, for screen readers (a long press; the mouse uses right click).
+  final VoidCallback? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -533,6 +538,7 @@ class ChannelTile extends StatelessWidget {
       selected: selected,
       label: spoken,
       onTap: onTap,
+      onLongPress: onMenu,
       child: ExcludeSemantics(child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: Material(
@@ -658,11 +664,11 @@ class _Footer extends StatelessWidget {
               BoxDecoration(color: connected ? MagnupColors.online : MagnupColors.muted, shape: BoxShape.circle),
         ),
         const SizedBox(width: 8),
-        Text(s.isMagnup ? l10n.blConnMagnup : (s.info.settings.turkishEncoding ? l10n.blConnIrc1254 : l10n.blConnIrc),
-            style: const TextStyle(fontSize: 12.5)),
-        const Spacer(),
+        Expanded(
+          child: Text(s.isMagnup ? l10n.blConnMagnup : (s.info.settings.turkishEncoding ? l10n.blConnIrc1254 : l10n.blConnIrc),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+        ),
         if (ping != null) ...[
-          const Text('Ping: ', style: TextStyle(fontSize: 12.5)),
           Text('$ping ms', style: TextStyle(fontSize: 12.5, color: pingColor)),
           const SizedBox(width: 8),
         ],

@@ -38,12 +38,14 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [LUA.md](LUA.md) · [LUA.en.md](LUA.en.md) | Lua betikleri (TR/EN): olaylar, API, kapalı kutu ve sınırlar, örnekler | Güncel |
 | [SIFRELEME.md](SIFRELEME.md) | Özel mesajlarda uçtan uca şifreleme: kullanım, algoritmalar, sınırlar | Güncel |
 | [SUNUCU-KLASORLERI.md](SUNUCU-KLASORLERI.md) | Sunucu listesi (3.1): sürükle-bırak sıralama, klasörler (ad, renk, daralt/aç), IRC ağları aynı listede, cihazda saklama | Güncel |
+| [ARAMA-AKISI.md](ARAMA-AKISI.md) | Bire bir arama akışı (4.2.1): sunucu ve uygulama durum makinesi, birden çok cihaz, kopan bağlantılar, senaryolar ve testleri, 4.2.0 "yanıtla düğmesi yok" kök nedenleri | Güncel |
 | [TELSIZ.md](TELSIZ.md) | Telsiz kanalı (3.1): bas-konuş, bir anda tek kişi, sesler sırayla çalar ve süre dolunca silinir; izin, tasarım, sunucu ve uygulama ayrıntısı | Güncel |
 | [GELEN-KUTUSU.md](GELEN-KUTUSU.md) | Mesaj kutusu (3.2): Mesajlar ve Etkinlik sekmeleri, gruplama, öğe öğe okundu, kaydırma, sessize alma, arama; sunucu tabloları ve hız | Güncel |
 | [PERFORMANS.md](PERFORMANS.md) | Sunucu akıcılığı (3.0, 3.2): ölçümler, veritabanı kilidi ve iş parçacığı kuralları, dizinler, dakika işleri, hazır deyim önbelleği | Güncel |
 | [TEMIZLIK-3-2.md](TEMIZLIK-3-2.md) | 3.2 kod temizliği: silinen kod ve bağımlılıklar, hız ölçümleri, bakılıp bırakılanlar | Güncel |
 | [GUVENLIK.md](GUVENLIK.md) | Güvenlik ve gizlilik (2.0): süreli mesajlar, mesaj saklama, passkey, oturum onarımı, QR ile güvenlik numarası | Güncel |
 | [OZELLIKLER-4-2.md](OZELLIKLER-4-2.md) | 4.2: IRC'deki gibi bağlantı kaydı, herkese açık kanallar herkesin listesinde (gizleme, sessize alma, kanal listesi), kaydedilenler sunucuda, Medya ve dosyalar, takvime ekleme, Neler yeni, sistemi izleyen tema, yazı boyutu ve ekran okuyucu | Güncel |
+| [ARAYUZ-DENETIMI.md](ARAYUZ-DENETIMI.md) | 4.2.1: bütün uygulamanın arayüz denetimi (küçük telefon, klavye, yan çevrilmiş telefon, büyük yazı, sağdan sola), düzeltmeler ve CI'da çalışan ekran taraması | Güncel |
 | [SURUM-IMZA.md](SURUM-IMZA.md) | Sürüm imzası (4.1): Ed25519 anahtarı, paketleme betikleri, güncelleyicinin denetimi | Güncel |
 | [YAKINDAKILER.md](YAKINDAKILER.md) | Yakındakiler (internetsiz yakın mesajlaşma: aynı Wi-Fi, Bluetooth, Wi-Fi Direct, elden ele) ve Güvendeyim yoklaması (3.1): kullanım, tasarım, tehdit modeli, sınırlar | Güncel (3.1, hazırlanıyor) |
 | [SUNUCU-KURULUM.md](SUNUCU-KURULUM.md) | Sunucu nasıl kurulur | — |

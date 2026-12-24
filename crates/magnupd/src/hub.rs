@@ -272,6 +272,17 @@ impl Hub {
         }
     }
 
+    /// A user's connections with their login sessions.
+    pub fn conns_of(&self, user: i64) -> Vec<(u64, Option<i64>)> {
+        let g = self.inner.lock().unwrap();
+        g.by_user.get(&user).into_iter().flatten().filter_map(|c| g.conns.get(c).map(|e| (*c, e.session))).collect()
+    }
+
+    /// Is this connection still open?
+    pub fn conn_open(&self, conn: u64) -> bool {
+        self.inner.lock().unwrap().conns.contains_key(&conn)
+    }
+
     /// Does this login session have an open connection right now?
     pub fn session_online(&self, session: i64) -> bool {
         self.inner.lock().unwrap().conns.values().any(|e| e.session == Some(session))

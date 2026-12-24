@@ -40,13 +40,15 @@ class _ServerSettings extends StatelessWidget {
     final start = tabs.indexWhere((t) => t.$1 == tab);
     return Dialog(
       backgroundColor: MagnupColors.panel,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: MediaQuery.sizeOf(context).width < 600 ? const EdgeInsets.all(8) : const EdgeInsets.all(24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 980, maxHeight: 760),
         child: DefaultTabController(
           length: tabs.length,
           initialIndex: start < 0 ? 0 : start,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: MinHeightScroll(
+            minHeight: 440,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(24, 18, 12, 4),
               child: Row(children: [
@@ -60,6 +62,7 @@ class _ServerSettings extends StatelessWidget {
             Divider(height: 1, color: MagnupColors.border),
             Expanded(child: TabBarView(children: [for (final t in tabs) t.$3])),
           ]),
+          ),
         ),
       ),
     );
@@ -91,6 +94,9 @@ class _RolesTabState extends State<_RolesTab> {
   bool _mentionable = false;
   bool _dirty = false;
   bool _busy = false;
+
+  /// Phones: a role's settings are open in place of the list.
+  bool _phoneEditor = false;
 
   @override
   void dispose() {
@@ -154,6 +160,7 @@ class _RolesTabState extends State<_RolesTab> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.ssDeleteRoleQ(r.name)),
+        scrollable: true,
         content: Text(l10n.ssRoleDeleteBody),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -197,9 +204,14 @@ class _RolesTabState extends State<_RolesTab> {
     }
     final holders = sel == null ? <String>[] : [for (final e in s.userRoles.entries) if (e.value.contains(sel.id)) e.key];
 
-    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-        width: 260,
+    // Phones: the list, and a role's settings in its place with a back button.
+    final narrow = MediaQuery.sizeOf(context).width < 700;
+    void open(MRole r) {
+      _pick(r);
+      if (narrow) setState(() => _phoneEditor = true);
+    }
+    final list = MinHeightScroll(
+        minHeight: 360,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
@@ -225,7 +237,7 @@ class _RolesTabState extends State<_RolesTab> {
                     selected: roles[i].id == _selected,
                     locked: !movable.contains(roles[i]),
                     count: s.userRoles.values.where((v) => v.contains(roles[i].id)).length,
-                    onTap: () => _pick(roles[i]),
+                    onTap: () => open(roles[i]),
                   ),
               ],
             ),
@@ -233,14 +245,26 @@ class _RolesTabState extends State<_RolesTab> {
           if (everyone != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _RoleRow(index: -1, role: everyone, selected: everyone.id == _selected, locked: true, count: null, onTap: () => _pick(everyone)),
+              child: _RoleRow(index: -1, role: everyone, selected: everyone.id == _selected, locked: true, count: null, onTap: () => open(everyone)),
             ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: FilledButton.icon(onPressed: _busy ? null : _create, icon: const Icon(Icons.add, size: 18), label: Text(l10n.ssCreateRole)),
           ),
         ]),
-      ),
+      );
+    if (narrow) {
+      if (!_phoneEditor || sel == null) return list;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(onPressed: () => setState(() => _phoneEditor = false), icon: const BackButtonIcon(), label: Text(l10n.ssRoles)),
+        ),
+        Expanded(child: _editor(app, s, sel, owner || sel.everyone || sel.position < myRank, holders)),
+      ]);
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 260, child: list),
       VerticalDivider(width: 1, color: MagnupColors.border),
       Expanded(
         child: sel == null

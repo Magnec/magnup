@@ -19,7 +19,7 @@ Future<void> showMessageMoreMenu(BuildContext context, AccountSession s, Buffer 
   PopupMenuItem<String> item(String v, IconData icon, String label, {Color? color}) => PopupMenuItem(
         value: v,
         height: 40,
-        child: Row(children: [Icon(icon, size: 18, color: color ?? MagnupColors.text), const SizedBox(width: 12), Text(label, style: TextStyle(color: color))]),
+        child: Row(children: [Icon(icon, size: 18, color: color ?? MagnupColors.text), const SizedBox(width: 12), Flexible(child: Text(label, style: TextStyle(color: color)))]),
       );
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
   final choice = await showMenu<String>(

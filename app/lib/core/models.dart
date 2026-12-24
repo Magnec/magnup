@@ -902,7 +902,7 @@ class ThreadState {
 
 /// A one-to-one call on a Magnup server, ringing or in progress.
 class CallInfo {
-  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing', DateTime? since})
+  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing', this.elsewhere = false, DateTime? since})
       : since = since ?? DateTime.now(),
         seen = since ?? DateTime.now();
   final String accountId;
@@ -924,6 +924,18 @@ class CallInfo {
 
   /// 'ringing' | 'active'
   String state;
+
+  /// Started on another device of mine (we heard `call.state ringing`, not our own
+  /// `call.start`): this device only shows it, and never joins it (4.2.1: joining pushed
+  /// the device that called out of the call).
+  final bool elsewhere;
+
+  /// Answer was pressed on this device and the server has not confirmed it yet: a second
+  /// tap does nothing and the ringing screen shows that it connects.
+  bool answering = false;
+
+  /// With the camera on (chosen when answering).
+  bool answerVideo = false;
 }
 
 

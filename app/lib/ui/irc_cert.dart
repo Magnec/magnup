@@ -73,6 +73,7 @@ class ClientCertSection extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.certReplaceTitle),
+        scrollable: true,
         content: Text(
             l10n.certReplaceBody),
         actions: [

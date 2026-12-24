@@ -11,6 +11,7 @@ import '../core/models.dart';
 import 'privacy_ui.dart' show showPasskeys;
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 Future<void> showAccountDialog(BuildContext context, String accountId) {
@@ -60,6 +61,7 @@ class _AccountDialogState extends State<_AccountDialog> {
         return StatefulBuilder(
           builder: (ctx, set) => AlertDialog(
             title: Text(l10n.tfaEnableTitle),
+            scrollable: true,
             content: SizedBox(
               width: 460,
               child: SingleChildScrollView(
@@ -104,7 +106,7 @@ class _AccountDialogState extends State<_AccountDialog> {
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-              FilledButton(
+              AsyncFilledButton(
                 onPressed: () async {
                   if (pw.text.isEmpty) return set(() => err = l10n.errPasswordRequired);
                   final res = await app.mreq(widget.accountId, 'account.2fa.enable', {'code': code.text.trim(), 'password': pw.text});
@@ -132,6 +134,7 @@ class _AccountDialogState extends State<_AccountDialog> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.tfaRecoveryTitle),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -161,6 +164,7 @@ class _AccountDialogState extends State<_AccountDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
+        scrollable: true,
         content: SizedBox(
           width: 380,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -203,6 +207,7 @@ class _AccountDialogState extends State<_AccountDialog> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: Text(l10n.accDeleteTitle),
+          scrollable: true,
           content: SizedBox(
             width: 460,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -441,6 +446,7 @@ Future<String?> askTotpCode(BuildContext context, {bool passkey = false}) async 
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(l10n.tfaTitle),
+      scrollable: true,
       content: SizedBox(
         width: 360,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

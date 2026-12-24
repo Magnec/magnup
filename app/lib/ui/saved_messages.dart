@@ -34,7 +34,7 @@ class _SavedDialogState extends State<_SavedDialog> {
         .where((m) => q.isEmpty || m.text.toLowerCase().contains(q) || m.from.toLowerCase().contains(q) || m.buffer.toLowerCase().contains(q))
         .toList();
     return Dialog(
-      insetPadding: const EdgeInsets.all(32),
+      insetPadding: MediaQuery.sizeOf(context).width < 600 ? const EdgeInsets.all(8) : const EdgeInsets.all(32),
       child: SizedBox(
         width: 640,
         height: 620,
@@ -44,19 +44,22 @@ class _SavedDialogState extends State<_SavedDialog> {
             child: Row(children: [
               Icon(Icons.bookmark, color: MagnupColors.accent),
               const SizedBox(width: 10),
-              Text(l10n.savedTitle, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-              const Spacer(),
+              Expanded(child: Text(l10n.savedTitle, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
               IconButton(tooltip: l10n.commonClose, onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
             ]),
           ),
-          Padding(
+          // Everything under the title scrolls together, so a short screen or large text
+          // still reaches the list.
+          Expanded(
+            child: CustomScrollView(slivers: [
+          SliverToBoxAdapter(child: Padding(
             padding: const EdgeInsets.fromLTRB(22, 0, 22, 4),
             child: Text(
               l10n.savedHelp,
               style: TextStyle(color: MagnupColors.muted, fontSize: 13),
             ),
-          ),
-          SwitchListTile(
+          )),
+          SliverToBoxAdapter(child: SwitchListTile(
             contentPadding: const EdgeInsetsDirectional.fromSTEB(22, 0, 16, 0),
             dense: true,
             value: app.savedSync,
@@ -71,6 +74,7 @@ class _SavedDialogState extends State<_SavedDialog> {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: Text(l10n.savedSyncOffTitle),
+                  scrollable: true,
                   content: Text(l10n.savedSyncOffBody),
                   actions: [
                     TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
@@ -81,25 +85,28 @@ class _SavedDialogState extends State<_SavedDialog> {
               );
               if (clear != null) await app.setSavedSync(false, clearServer: clear);
             },
-          ),
+          )),
           if (app.saved.isNotEmpty)
-            Padding(
+            SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
               child: TextField(
                 decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: l10n.savedSearchHint, isDense: true),
                 onChanged: (v) => setState(() => _q = v),
               ),
+            )),
+          SliverToBoxAdapter(child: Divider(height: 1, color: MagnupColors.border)),
+          if (list.isEmpty)
+            SliverFillRemaining(hasScrollBody: false, child: _Empty(searching: app.saved.isNotEmpty))
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              sliver: SliverList.separated(
+                itemCount: list.length,
+                separatorBuilder: (_, __) => Divider(height: 1, indent: 22, endIndent: 22, color: MagnupColors.border),
+                itemBuilder: (_, i) => _SavedTile(message: list[i]),
+              ),
             ),
-          Divider(height: 1, color: MagnupColors.border),
-          Expanded(
-            child: list.isEmpty
-                ? _Empty(searching: app.saved.isNotEmpty)
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) => Divider(height: 1, indent: 22, endIndent: 22, color: MagnupColors.border),
-                    itemBuilder: (_, i) => _SavedTile(message: list[i]),
-                  ),
+            ]),
           ),
         ]),
       ),
@@ -114,15 +121,18 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(searching ? Icons.search_off : Icons.bookmark_border, size: 48, color: MagnupColors.muted),
         const SizedBox(height: 12),
         Text(searching ? l10n.commonNoResults : l10n.savedEmpty,
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
         const SizedBox(height: 4),
         if (!searching)
-          Text(l10n.savedEmptyHint, style: TextStyle(color: MagnupColors.muted)),
+          Text(l10n.savedEmptyHint, textAlign: TextAlign.center, style: TextStyle(color: MagnupColors.muted)),
       ]),
+      ),
     );
   }
 }

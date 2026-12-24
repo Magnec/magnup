@@ -80,7 +80,7 @@ class _AvatarEditorState extends State<AvatarEditor> {
         ),
       ]),
       const SizedBox(height: 10),
-      Row(mainAxisSize: MainAxisSize.min, children: [
+      Wrap(alignment: WrapAlignment.center, children: [
         TextButton(onPressed: _busy ? null : () => _pick(app), child: Text(l10n.profilePickImage)),
         if (app.avatarPath != null) TextButton(onPressed: () => app.setAvatar(null), child: Text(l10n.commonRemove)),
       ]),

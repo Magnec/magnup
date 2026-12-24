@@ -49,6 +49,24 @@ class _ConnBannerState extends State<ConnBanner> {
       ConnState.reconnecting => (l10n.connBannerRetry(left, s.reconnectAttempt), MagnupColors.warning, false),
       _ => (l10n.connBannerOffline(host), MagnupColors.muted, false),
     };
+    final buttons = [
+      TextButton(
+        onPressed: () => app.select(s.info.id, ''),
+        child: Text(l10n.connShowLog),
+      ),
+      if (s.state != ConnState.connecting)
+        FilledButton.tonal(
+          onPressed: () {
+            if (s.isMagnup) {
+              app.reconnectNow(s.info.id);
+            } else {
+              if (s.state != ConnState.disconnected) app.disconnect(s.info.id);
+              app.connect(s.info.id);
+            }
+          },
+          child: Text(l10n.connRetryNow),
+        ),
+    ];
     return Semantics(
       liveRegion: true,
       label: text,
@@ -56,36 +74,27 @@ class _ConnBannerState extends State<ConnBanner> {
         width: double.infinity,
         padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 8, 6),
         color: color.withValues(alpha: 0.14),
-        child: Row(children: [
-          if (busy)
-            SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: color))
-          else
-            Icon(s.state == ConnState.reconnecting ? Icons.sync_problem_rounded : Icons.cloud_off_rounded, size: 16, color: color),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              ExcludeSemantics(child: Text(text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: MagnupColors.text))),
-              if (s.lastError != null && s.state != ConnState.connecting)
-                Text(s.lastError!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
-            ]),
-          ),
-          TextButton(
-            onPressed: () => app.select(s.info.id, ''),
-            child: Text(l10n.connShowLog),
-          ),
-          if (s.state != ConnState.connecting)
-            FilledButton.tonal(
-              onPressed: () {
-                if (s.isMagnup) {
-                  app.reconnectNow(s.info.id);
-                } else {
-                  if (s.state != ConnState.disconnected) app.disconnect(s.info.id);
-                  app.connect(s.info.id);
-                }
-              },
-              child: Text(l10n.connRetryNow),
+        // Narrow windows and large text: the buttons go under the text, never off screen.
+        child: LayoutBuilder(builder: (context, c) {
+          final narrow = c.maxWidth < 380 + 180 * MediaQuery.textScalerOf(context).scale(1);
+          final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            ExcludeSemantics(child: Text(text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: MagnupColors.text))),
+            if (s.lastError != null && s.state != ConnState.connecting)
+              Text(s.lastError!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
+            if (narrow) Align(alignment: AlignmentDirectional.centerEnd, child: Wrap(alignment: WrapAlignment.end, spacing: 4, children: buttons)),
+          ]);
+          return Row(crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+            Padding(
+              padding: EdgeInsets.only(top: narrow ? 2 : 0),
+              child: busy
+                  ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: color))
+                  : Icon(s.state == ConnState.reconnecting ? Icons.sync_problem_rounded : Icons.cloud_off_rounded, size: 16, color: color),
             ),
-        ]),
+            const SizedBox(width: 10),
+            Expanded(child: info),
+            if (!narrow) ...buttons,
+          ]);
+        }),
       ),
     );
   }

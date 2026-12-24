@@ -22,10 +22,14 @@ import javax.crypto.spec.SecretKeySpec
  * The incoming call notification (karar 0053 §B.5): a call push
  * `{"type":"call","call_id","from","from_name","video","server"}` rings with a high
  * priority, full-screen notification (CallStyle on Android 12+), the phone's ringtone
- * repeating and vibration, shown on the lock screen. "Answer" / "Decline" and the
- * notification itself open MainActivity with the call's fields; the Flutter side then
- * connects and sends `call.accept` / `call.decline`. `{"type":"call_end","call_id"}`, the
- * app, or 45 seconds take it away.
+ * repeating and vibration, shown on the lock screen. "Answer" and the notification itself
+ * open MainActivity with the call's fields; the Flutter side then connects and sends
+ * `call.accept`. Since 4.2.1 "Decline" is a broadcast ([CallActionReceiver]: no unlocking,
+ * no screen; Dart sends `call.decline`, started in the background if needed) and the
+ * full-screen intent opens [IncomingCallActivity], a native call screen with Answer and
+ * Decline, instead of the app. Tapping the notification no longer takes it away: it rings
+ * until the app's ringing card is up. `{"type":"call_end","call_id"}`, the app, or 45
+ * seconds take it (and the call screen) away.
  *
  * MainActivity is exported (deep links, the launcher), so any app could send it an intent
  * with these extras. Each shown call therefore gets random tokens, one per action, kept in
@@ -52,6 +56,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 object IncomingCall {
     const val CHANNEL = "magnup_calls"
+
+    /** The same call, silenced from the call screen (volume button), 4.2.1. */
+    const val CHANNEL_SILENT = "magnup_calls_silent"
+
+    /** What [show] showed, per call (to show it again silenced). */
+    private val shown = HashMap<String, Map<String, String?>>()
 
     /** Intent extra on MainActivity: "open", "answer" or "decline". */
     const val EXTRA_ACTION = "magnup_call"
@@ -104,7 +114,7 @@ object IncomingCall {
     }
 
     /** How long the server lets a call ring. */
-    private const val RING_MS = 45_000L
+    const val RING_MS = 45_000L
 
     /** The notification of `account`'s call `callId` (two servers may reuse a number). */
     private fun notifId(account: String, callId: String): Int = 0x4300 + ("$account|$callId".hashCode() and 0xFFFF)
@@ -210,15 +220,77 @@ object IncomingCall {
         return ok
     }
 
-    private fun intentFor(ctx: Context, action: String, data: Map<String, String?>, code: Int, token: String, account: String): PendingIntent {
-        val i = Intent(ctx, MainActivity::class.java)
+    /** The intent of one call action, for `target` (an activity, or [CallActionReceiver]). */
+    private fun callIntent(ctx: Context, target: Class<*>, action: String, data: Map<String, String?>, token: String, account: String): Intent {
+        val i = Intent(ctx, target)
             .setAction(actionName(action))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ACTION, action)
             .putExtra(EXTRA_TOKEN, token)
             .putExtra(EXTRA_ACCOUNT, account)
+        if (target != CallActionReceiver::class.java) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         for (k in FIELDS) i.putExtra("call_$k", data[k] ?: "")
-        return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return i
+    }
+
+    private fun intentFor(ctx: Context, action: String, data: Map<String, String?>, code: Int, token: String, account: String, target: Class<*> = MainActivity::class.java): PendingIntent {
+        val i = callIntent(ctx, target, action, data, token, account)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return if (target == CallActionReceiver::class.java) {
+            PendingIntent.getBroadcast(ctx, code, i, flags)
+        } else {
+            PendingIntent.getActivity(ctx, code, i, flags)
+        }
+    }
+
+    /**
+     * The intent that answers `call` (fields of [fromIntent]) in MainActivity, made in this
+     * process for the full-screen call screen ([IncomingCallActivity]) with the call's live
+     * "answer" token; null when the call cannot be answered any more.
+     */
+    fun answerIntent(ctx: Context, call: Map<String, String>): Intent? {
+        val account = call["account"] ?: ""
+        val callId = call["call_id"] ?: return null
+        val saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(tokenKey("answer", account, callId), null) ?: return null
+        val until = saved.substringAfterLast('|', "").toLongOrNull() ?: 0L
+        if (until < System.currentTimeMillis()) return null
+        return callIntent(ctx, MainActivity::class.java, "answer", call, saved.substringBefore('|'), account)
+    }
+
+    /**
+     * `call` is declined here (the full-screen call screen's button, or the notification's
+     * through [CallActionReceiver]): the ringing stops at once, and the Flutter side sends
+     * `call.decline` without opening the app's screen ([AppEngine.deliver] starts it in the
+     * background when it is not running). `checked`: the call's decline token was already
+     * taken (an intent checked by [fromIntent]).
+     */
+    fun decline(ctx: Context, call: Map<String, String>, checked: Boolean) {
+        val account = call["account"] ?: ""
+        val callId = call["call_id"] ?: return
+        if (!checked) {
+            val saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(tokenKey("decline", account, callId), null) ?: run {
+                cancel(ctx, account, callId)
+                return
+            }
+            if (!takeToken(ctx, "decline", account, callId, saved.substringBefore('|'))) {
+                cancel(ctx, account, callId)
+                return
+            }
+        }
+        cancel(ctx, account, callId)
+        val m = HashMap(call)
+        m["action"] = "decline"
+        AppEngine.deliver(ctx, m)
+    }
+
+    /** Is `account`'s call `callId` still ringing here (its notification is up)? */
+    fun ringing(ctx: Context, account: String?, callId: String): Boolean {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nid = notifId(account ?: "", callId)
+        return try {
+            nm.activeNotifications.any { it.id == nid }
+        } catch (_: Exception) {
+            true
+        }
     }
 
     /**
@@ -238,7 +310,7 @@ object IncomingCall {
     }
 
     /** Shows the incoming call notification; false when Android does not let it ring. */
-    fun show(ctx: Context, data: Map<String, String?>, account: String? = null): Boolean {
+    fun show(ctx: Context, data: Map<String, String?>, account: String? = null, silent: Boolean = false): Boolean {
         // Call ids are numbers; anything else is not a call this app can take.
         val id = data["call_id"]?.takeIf { it.isNotEmpty() && it.length <= 18 && it.all(Char::isDigit) } ?: return false
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -247,16 +319,25 @@ object IncomingCall {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val res = AppLocale.context(ctx)
         ensureChannel(nm, res)
+        if (silent) ensureSilentChannel(nm, res)
         val acc = account ?: ""
         val nid = notifId(acc, id)
         val name = data["from_name"]?.takeIf { it.isNotBlank() } ?: data["from"]?.takeIf { it.isNotBlank() } ?: "Magnup"
         val video = data["video"] == "true" || data["video"] == "1"
         val tokens = newTokens(ctx, acc, id)
+        synchronized(shown) { shown[callKey(acc, id)] = HashMap(data) }
         val open = intentFor(ctx, "open", data, nid * 4, tokens.getValue("open"), acc)
         val answer = intentFor(ctx, "answer", data, nid * 4 + 1, tokens.getValue("answer"), acc)
-        val decline = intentFor(ctx, "decline", data, nid * 4 + 2, tokens.getValue("decline"), acc)
+        // 4.2.1: "Decline" is a broadcast, not an activity: on the lock screen Android asks
+        // to unlock before it opens an activity from a notification button, and declining
+        // needs no screen (the Flutter side sends call.decline in the background).
+        val decline = intentFor(ctx, "decline", data, nid * 4 + 2, tokens.getValue("decline"), acc, CallActionReceiver::class.java)
+        // 4.2.1: on a locked or sleeping phone the call fills the screen with its own small
+        // native screen (Answer / Decline at once, also while Flutter is still starting),
+        // not with the app.
+        val full = intentFor(ctx, "open", data, nid * 4 + 3, tokens.getValue("open"), acc, IncomingCallActivity::class.java)
 
-        fun base(): Notification.Builder = Notification.Builder(ctx, CHANNEL)
+        fun base(): Notification.Builder = Notification.Builder(ctx, if (silent) CHANNEL_SILENT else CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_magnup)
             .setContentTitle(name)
             .setContentText(res.getString(if (video) R.string.call_video else R.string.call_voice))
@@ -265,7 +346,7 @@ object IncomingCall {
             .setContentIntent(open)
             // Fills the screen when the phone is locked or idle; a heads-up otherwise.
             // Android 14+ needs USE_FULL_SCREEN_INTENT granted (Settings → Notifications).
-            .setFullScreenIntent(open, true)
+            .setFullScreenIntent(full, true)
             .setOngoing(true)
             .setAutoCancel(false)
             .setTimeoutAfter(RING_MS)
@@ -287,13 +368,13 @@ object IncomingCall {
             plain()
         }
         // The ringtone repeats until answered, declined or timed out.
-        n.flags = n.flags or Notification.FLAG_INSISTENT
+        if (!silent) n.flags = n.flags or Notification.FLAG_INSISTENT
         try {
             nm.notify(nid, n)
         } catch (e: Exception) {
             // A CallStyle the system refused (no full-screen permission on some builds).
             n = plain()
-            n.flags = n.flags or Notification.FLAG_INSISTENT
+            if (!silent) n.flags = n.flags or Notification.FLAG_INSISTENT
             try {
                 nm.notify(nid, n)
             } catch (_: Exception) {
@@ -303,10 +384,46 @@ object IncomingCall {
         return state(ctx) == "ok"
     }
 
+    /**
+     * Stops the ringtone and vibration of `account`'s call `callId` and keeps it on screen
+     * (the call screen's volume buttons, 4.2.1): the same notification, moved to a channel
+     * without sound, which makes Android stop what the old one plays.
+     */
+    fun silence(ctx: Context, account: String?, callId: String) {
+        val acc = account ?: ""
+        val data = synchronized(shown) { shown[callKey(acc, callId)] } ?: return
+        if (!ringing(ctx, acc, callId)) return
+        show(ctx, data, acc, silent = true)
+    }
+
+    private fun ensureSilentChannel(nm: NotificationManager, res: Context) {
+        val name = res.getString(R.string.call_channel_silent_name)
+        val desc = res.getString(R.string.call_channel_silent_desc)
+        nm.getNotificationChannel(CHANNEL_SILENT)?.let {
+            if (it.name != name || it.description != desc) {
+                it.name = name
+                it.description = desc
+                nm.createNotificationChannel(it)
+            }
+            return
+        }
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SILENT, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = desc
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+    }
+
     /** Takes away the notification of `account`'s call `callId` (null: shown without one). */
     fun cancel(ctx: Context, account: String?, callId: String) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(notifId(account ?: "", callId))
+        synchronized(shown) { shown.remove(callKey(account ?: "", callId)) }
+        // The full-screen call screen of the same call goes with it.
+        IncomingCallActivity.close(account ?: "", callId)
     }
 
     /**

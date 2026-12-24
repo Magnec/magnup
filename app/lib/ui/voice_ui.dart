@@ -621,7 +621,7 @@ class _RoomControls extends StatelessWidget {
 
     final me = v.participants(session.info.id, buffer.name).where((p) => (p['user'] as String?)?.toLowerCase() == (session.nick ?? '').toLowerCase()).firstOrNull;
     final listener = buffer.kind == 'stage' && me != null && me['speaker'] != true;
-    return Row(mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: phone ? MainAxisAlignment.spaceEvenly : MainAxisAlignment.center, children: [
+    final buttons = <Widget>[
       // Phones: the sidebar's voice bar is hidden in the drawer, so its parts live here.
       if (phone && ready && !v.reconnecting)
         Padding(
@@ -657,6 +657,7 @@ class _RoomControls extends StatelessWidget {
       // Android shares through the system's MediaProjection (karar 0050 §H); phones in
       // a browser cannot share a screen.
       if (!plat.isMobileWeb) _RoundButton(
+        secondary: true,
         icon: v.screenOn ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
         tooltip: v.screenOn ? l10n.voiceShareStop : l10n.voiceShareScreen,
         active: v.screenOn,
@@ -691,6 +692,7 @@ class _RoomControls extends StatelessWidget {
       // While sharing: sharp text (documents, code) or smooth video (karar 0042).
       if (v.screenOn && !AppScope.of(context).isPhone && !plat.isMobileWeb)
         _RoundButton(
+          secondary: true,
           icon: v.screenMode == 'motion' ? Icons.movie_outlined : Icons.text_fields_rounded,
           tooltip: v.screenMode == 'motion'
               ? l10n.voiceShareModeMotion
@@ -699,6 +701,7 @@ class _RoomControls extends StatelessWidget {
         ),
       if (phone)
         _RoundButton(
+          secondary: true,
           icon: v.deafened ? Icons.headset_off_rounded : Icons.headset_rounded,
           tooltip: v.deafened ? l10n.voiceUndeafen : l10n.voiceDeafen,
           danger: v.deafened,
@@ -714,6 +717,7 @@ class _RoomControls extends StatelessWidget {
         ),
       if (stage)
         _RoundButton(
+          secondary: true,
           icon: app.voiceFocus ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
           tooltip: app.voiceFocus ? l10n.voiceShowChat : l10n.voiceFocusStage,
           onTap: () {
@@ -723,18 +727,72 @@ class _RoomControls extends StatelessWidget {
         ),
       if (!phone) const SizedBox(width: 6),
       _RoundButton(
+        key: const ValueKey('call-hangup'),
         icon: Icons.call_end_rounded,
         tooltip: call ? l10n.voiceEndCall : l10n.voiceLeave,
         danger: true,
         filled: true,
         onTap: call ? app.hangUp : v.leave,
       ),
-    ]);
+    ];
+    if (!phone) return Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: buttons);
+    // 4.2.1: on a narrow phone all of them did not fit in one row and the last ones, hang
+    // up included, were cut off. What does not fit goes into a "more" menu; hang up stays.
+    return LayoutBuilder(builder: (context, box) {
+      double width(List<Widget> l) => l.fold(0.0, (a, b) => a + (b is _RoundButton || b is _MoreButton ? 52.0 : 28.0));
+      Widget row(List<Widget> l) => width(l) <= box.maxWidth
+          ? Row(mainAxisSize: MainAxisSize.max, mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: l)
+          : FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: l));
+      if (!box.maxWidth.isFinite || width(buttons) <= box.maxWidth) return row(buttons);
+      final extra = buttons.whereType<_RoundButton>().where((b) => b.secondary).toList();
+      final shown = buttons.where((b) => !(b is _RoundButton && b.secondary)).toList();
+      if (extra.isNotEmpty) shown.insert(shown.length - 1, _MoreButton(items: extra));
+      return row(shown);
+    });
+  }
+}
+
+/// The controls that did not fit on a phone's row, in a menu.
+class _MoreButton extends StatelessWidget {
+  const _MoreButton({required this.items});
+  final List<_RoundButton> items;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: PopupMenuButton<int>(
+        key: const ValueKey('call-more'),
+        tooltip: l10n.voiceMore,
+        position: PopupMenuPosition.over,
+        onSelected: (i) => items[i].onTap?.call(),
+        itemBuilder: (_) => [
+          for (var i = 0; i < items.length; i++)
+            PopupMenuItem<int>(
+              value: i,
+              enabled: items[i].onTap != null,
+              child: Row(children: [
+                Icon(items[i].icon, size: 20, color: items[i].active || items[i].danger ? MagnupColors.online : null),
+                const SizedBox(width: 12),
+                Flexible(child: Text(items[i].tooltip)),
+              ]),
+            ),
+        ],
+        child: Material(
+          color: MagnupColors.text.withValues(alpha: 0.06),
+          shape: const CircleBorder(),
+          child: SizedBox(width: 44, height: 44, child: Icon(Icons.more_horiz_rounded, size: 21, color: MagnupColors.text)),
+        ),
+      ),
+    );
   }
 }
 
 class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.tooltip, this.onTap, this.active = false, this.danger = false, this.filled = false});
+  const _RoundButton({super.key, required this.icon, required this.tooltip, this.onTap, this.active = false, this.danger = false, this.filled = false, this.secondary = false});
+
+  /// May go into the "more" menu when a phone's row is too narrow.
+  final bool secondary;
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
@@ -1066,8 +1124,16 @@ class _SourceGrid extends StatelessWidget {
 }
 
 /// Incoming and outgoing calls while they ring, above the whole app.
+///
+/// 4.2.1: on a phone (narrower than [CallLayer.fullScreenBelow]) an incoming call fills the
+/// screen with large Decline / Answer buttons, like the phone's own call screen; on wider
+/// windows it is a card. Before, the card had a fixed width and its buttons sat at the far
+/// end of one row. The outgoing "calling…" card fits any width.
 class CallLayer extends StatelessWidget {
   const CallLayer({super.key});
+
+  /// Narrower than this, an incoming call takes the whole screen.
+  static const double fullScreenBelow = 600;
 
   @override
   Widget build(BuildContext context) {
@@ -1075,42 +1141,69 @@ class CallLayer extends StatelessWidget {
     final c = app.call;
     if (c == null || c.state != 'ringing') return const SizedBox.shrink();
     final server = app.sessions[c.accountId]?.info.name ?? '';
+    final mq = MediaQuery.of(context);
+    if (c.incoming && mq.size.width < fullScreenBelow) {
+      return Positioned.fill(child: _IncomingCallScreen(app: app, call: c, server: server));
+    }
     return Positioned(
-      top: 76,
+      top: mq.padding.top + (mq.size.width < fullScreenBelow ? 12 : 76),
       left: 0,
       right: 0,
       child: Center(
-        child: Material(
-          color: MagnupColors.panel2,
-          elevation: 18,
-          shadowColor: Colors.black,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: MagnupColors.online.withValues(alpha: 0.5))),
-          child: Container(
-            width: 420,
-            padding: const EdgeInsets.fromLTRB(20, 18, 18, 18),
-            child: Row(children: [
-              _PulsingAvatar(nick: c.peer, accountId: c.accountId),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(c.peer, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 2),
-                  Text(
-                    c.incoming
-                        ? '${c.video ? l10n.callKindVideo : l10n.callKindVoice} · $server'
-                        : (c.video ? l10n.callCallingVideo : l10n.callCallingVoice),
-                    style: TextStyle(fontSize: 13, color: MagnupColors.muted),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Material(
+              color: MagnupColors.panel2,
+              elevation: 18,
+              shadowColor: Colors.black,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: MagnupColors.online.withValues(alpha: 0.5))),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
+                child: Row(children: [
+                  _PulsingAvatar(nick: c.peer, accountId: c.accountId, size: 48),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text(c.peer, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(
+                        c.incoming
+                            ? (c.answering ? l10n.voiceConnecting : '${c.video ? l10n.callKindVideo : l10n.callKindVoice} · $server')
+                            : (c.video ? l10n.callCallingVideo : l10n.callCallingVoice),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: MagnupColors.muted),
+                      ),
+                    ]),
                   ),
+                  if (c.incoming) ...[
+                    _RoundButton(
+                      key: const ValueKey('call-decline'),
+                      icon: Icons.call_end_rounded,
+                      tooltip: c.answering ? l10n.voiceEndCall : l10n.commonDecline,
+                      danger: true,
+                      filled: true,
+                      onTap: app.declineCall,
+                    ),
+                    if (c.answering)
+                      const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.4)))
+                    else ...[
+                      if (c.video)
+                        _AnswerButton(key: const ValueKey('call-answer-video'), icon: Icons.videocam_rounded, tooltip: l10n.callAnswerVideo, onTap: () => app.acceptCall(video: true)),
+                      _AnswerButton(
+                        key: const ValueKey('call-answer'),
+                        icon: Icons.call_rounded,
+                        tooltip: c.video ? l10n.callAnswerNoCamera : l10n.callAnswer,
+                        onTap: () => app.acceptCall(video: false),
+                      ),
+                    ],
+                  ] else
+                    _RoundButton(key: const ValueKey('call-cancel'), icon: Icons.call_end_rounded, tooltip: l10n.callCancel, danger: true, filled: true, onTap: app.hangUp),
                 ]),
               ),
-              if (c.incoming) ...[
-                _RoundButton(icon: Icons.call_end_rounded, tooltip: l10n.commonDecline, danger: true, filled: true, onTap: app.declineCall),
-                if (c.video)
-                  _AnswerButton(icon: Icons.videocam_rounded, tooltip: l10n.callAnswerVideo, onTap: () => app.acceptCall(video: true)),
-                _AnswerButton(icon: Icons.call_rounded, tooltip: c.video ? l10n.callAnswerNoCamera : l10n.callAnswer, onTap: () => app.acceptCall(video: false)),
-              ] else
-                _RoundButton(icon: Icons.call_end_rounded, tooltip: l10n.callCancel, danger: true, filled: true, onTap: app.hangUp),
-            ]),
+            ),
           ),
         ),
       ),
@@ -1118,8 +1211,155 @@ class CallLayer extends StatelessWidget {
   }
 }
 
+/// An incoming call on a phone: who calls in the middle, large buttons at the bottom
+/// within thumb reach. Fits any phone size and text size (the middle part shrinks rather
+/// than pushing the buttons off the screen).
+class _IncomingCallScreen extends StatelessWidget {
+  const _IncomingCallScreen({required this.app, required this.call, required this.server});
+  final AppState app;
+  final CallInfo call;
+  final String server;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = call;
+    final kind = c.video ? l10n.callKindVideo : l10n.callKindVoice;
+    return Material(
+      color: MagnupColors.bg,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [MagnupColors.online.withValues(alpha: 0.22), MagnupColors.bg, MagnupColors.bg],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(builder: (context, box) {
+            final avatar = (box.maxHeight * 0.2).clamp(64.0, 132.0);
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 28),
+              child: Column(children: [
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: box.maxWidth - 32),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Text(
+                            c.answering ? l10n.voiceConnecting : kind,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 15, color: MagnupColors.muted, fontWeight: FontWeight.w600),
+                          ),
+                          if (server.isNotEmpty)
+                            Text(server, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: MagnupColors.muted)),
+                          SizedBox(height: avatar * 0.3),
+                          _PulsingAvatar(nick: c.peer, accountId: c.accountId, size: avatar),
+                          SizedBox(height: avatar * 0.25),
+                          Text(
+                            c.peer,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: _LabeledCallButton(
+                      key: const ValueKey('call-decline'),
+                      icon: Icons.call_end_rounded,
+                      label: c.answering ? l10n.voiceEndCall : l10n.commonDecline,
+                      color: MagnupColors.danger,
+                      onTap: app.declineCall,
+                    ),
+                  ),
+                  if (c.answering)
+                    Expanded(
+                      child: Column(children: [
+                        const SizedBox.square(dimension: 68, child: Padding(padding: EdgeInsets.all(18), child: CircularProgressIndicator(strokeWidth: 3))),
+                        const SizedBox(height: 8),
+                        Text(l10n.voiceConnecting, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      ]),
+                    )
+                  else ...[
+                    if (c.video)
+                      Expanded(
+                        child: _LabeledCallButton(
+                          key: const ValueKey('call-answer'),
+                          icon: Icons.call_rounded,
+                          label: l10n.callAnswerNoCamera,
+                          color: MagnupColors.online,
+                          onTap: () => app.acceptCall(video: false),
+                        ),
+                      ),
+                    Expanded(
+                      child: _LabeledCallButton(
+                        key: ValueKey(c.video ? 'call-answer-video' : 'call-answer'),
+                        icon: c.video ? Icons.videocam_rounded : Icons.call_rounded,
+                        label: c.video ? l10n.callAnswerVideo : l10n.callAnswer,
+                        color: MagnupColors.online,
+                        onTap: () => app.acceptCall(video: c.video),
+                      ),
+                    ),
+                  ],
+                ]),
+              ]),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+/// A large round call button with its name underneath (the incoming call screen).
+class _LabeledCallButton extends StatelessWidget {
+  const _LabeledCallButton({super.key, required this.icon, required this.label, required this.color, required this.onTap});
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    // The whole column (circle and name) takes the tap: a large target.
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Material(
+              color: color,
+              shape: const CircleBorder(),
+              elevation: 4,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: SizedBox.square(dimension: 68, child: Icon(icon, size: 30, color: Colors.white)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class _AnswerButton extends StatelessWidget {
-  const _AnswerButton({required this.icon, required this.tooltip, required this.onTap});
+  const _AnswerButton({super.key, required this.icon, required this.tooltip, required this.onTap});
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
@@ -1145,9 +1385,10 @@ class _AnswerButton extends StatelessWidget {
 }
 
 class _PulsingAvatar extends StatefulWidget {
-  const _PulsingAvatar({required this.nick, required this.accountId});
+  const _PulsingAvatar({required this.nick, required this.accountId, this.size = 52});
   final String nick;
   final String accountId;
+  final double size;
 
   @override
   State<_PulsingAvatar> createState() => _PulsingAvatarState();
@@ -1173,14 +1414,14 @@ class _PulsingAvatarState extends State<_PulsingAvatar> with SingleTickerProvide
           boxShadow: [
             BoxShadow(
               color: MagnupColors.online.withValues(alpha: 0.45 * (1 - _c.value)),
-              spreadRadius: 10 * _c.value,
+              spreadRadius: widget.size * 0.2 * _c.value,
               blurRadius: 2,
             ),
           ],
         ),
         child: child,
       ),
-      child: NickAvatar(nick: widget.nick, size: 52, accountId: widget.accountId),
+      child: NickAvatar(nick: widget.nick, size: widget.size, accountId: widget.accountId),
     );
   }
 }

@@ -92,7 +92,7 @@ class DisappearChip extends StatelessWidget {
             child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(Icons.timer_outlined, size: 15, color: MagnupColors.accent),
               const SizedBox(width: 3),
-              Text(disappearShort(buffer.disappear), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MagnupColors.accent)),
+              Flexible(child: Text(disappearShort(buffer.disappear), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MagnupColors.accent))),
             ]),
             ),
           ),
@@ -115,6 +115,7 @@ Future<void> showDisappearPicker(BuildContext context, AccountSession s, Buffer 
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Row(children: [const Icon(Icons.timer_outlined), const SizedBox(width: 10), Expanded(child: Text(l10n.dsTitle))]),
+        scrollable: true,
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: SingleChildScrollView(
@@ -310,6 +311,7 @@ class _PasskeysDialogState extends State<_PasskeysDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.pkAdd),
+        scrollable: true,
         content: SizedBox(
           width: 380,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -369,6 +371,7 @@ class _PasskeysDialogState extends State<_PasskeysDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.pkRemoveTitle(p['name'])),
+        scrollable: true,
         content: Text(l10n.pkRemoveBody),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -394,6 +397,7 @@ class _PasskeysDialogState extends State<_PasskeysDialog> {
     final canAdd = passkeysSupported && _available;
     return AlertDialog(
       title: Text(l10n.pkTitle),
+      scrollable: true,
       content: SizedBox(
         width: 480,
         child: list == null

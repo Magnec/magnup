@@ -70,6 +70,7 @@ Future<void> showWhatsNew(BuildContext context, [String? release]) {
         const SizedBox(width: 10),
         Expanded(child: Text(l10n.wnTitle(r))),
       ]),
+      scrollable: true,
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(

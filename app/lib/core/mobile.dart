@@ -26,7 +26,11 @@ import 'net_limits.dart';
 import 'notifier.dart';
 import 'plat/plat.dart' as plat;
 
-bool get isAndroid => Platform.isAndroid;
+/// Tests only: run the Android paths (with the `magnup/android` channel mocked).
+@visibleForTesting
+bool? debugAndroid;
+
+bool get isAndroid => debugAndroid ?? Platform.isAndroid;
 
 /// The UnifiedPush calls we use (the `unifiedpush` umbrella package would also pull in
 /// its Linux part, which we do not need).
@@ -287,6 +291,11 @@ class Mobile {
     final p = CallPush.fromMap(a);
     return p == null ? null : (p, '${a!['action'] ?? 'open'}', _shownFor(a));
   }
+
+  /// 4.2.1: Dart runs without a screen (Android started it in the background: the
+  /// connection service came back after the process was killed, a reboot or an update, or
+  /// a call was declined from its notification). The app then counts as in the background.
+  Future<bool> headless() async => await _invoke<bool>('engine.headless') ?? false;
 
   /// The account the Android side showed a call notification for (4.2). Only in its own
   /// token-checked intents, never in a push (so not part of [CallPush]).

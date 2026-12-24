@@ -89,7 +89,10 @@ class _QuickSwitcherState extends State<_QuickSwitcher> {
     final items = _items(app);
     if (_index >= items.length) _index = items.isEmpty ? 0 : items.length - 1;
     final multi = app.sessions.length > 1;
-    return Align(
+    // Kept clear of the screen edges and of the keyboard; the list shrinks to fit.
+    return Padding(
+      padding: MediaQuery.viewInsetsOf(context) + MediaQuery.paddingOf(context) + const EdgeInsets.all(12),
+      child: Align(
       alignment: const Alignment(0, -0.45),
       child: Material(
         color: MagnupColors.panel,
@@ -142,7 +145,8 @@ class _QuickSwitcherState extends State<_QuickSwitcher> {
                 padding: const EdgeInsets.all(24),
                 child: Center(child: Text(l10n.switcherNoMatch, style: TextStyle(color: MagnupColors.muted))),
               ),
-            ConstrainedBox(
+            Flexible(
+              child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 420),
               child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
                 if (_c.text.trim().isEmpty && items.isNotEmpty)
@@ -153,10 +157,13 @@ class _QuickSwitcherState extends State<_QuickSwitcher> {
                 for (var i = 0; i < items.length; i++) _row(app, items[i], i == _index, multi),
               ]),
             ),
+            ),
+            // Keyboard hints: only where there is a keyboard to press them.
+            if (MediaQuery.sizeOf(context).width >= 600)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               decoration: BoxDecoration(color: MagnupColors.panel2, border: Border(top: BorderSide(color: MagnupColors.border))),
-              child: Row(children: [
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 4, children: [
                 const _Key('↑↓'),
                 Text(' ${l10n.keySelect}   ', style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
                 const _Key('Enter'),
@@ -167,6 +174,7 @@ class _QuickSwitcherState extends State<_QuickSwitcher> {
             ),
           ]),
         ),
+      ),
       ),
     );
   }

@@ -6857,6 +6857,7 @@
   "voiceDeafen": "Deafen",
   "voiceStartGame": "Start a game in this room",
   "voiceEndCall": "End call",
+  "voiceMore": "More",
   "voiceLeave": "Leave",
   "voiceQualityMeasuring": "Measuring the connection…",
   "voiceQualityTip": "Connection: {ms} ms · {route}",
@@ -6993,6 +6994,7 @@
   "callAnswerNoCamera": "Answer without camera",
   "callAnswer": "Answer",
   "callCancel": "Cancel call",
+  "callAnswerFailed": "Could not answer the call.",
   "voiceUserVolume": "Volume (just for you): {percent}%",
   "@voiceUserVolume": {
     "placeholders": {

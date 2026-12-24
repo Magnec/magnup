@@ -42,7 +42,7 @@ class _ForumViewState extends State<ForumView> {
     final canPost = s.can(P.send, b);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+        padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 12 : 20, 14, MediaQuery.sizeOf(context).width < 600 ? 12 : 20, 8),
         child: Row(children: [
           Expanded(
             child: TextField(
@@ -61,15 +61,28 @@ class _ForumViewState extends State<ForumView> {
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Row(children: [Icon(Icons.sort, size: 19, color: MagnupColors.muted), const SizedBox(width: 6), Text(_newest ? l10n.forumNew : l10n.forumActivity)]),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.sort, size: 19, color: MagnupColors.muted),
+                // Phones: the icon alone (its tooltip names it).
+                if (MediaQuery.sizeOf(context).width >= 600) ...[const SizedBox(width: 6), Text(_newest ? l10n.forumNew : l10n.forumActivity)],
+              ]),
             ),
           ),
           const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: canPost ? () => showForumPostDialog(context, s, b, b.tags) : null,
-            icon: const Icon(Icons.post_add_outlined, size: 18),
-            label: Text(l10n.forumNewPost),
-          ),
+          if (MediaQuery.sizeOf(context).width < 600)
+            IconButton.filled(
+              tooltip: l10n.forumNewPost,
+              onPressed: canPost ? () => showForumPostDialog(context, s, b, b.tags) : null,
+              icon: const Icon(Icons.post_add_outlined),
+            )
+          else
+            Flexible(
+              child: FilledButton.icon(
+                onPressed: canPost ? () => showForumPostDialog(context, s, b, b.tags) : null,
+                icon: const Icon(Icons.post_add_outlined, size: 18),
+                label: Text(l10n.forumNewPost, overflow: TextOverflow.ellipsis),
+              ),
+            ),
         ]),
       ),
       if (b.tags.isNotEmpty)

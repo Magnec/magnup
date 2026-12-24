@@ -310,6 +310,7 @@ class _Okey101BoardState extends State<Okey101Board> {
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF241A14),
           title: Text(l10n.o101WhatToDo, style: const TextStyle(color: GameMat.textOnRoom)),
+          scrollable: true,
           content: Text(l10n.o101AddOrSwap, style: const TextStyle(color: GameMat.mutedOnRoom, height: 1.4)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
@@ -353,6 +354,7 @@ class _Okey101BoardState extends State<Okey101Board> {
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF241A14),
           title: Text(l10n.o101PenaltyTitle, style: const TextStyle(color: GameMat.textOnRoom)),
+          scrollable: true,
           content: Text(why, style: const TextStyle(color: GameMat.mutedOnRoom, height: 1.4)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),

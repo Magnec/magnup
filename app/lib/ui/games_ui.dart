@@ -351,7 +351,9 @@ class _CreateDialogState extends State<_CreateDialog> {
       _ => '',
     };
     final ok = switch (_where) { 'channel' => _channel != null, 'person' => _person.text.trim().isNotEmpty, _ => true };
-    final phone = MediaQuery.sizeOf(context).width < 600;
+    // A phone held either way; a short window gets a lower header.
+    final phone = MediaQuery.sizeOf(context).shortestSide < 600;
+    final short = MediaQuery.sizeOf(context).height < 520;
     final spec = [for (final o in (k['options'] as List<dynamic>? ?? const [])) (o as Map).cast<String, dynamic>()];
     Object? optOf(Map<String, dynamic> o) => (_opts[_kind] ?? const {}).containsKey(o['key']) ? _opts[_kind]![o['key']] : o['default'];
     final options = <String, dynamic>{
@@ -397,12 +399,12 @@ class _CreateDialogState extends State<_CreateDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: MinHeightScroll(minHeight: 200 + 120 * MediaQuery.textScalerOf(context).scale(1), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // Header with the chosen game's art.
           ClipRRect(
             borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             child: SizedBox(
-              height: 118,
+              height: short ? 72 : 118,
               child: Stack(children: [
                 Positioned.fill(child: CustomPaint(painter: gameBackdrop(_kind))),
                 PositionedDirectional(end: 0, top: 0, bottom: 0, width: 260, child: Padding(padding: const EdgeInsets.all(14), child: AnimatedSwitcher(duration: GameMotion.turn, child: KeyedSubtree(key: ValueKey(_kind), child: gameArt(_kind))))),
@@ -538,16 +540,22 @@ class _CreateDialogState extends State<_CreateDialog> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
               const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: ok ? () => Navigator.pop(context, (_kind, place, options)) : null,
-                icon: const Icon(Icons.table_restaurant_rounded, size: 18),
-                label: Text(l10n.gOpenTheTable),
+              // The buttons stack when they do not fit beside the summary.
+              Flexible(
+                flex: 2,
+                child: OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
+                  TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
+                  FilledButton.icon(
+                    onPressed: ok ? () => Navigator.pop(context, (_kind, place, options)) : null,
+                    icon: const Icon(Icons.table_restaurant_rounded, size: 18),
+                    label: Text(l10n.gOpenTheTable),
+                  ),
+                ]),
               ),
             ]),
           ),
-        ]),
+        ])),
       ),
     );
   }
@@ -609,6 +617,8 @@ class _GamesViewState extends State<GamesView> {
     final app = AppScope.of(context);
     await app.loadGameKinds(_acc);
     await app.loadTables(_acc);
+    // The page may have been left while those loaded.
+    if (!mounted) return;
     await Future.wait([_stats(), _history()]);
     if (mounted) setState(() => _loaded = true);
   }
@@ -616,6 +626,7 @@ class _GamesViewState extends State<GamesView> {
   List<Map<String, dynamic>> _list(Object? v) => [for (final x in (v as List<dynamic>? ?? const [])) (x as Map).cast<String, dynamic>()];
 
   Future<void> _stats() async {
+    if (!mounted) return;
     final r = await AppScope.of(context).mreq(_acc, 'game.stats', {if (_boardKind != null) 'kind': _boardKind});
     if (!mounted || !r.ok) return;
     setState(() {
@@ -627,6 +638,7 @@ class _GamesViewState extends State<GamesView> {
   }
 
   Future<void> _history() async {
+    if (!mounted) return;
     final r = await AppScope.of(context).mreq(_acc, 'game.history', {'limit': 8});
     if (!mounted || !r.ok) return;
     setState(() => _recent = _list(r.r['games']));
@@ -870,8 +882,9 @@ class _Hero extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(22),
-        child: SizedBox(
-          height: phone ? 150 : 168,
+        // At least this tall; large text makes it taller instead of overflowing.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: phone ? 150 : 168),
           child: Stack(children: [
             Positioned.fill(child: CustomPaint(painter: WoodPainter(radius: 0, seed: 31))),
             Positioned.fill(
@@ -884,7 +897,7 @@ class _Hero extends StatelessWidget {
             if (!phone) const PositionedDirectional(end: 24, top: 18, bottom: 18, width: 300, child: Opacity(opacity: 0.9, child: TavlaPreview())),
             Padding(
               padding: EdgeInsetsDirectional.fromSTEB(phone ? 18 : 28, phone ? 16 : 22, phone ? 18 : 340, phone ? 16 : 22),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(l10n.gHall, style: TextStyle(color: Colors.white, fontSize: phone ? 22 : 28, fontWeight: FontWeight.w900, letterSpacing: -0.3)),
                 const SizedBox(height: 4),
                 Text(
@@ -892,22 +905,17 @@ class _Hero extends StatelessWidget {
                   maxLines: 2,
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 13.5),
                 ),
-                const Spacer(),
-                Row(children: [
+                SizedBox(height: phone ? 18 : 30),
+                Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: GameMat.gold, foregroundColor: const Color(0xFF2A1D14), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14)),
                     onPressed: onCreate,
                     icon: const Icon(Icons.add_rounded),
                     label: Text(l10n.gOpenTable, style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
-                  const SizedBox(width: 14),
-                  Flexible(
-                    child: Wrap(spacing: 14, runSpacing: 4, children: [
-                      _HeroStat(icon: Icons.chair_alt_rounded, text: l10n.gOpenTablesN(tables)),
-                      if (playing > 0) _HeroStat(icon: Icons.play_circle_outline_rounded, text: l10n.gPlayingN(playing)),
-                      if (best != null && !phone) _HeroStat(icon: Icons.military_tech_rounded, text: '${rankName(best!)} · $best'),
-                    ]),
-                  ),
+                  _HeroStat(icon: Icons.chair_alt_rounded, text: l10n.gOpenTablesN(tables)),
+                  if (playing > 0) _HeroStat(icon: Icons.play_circle_outline_rounded, text: l10n.gPlayingN(playing)),
+                  if (best != null && !phone) _HeroStat(icon: Icons.military_tech_rounded, text: '${rankName(best!)} · $best'),
                 ]),
               ]),
             ),
@@ -925,7 +933,7 @@ class _HeroStat extends StatelessWidget {
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 16, color: GameMat.cream),
         const SizedBox(width: 5),
-        Text(text, style: const TextStyle(color: GameMat.cream, fontWeight: FontWeight.w600, fontSize: 13)),
+        Flexible(child: Text(text, style: const TextStyle(color: GameMat.cream, fontWeight: FontWeight.w600, fontSize: 13))),
       ]);
 }
 
@@ -941,7 +949,7 @@ class _Heading extends StatelessWidget {
         child: Row(children: [
           Icon(icon, size: 19, color: MagnupColors.accent),
           const SizedBox(width: 8),
-          Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          Flexible(child: Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
           if (trailing != null) ...[
             const SizedBox(width: 8),
             Container(
@@ -1647,11 +1655,13 @@ class _ProfileGamesState extends State<ProfileGames> {
         Row(children: [
           Expanded(child: Text(l10n.gamesHeader, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted))),
           if (!widget.isMe && widget.onInvite != null)
-            TextButton.icon(
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              onPressed: widget.onInvite,
-              icon: const Icon(Icons.sports_esports_outlined, size: 17),
-              label: Text(l10n.gInvite),
+            Flexible(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: widget.onInvite,
+                icon: const Icon(Icons.sports_esports_outlined, size: 17),
+                label: Text(l10n.gInvite, overflow: TextOverflow.ellipsis),
+              ),
             ),
         ]),
         const SizedBox(height: 4),

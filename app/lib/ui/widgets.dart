@@ -15,9 +15,67 @@ void comingSoon(BuildContext context, String feature) {
     ..showSnackBar(SnackBar(
       content: Text(l10n.comingSoonSnack(feature)),
       behavior: SnackBarBehavior.floating,
-      width: 360,
+      width: snackWidth(context, 360),
       duration: const Duration(seconds: 2),
     ));
+}
+
+/// The width of a floating snack bar: [w] where it fits, else the whole screen width
+/// (a fixed width wider than a small phone is an error in Flutter).
+double? snackWidth(BuildContext context, [double w = 380]) => MediaQuery.sizeOf(context).width < w + 32 ? null : w;
+
+/// Lays [child] out at least [minHeight] tall and lets it scroll when the space is
+/// shorter (a phone on its side, the keyboard open, very large text), instead of
+/// overflowing. A focused text field inside is still scrolled into view.
+class MinHeightScroll extends StatelessWidget {
+  const MinHeightScroll({super.key, required this.minHeight, required this.child});
+
+  final double minHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      if (!c.hasBoundedHeight || c.maxHeight >= minHeight) return child;
+      return SingleChildScrollView(child: SizedBox(height: minHeight, child: child));
+    });
+  }
+}
+
+/// [MinHeightScroll]'s usual minimum for a screen with a header, a list and a message
+/// box: grows with the text size.
+double screenMinHeight(BuildContext context) => 240 + 150 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+
+/// A filled button whose action runs once at a time: while it runs the button is
+/// disabled and shows a small spinner, so a double tap cannot send a request twice.
+class AsyncFilledButton extends StatefulWidget {
+  const AsyncFilledButton({super.key, required this.onPressed, required this.child, this.style});
+  final Future<void> Function()? onPressed;
+  final Widget child;
+  final ButtonStyle? style;
+
+  @override
+  State<AsyncFilledButton> createState() => _AsyncFilledButtonState();
+}
+
+class _AsyncFilledButtonState extends State<AsyncFilledButton> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    setState(() => _busy = true);
+    try {
+      await widget.onPressed!();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+        style: widget.style,
+        onPressed: widget.onPressed == null || _busy ? null : _run,
+        child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : widget.child,
+      );
 }
 
 class SoonBadge extends StatelessWidget {

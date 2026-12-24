@@ -109,13 +109,27 @@ class _ChatViewState extends State<ChatView> {
     final focusStage = app.voiceFocus && (inCallHere || (s.isMagnup && b.voiceRoom && VoiceRoomPanel.stageActive(app, s, b)));
     // Phones: one compact bar with the menu button; secondary actions go in the menu.
     final phone = MediaQuery.sizeOf(context).width < 600;
+    // Small phones: search and video call move into the menu, so the name stays readable.
+    final tiny = MediaQuery.sizeOf(context).width < 400;
+    final badges = <Widget>[
+      if (s.isMagnup && !b.isChannel && !b.isServer) E2eeLock(session: s, buffer: b),
+      if (s.isMagnup && b.isChannel && b.e2eeChannel != null) E2eeChannelLock(session: s, buffer: b),
+      if (s.isMagnup && !b.isServer && b.disappear > 0) DisappearChip(session: s, buffer: b),
+    ];
+    // Where the name would get squeezed (phones, mid-size windows, large text), the lock
+    // and the timer go on a line under it.
+    final badgesBelow = MediaQuery.sizeOf(context).width < 1000 || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final canCall = s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase()) && !inCallHere && !s.isBlocked(b.name);
 
     return PanelCard(
+      child: MinHeightScroll(
+      minHeight: screenMinHeight(context),
       child: Column(children: [
         // Header
+        // A minimum, not a fixed height: large text makes it taller instead of cutting it.
         Container(
-          height: phone ? 56 : 68,
-          padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 16),
+          constraints: BoxConstraints(minHeight: phone ? 56 : 68),
+          padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 16, vertical: 4),
           child: Row(children: [
             if (phone)
               Builder(
@@ -143,7 +157,7 @@ class _ChatViewState extends State<ChatView> {
               NickAvatar(nick: b.name, size: phone ? 28 : 32),
             SizedBox(width: phone ? 8 : 14),
             Expanded(
-              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Flexible(
                     child: Text(title,
@@ -151,10 +165,9 @@ class _ChatViewState extends State<ChatView> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: phone ? 16.5 : 18, fontWeight: FontWeight.w700)),
                   ),
-                  if (s.isMagnup && !b.isChannel && !b.isServer) E2eeLock(session: s, buffer: b),
-                  if (s.isMagnup && b.isChannel && b.e2eeChannel != null) E2eeChannelLock(session: s, buffer: b),
-                  if (s.isMagnup && !b.isServer && b.disappear > 0) DisappearChip(session: s, buffer: b),
+                  if (!badgesBelow) ...badges,
                 ]),
+                if (badgesBelow && badges.isNotEmpty) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: badges),
                 if (!phone || b.voiceRoom || !b.isChannel)
                   Text(phone && b.isChannel ? (b.kind == 'stage' ? l10n.kindStage : l10n.chvVoiceRoom) : subtitle,
                       maxLines: 1,
@@ -187,7 +200,7 @@ class _ChatViewState extends State<ChatView> {
                         ),
                       ),
               ),
-            if (s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase()) && !inCallHere && !s.isBlocked(b.name)) ...[
+            if (canCall) ...[
               _HeaderButton(
                 icon: Icons.call_outlined,
                 tooltip: l10n.chvVoiceCall,
@@ -196,14 +209,15 @@ class _ChatViewState extends State<ChatView> {
                   if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
                 },
               ),
-              _HeaderButton(
-                icon: Icons.videocam_outlined,
-                tooltip: l10n.chvVideoCall,
-                onTap: () async {
-                  final err = await app.startCall(s.info.id, b.name, video: true);
-                  if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-                },
-              ),
+              if (!tiny)
+                _HeaderButton(
+                  icon: Icons.videocam_outlined,
+                  tooltip: l10n.chvVideoCall,
+                  onTap: () async {
+                    final err = await app.startCall(s.info.id, b.name, video: true);
+                    if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  },
+                ),
             ],
             if (s.isMagnup && !b.isServer && !phone)
               Builder(
@@ -216,7 +230,9 @@ class _ChatViewState extends State<ChatView> {
                   },
                 ),
               ),
-            if (s.isMagnup)
+            if (tiny)
+              const SizedBox.shrink()
+            else if (s.isMagnup)
               _HeaderButton(
                 icon: app.searchOpen ? Icons.search_off : Icons.search,
                 tooltip: app.searchOpen ? l10n.chvCloseSearch : l10n.chvSearchCtrlF,
@@ -241,6 +257,11 @@ class _ChatViewState extends State<ChatView> {
               ),
               onSelected: (v) async {
                 switch (v) {
+                  case 'search':
+                    s.isMagnup ? app.toggleSearch() : _toggleSearch();
+                  case 'video':
+                    final err = await app.startCall(s.info.id, b.name, video: true);
+                    if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
                   case 'media':
                     showMediaTab(context, s.info.id, b.name);
                   case 'hide':
@@ -281,6 +302,7 @@ class _ChatViewState extends State<ChatView> {
                       context: context,
                       builder: (ctx) => AlertDialog(
                         title: Text(b.isChannel ? l10n.chvDeleteChannel(b.name) : l10n.chvDeleteDm(b.name)),
+                        scrollable: true,
                         content: Text(
                           b.isChannel
                               ? l10n.chvDeleteChannelBody
@@ -300,10 +322,26 @@ class _ChatViewState extends State<ChatView> {
                 }
               },
               itemBuilder: (_) => [
+                if (tiny) ...[
+                  PopupMenuItem(
+                    value: 'search',
+                    child: Row(children: [
+                      Icon((s.isMagnup ? app.searchOpen : _searching) ? Icons.search_off : Icons.search, size: 18),
+                      const SizedBox(width: 10),
+                      Flexible(child: Text((s.isMagnup ? app.searchOpen : _searching) ? l10n.chvCloseSearch : l10n.searchTitle)),
+                    ]),
+                  ),
+                  if (canCall)
+                    PopupMenuItem(
+                      value: 'video',
+                      child: Row(children: [const Icon(Icons.videocam_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.chvVideoCall))]),
+                    ),
+                  const PopupMenuDivider(),
+                ],
                 if (phone && s.isMagnup && !b.isServer) ...[
                   PopupMenuItem(
                     value: 'pinned',
-                    child: Row(children: [const Icon(Icons.push_pin_outlined, size: 18), const SizedBox(width: 10), Text(l10n.pinsTitle)]),
+                    child: Row(children: [const Icon(Icons.push_pin_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.pinsTitle))]),
                   ),
                   const PopupMenuDivider(),
                 ],
@@ -323,7 +361,7 @@ class _ChatViewState extends State<ChatView> {
                       child: Row(children: [
                         Icon(icon, size: 18),
                         const SizedBox(width: 10),
-                        Text(label),
+                        Flexible(child: Text(label)),
                         if (app.notifyLevel(s.info.id, b) == v) ...[const Spacer(), Icon(Icons.check, size: 16, color: MagnupColors.accent)],
                       ]),
                     ),
@@ -335,7 +373,7 @@ class _ChatViewState extends State<ChatView> {
                     child: Row(children: [
                       Icon(Icons.delete_outline, size: 18, color: MagnupColors.danger),
                       const SizedBox(width: 10),
-                      Text(l10n.chvDeleteConv, style: TextStyle(color: MagnupColors.danger)),
+                      Flexible(child: Text(l10n.chvDeleteConv, style: TextStyle(color: MagnupColors.danger))),
                     ]),
                   ),
                   const PopupMenuDivider(),
@@ -343,7 +381,7 @@ class _ChatViewState extends State<ChatView> {
                 if (s.isMagnup && !b.isServer && app.hasMediaTab(s))
                   PopupMenuItem(
                     value: 'media',
-                    child: Row(children: [const Icon(Icons.perm_media_outlined, size: 18), const SizedBox(width: 10), Text(l10n.mediaTitle)]),
+                    child: Row(children: [const Icon(Icons.perm_media_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.mediaTitle))]),
                   ),
                 if (s.isMagnup && b.isChannel && b.joined && app.canHideChannels(s))
                   PopupMenuItem(
@@ -351,13 +389,13 @@ class _ChatViewState extends State<ChatView> {
                     child: Row(children: [
                       Icon(b.hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
                       const SizedBox(width: 10),
-                      Text(b.hidden ? l10n.sideUnhideChannel : l10n.sideHideChannel),
+                      Flexible(child: Text(b.hidden ? l10n.sideUnhideChannel : l10n.sideHideChannel)),
                     ]),
                   ),
                 if (canEnableChannelE2ee(s, b))
                   PopupMenuItem(
                     value: 'e2ee_on',
-                    child: Row(children: [const Icon(Icons.lock_outline_rounded, size: 18), const SizedBox(width: 10), Text(l10n.e2eeChTurnOn)]),
+                    child: Row(children: [const Icon(Icons.lock_outline_rounded, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.e2eeChTurnOn))]),
                   ),
                 if (b.isChannel && b.joined) ...[
                   PopupMenuItem(value: 'settings', child: Text(l10n.sideChannelSettings)),
@@ -371,7 +409,7 @@ class _ChatViewState extends State<ChatView> {
                     child: Row(children: [
                       Icon(Icons.delete_sweep_outlined, size: 18, color: MagnupColors.danger),
                       const SizedBox(width: 10),
-                      Text(l10n.sidePurge, style: TextStyle(color: MagnupColors.danger)),
+                      Flexible(child: Text(l10n.sidePurge, style: TextStyle(color: MagnupColors.danger))),
                     ]),
                   ),
                 if (canSetDisappear(s, b))
@@ -380,7 +418,7 @@ class _ChatViewState extends State<ChatView> {
                     child: Row(children: [
                       Icon(Icons.timer_outlined, size: 18, color: MagnupColors.muted),
                       const SizedBox(width: 10),
-                      Text(b.disappear > 0 ? l10n.dsLabel(disappearShort(b.disappear)) : l10n.chvDisappearing),
+                      Flexible(child: Text(b.disappear > 0 ? l10n.dsLabel(disappearShort(b.disappear)) : l10n.chvDisappearing)),
                     ]),
                   ),
                 if (!b.isChannel && !b.isServer) PopupMenuItem(value: 'whois', child: Text(s.isMagnup ? l10n.profileTitle : l10n.memberWhois)),
@@ -395,6 +433,9 @@ class _ChatViewState extends State<ChatView> {
           ]),
         ),
         Divider(height: 1, color: MagnupColors.border),
+        // The strips under the header never take more than a part of the height (a phone
+        // on its side, large text): past that they scroll, the messages stay in sight.
+        _Capped(fraction: 0.35, children: [
         // 4.2: the connection state is always in sight.
         ConnBanner(session: s),
         if (showBanner)
@@ -415,6 +456,7 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
         if (b.isServer) _ServerSummary(session: s),
+        ]),
         if (inCallHere)
           Expanded(flex: app.voiceFocus ? 1 : 3, child: VoiceRoomPanel(session: s, buffer: b, callRoom: app.voice.room))
         else if (s.isMagnup && b.voiceRoom && VoiceRoomPanel.stageActive(app, s, b))
@@ -422,9 +464,11 @@ class _ChatViewState extends State<ChatView> {
           Expanded(flex: app.voiceFocus ? 1 : (VoiceRoomPanel.screenShared(app, s, b) ? 5 : 3), child: VoiceRoomPanel(session: s, buffer: b))
         else if (s.isMagnup && b.voiceRoom)
           VoiceRoomPanel(session: s, buffer: b),
-        if (s.isMagnup) NearbyBanners(session: s),
-        if (s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase())) E2eeBanner(session: s),
-        if (s.isMagnup && !b.isChannel && !b.isServer) E2eeIdentityBanner(session: s, buffer: b),
+        _Capped(fraction: 0.25, children: [
+          if (s.isMagnup) NearbyBanners(session: s),
+          if (s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase())) E2eeBanner(session: s),
+          if (s.isMagnup && !b.isChannel && !b.isServer) E2eeIdentityBanner(session: s, buffer: b),
+        ]),
         if (!focusStage && s.isMagnup && b.isChannel && b.kind == 'forum')
           Expanded(flex: 2, child: ForumView(session: s, buffer: b))
         else if (!focusStage && s.isMagnup && b.isChannel && b.kind == 'ptt')
@@ -474,6 +518,7 @@ class _ChatViewState extends State<ChatView> {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: Text(l10n.chvDeleteMsg),
+                          scrollable: true,
                           content: Text(l10n.chvDeleteMsgBody),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -631,6 +676,7 @@ class _ChatViewState extends State<ChatView> {
           onPickBot: (name, bot) => app.pickCommandBot(s.info.id, b.name, name, bot),
         ),
       ]),
+      ),
     );
   }
 }
@@ -644,14 +690,14 @@ class _HeaderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Phones: tighter, so the title keeps room next to the bell and the call buttons.
+    // Phones: no gaps, but a full finger-sized target (small phones move the less used
+    // buttons into the menu instead).
     final phone = MediaQuery.sizeOf(context).width < 600;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: phone ? 0 : 3),
       child: IconButton(
         tooltip: tooltip,
         onPressed: onTap,
-        visualDensity: phone ? VisualDensity.compact : null,
         icon: Icon(icon, size: 21),
         style: IconButton.styleFrom(
           foregroundColor: MagnupColors.muted,
@@ -1161,6 +1207,7 @@ class _ComposerState extends State<_Composer> {
                         style: const TextStyle(fontSize: 15.5),
                         decoration: InputDecoration(
                           hintText: enabled ? widget.hint : l10n.commonNotConnectedShort,
+                          hintMaxLines: 1,
                           isDense: true,
                           filled: false,
                           border: InputBorder.none,
@@ -1175,7 +1222,6 @@ class _ComposerState extends State<_Composer> {
                   Builder(
                     builder: (ctx) => IconButton(
                       tooltip: 'Emoji',
-                      visualDensity: VisualDensity.compact,
                       icon: Icon(Icons.sentiment_satisfied_alt_rounded, color: MagnupColors.muted),
                       onPressed: enabled
                           ? () {
@@ -1194,9 +1240,12 @@ class _ComposerState extends State<_Composer> {
               valueListenable: _controller,
               builder: (ctx, v, _) {
                 final voice = v.text.trim().isEmpty && widget.onVoice != null && widget.editing == null;
-                return SizedBox(
-                  width: 44,
-                  height: 44,
+                // A finger-sized target with a name for screen readers.
+                return Tooltip(
+                  message: voice ? l10n.chvRecordVoice : l10n.commonSend,
+                  child: SizedBox(
+                  width: 48,
+                  height: 48,
                   child: FilledButton(
                     onPressed: !enabled ? null : (voice ? () => setState(() => _recording = true) : _send),
                     style: FilledButton.styleFrom(
@@ -1205,8 +1254,9 @@ class _ComposerState extends State<_Composer> {
                       padding: EdgeInsets.zero,
                       shape: const CircleBorder(),
                     ),
-                    child: Icon(voice ? Icons.mic_none_rounded : Icons.send_rounded, size: 21),
+                    child: Icon(voice ? Icons.mic_none_rounded : Icons.send_rounded, size: 21, semanticLabel: voice ? l10n.chvRecordVoice : l10n.commonSend),
                   ),
+                ),
                 );
               },
             ),
@@ -1269,7 +1319,7 @@ class _ComposerState extends State<_Composer> {
                                         PopupMenuItem(
                                           value: i,
                                           height: 42,
-                                          child: Row(children: [Icon(items[i].$1, size: 19), const SizedBox(width: 12), Text(items[i].$2)]),
+                                          child: Row(children: [Icon(items[i].$1, size: 19), const SizedBox(width: 12), Flexible(child: Text(items[i].$2))]),
                                         ),
                                     ],
                                   );
@@ -1307,7 +1357,9 @@ class _ComposerState extends State<_Composer> {
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (widget.showToolbar)
-              Padding(
+              // Scrolls sideways when the window is too narrow for every tool.
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
                 child: Row(children: [
                   _ToolButton(label: 'B', tooltip: l10n.chvBold, style: const TextStyle(fontWeight: FontWeight.w800), onTap: enabled ? () => _insert('\x02', '\x02') : null),
@@ -1403,6 +1455,7 @@ class _ComposerState extends State<_Composer> {
                   onSubmitted: (_) => _send(),
                   decoration: InputDecoration(
                     hintText: enabled ? widget.hint : l10n.commonNotConnectedShort,
+                    hintMaxLines: 1,
                     filled: false,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
@@ -1419,12 +1472,14 @@ class _ComposerState extends State<_Composer> {
           const SizedBox(width: 10),
           SizedBox(
             height: 48,
-            child: _SquareButton(icon: Icons.mic_none_rounded, tooltip: l10n.chvRecordVoice, onTap: enabled ? () => setState(() => _recording = true) : () {}),
+            child: _SquareButton(icon: Icons.mic_none_rounded, tooltip: l10n.chvRecordVoice, onTap: enabled ? () => setState(() => _recording = true) : null),
           ),
         ],
         if (!_recording) const SizedBox(width: 10),
         if (!_recording)
-        SizedBox(
+        Tooltip(
+          message: l10n.commonSend,
+          child: SizedBox(
           width: 64,
           height: 48,
           child: FilledButton(
@@ -1434,8 +1489,9 @@ class _ComposerState extends State<_Composer> {
               padding: EdgeInsets.zero,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            child: const Icon(Icons.send_rounded, size: 24),
+            child: Icon(Icons.send_rounded, size: 24, semanticLabel: l10n.commonSend),
           ),
+        ),
         ),
       ]),
     );
@@ -1478,13 +1534,15 @@ class _SquareButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: Material(
+      child: Opacity(
+        opacity: onTap == null ? 0.5 : 1,
+        child: Material(
         color: MagnupColors.panel2,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
@@ -1500,6 +1558,27 @@ class _SquareButton extends StatelessWidget {
             child: Icon(icon, color: MagnupColors.text),
           ),
         ),
+      ),
+      ),
+    );
+  }
+}
+
+/// Strips stacked under a header, at most [fraction] of the screen's height; they scroll
+/// past that.
+class _Capped extends StatelessWidget {
+  const _Capped({required this.fraction, required this.children});
+  final double fraction;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final h = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: (h * fraction).clamp(120.0, double.infinity)),
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),
     );
   }
@@ -1563,10 +1642,12 @@ class _ServerSummary extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 17, color: color ?? MagnupColors.muted),
             const SizedBox(width: 8),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(label, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted)),
-              Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color ?? MagnupColors.text)),
-            ]),
+            Flexible(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(label, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted)),
+                Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color ?? MagnupColors.text)),
+              ]),
+            ),
           ]),
         );
     final channels = s.buffers.values.where((b) => b.isChannel && b.joined).length;
@@ -1578,9 +1659,9 @@ class _ServerSummary extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: MagnupColors.border),
       ),
-      child: Row(children: [
-        Expanded(
-          child: Wrap(runSpacing: 12, children: [
+      // The buttons go under the facts when they do not fit beside them (phones, large text).
+      child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 12, children: [
+          Wrap(runSpacing: 12, children: [
             fact(Icons.circle, l10n.chvStatus, stateText, color: stateColor),
             if (s.isMagnup)
               // A Magnup address is a web address; its port (if any) is already in it.
@@ -1591,18 +1672,22 @@ class _ServerSummary extends StatelessWidget {
             fact(Icons.tag, l10n.whoisChannels, '$channels'),
             if (s.latencyMs != null) fact(Icons.speed, 'Ping', '${s.latencyMs} ms'),
           ]),
-        ),
+        Row(mainAxisSize: MainAxisSize.min, children: [
         if (s.state == ConnState.connected)
-          OutlinedButton.icon(
-            onPressed: () => showChannelListDialog(context, s.info.id),
-            icon: const Icon(Icons.travel_explore, size: 18),
-            label: Text(l10n.chanListTitle),
+          Flexible(
+            child: OutlinedButton.icon(
+              onPressed: () => showChannelListDialog(context, s.info.id),
+              icon: const Icon(Icons.travel_explore, size: 18),
+              label: Text(l10n.chanListTitle, overflow: TextOverflow.ellipsis),
+            ),
           )
         else if (s.state == ConnState.disconnected)
-          FilledButton.icon(
-            onPressed: () => app.connect(s.info.id),
-            icon: const Icon(Icons.power_settings_new, size: 18),
-            label: Text(l10n.blConnect),
+          Flexible(
+            child: FilledButton.icon(
+              onPressed: () => app.connect(s.info.id),
+              icon: const Icon(Icons.power_settings_new, size: 18),
+              label: Text(l10n.blConnect, overflow: TextOverflow.ellipsis),
+            ),
           ),
         const SizedBox(width: 8),
         IconButton(
@@ -1610,6 +1695,7 @@ class _ServerSummary extends StatelessWidget {
           onPressed: () => showServerDialog(context, existing: s.info),
           icon: Icon(Icons.edit_outlined, color: MagnupColors.muted),
         ),
+        ]),
       ]),
     );
   }

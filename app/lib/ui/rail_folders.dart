@@ -42,7 +42,7 @@ PopupMenuItem<String> _item(String value, IconData icon, String label, {bool ena
     child: Row(children: [
       Icon(icon, size: 18, color: !enabled ? MagnupColors.border : (danger ? MagnupColors.danger : MagnupColors.muted)),
       const SizedBox(width: 12),
-      Text(label, style: TextStyle(color: !enabled ? MagnupColors.muted : (danger ? MagnupColors.danger : null))),
+      Flexible(child: Text(label, style: TextStyle(color: !enabled ? MagnupColors.muted : (danger ? MagnupColors.danger : null)))),
     ]),
   );
 }
@@ -149,7 +149,7 @@ Future<void> showAddToFolderDialog(BuildContext context, AppState app, String se
           child: Row(children: [
             Icon(Icons.create_new_folder_outlined, color: MagnupColors.online),
             const SizedBox(width: 12),
-            Text(l10n.folderNew),
+            Flexible(child: Text(l10n.folderNew)),
           ]),
         ),
       ],
@@ -236,6 +236,7 @@ class _FolderDialogState extends State<FolderDialog> {
     if (f == null) {
       return AlertDialog(
         backgroundColor: MagnupColors.panel,
+        scrollable: true,
         content: Text(l10n.folderGone),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonOk))],
       );
@@ -248,6 +249,7 @@ class _FolderDialogState extends State<FolderDialog> {
         const SizedBox(width: 10),
         Expanded(child: Text(l10n.folderRenameTitle)),
       ]),
+      scrollable: true,
       content: SizedBox(
         width: 380,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [

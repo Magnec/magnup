@@ -659,6 +659,28 @@ has no phone that can be rung while the app is closed (none registered, or every
 out of reach: see `call_push`, §13). The call still starts (their open apps ring); apps
 tell the caller it may not reach them.
 
+### 10.5 Calls on several devices (4.2.1)
+
+All additive within `magnup/1`; older apps and servers work with it unchanged.
+
+- **The call's devices.** Each side of a call talks on one device: the caller on the login
+  session that sent `call.start`, the callee on the session that sent `call.accept`. Only
+  those may use the call's room (`voice.join`, `voice.resume`, …); another device of the same
+  person gets `not_found`. (Before, the caller's second device joined on `active` and the
+  server's one-room-per-person rule pushed the device that called out of the call.)
+- **`active` to the calling device only.** After `call.accept` the caller's device gets
+  `call.state active`; the caller's other devices get `call.state answered_elsewhere`
+  (meaning: the call goes on on another device; apps stop showing it).
+- **`call.accept` again.** The device that answered gets the same reply `{room, video}` if it
+  asks again: a second tap, or a reply lost with the connection (from a new connection of the
+  same session, once the old one is closed). Another open connection of the same session (a
+  second browser tab) still gets `conflict`.
+- **Back after `ready`.** A connection of a call's device whose call was answered while it was
+  away, and which is not in the call's room, gets `call.state {id, room, state: "active",
+  video}` right after `ready` (it joins); a ringing call is repeated as before (§10.3).
+- **Nobody came.** An answered call ends (`ended`, reason `ended`) when its two people are not
+  both in its room `voice.resume_seconds` (30 s) after the answer.
+
 ## 11. Limits
 
 Defaults (configurable): 20 requests/second per connection with bursts of 40;

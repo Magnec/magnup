@@ -140,6 +140,7 @@ class ProfileMenu extends StatelessWidget {
               context: context,
               builder: (ctx) => AlertDialog(
                 title: Text(l10n.logoutConfirm),
+                scrollable: true,
                 content: Text(l10n.logoutBody(s.title)),
                 actions: [
                   TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -161,7 +162,7 @@ class ProfileMenu extends StatelessWidget {
           child: Row(children: [
             Icon(Icons.circle, size: 12, color: MagnupColors.online),
             const SizedBox(width: 10),
-            Text(l10n.roleOnline),
+            Flexible(child: Text(l10n.roleOnline)),
             if (!app.away) ...[const Spacer(), const Icon(Icons.check, size: 16)],
           ]),
         ),
@@ -170,7 +171,7 @@ class ProfileMenu extends StatelessWidget {
           child: Row(children: [
             Icon(Icons.nightlight_round, size: 14, color: MagnupColors.warning),
             const SizedBox(width: 10),
-            Text(l10n.statusAway),
+            Flexible(child: Text(l10n.statusAway)),
             if (app.away) ...[const Spacer(), const Icon(Icons.check, size: 16)],
           ]),
         ),
@@ -192,7 +193,7 @@ class ProfileMenu extends StatelessWidget {
           child: Row(children: [
             const Icon(Icons.edit_note, size: 18),
             const SizedBox(width: 8),
-            Text(l10n.statusSetAway),
+            Flexible(child: Text(l10n.statusSetAway)),
           ]),
         ),
         if (app.nowPlaying != null) ...[
@@ -209,25 +210,25 @@ class ProfileMenu extends StatelessWidget {
         ],
         const PopupMenuDivider(),
         if (s.isMagnup && !s.authRequired)
-          PopupMenuItem(value: 'account', child: Row(children: [const Icon(Icons.manage_accounts_outlined, size: 18), const SizedBox(width: 10), Text(l10n.topMyAccount)])),
+          PopupMenuItem(value: 'account', child: Row(children: [const Icon(Icons.manage_accounts_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.topMyAccount))])),
         // IRC operators (karar 0047 sonrası): login, then the panel.
         if (!s.isMagnup && connected)
           s.ircOper
               ? PopupMenuItem(
                   value: 'oper_panel',
-                  child: Row(children: [Icon(Icons.shield, size: 18, color: MagnupColors.accent), const SizedBox(width: 10), Text(l10n.memberOperPanel)]),
+                  child: Row(children: [Icon(Icons.shield, size: 18, color: MagnupColors.accent), const SizedBox(width: 10), Flexible(child: Text(l10n.memberOperPanel))]),
                 )
-              : PopupMenuItem(value: 'oper_login', child: Row(children: [const Icon(Icons.shield_outlined, size: 18), const SizedBox(width: 10), Text(l10n.topOperLogin)])),
-        PopupMenuItem(value: 'settings', child: Row(children: [const Icon(Icons.settings_outlined, size: 18), const SizedBox(width: 10), Text(l10n.settingsTitle)])),
+              : PopupMenuItem(value: 'oper_login', child: Row(children: [const Icon(Icons.shield_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.topOperLogin))])),
+        PopupMenuItem(value: 'settings', child: Row(children: [const Icon(Icons.settings_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.settingsTitle))])),
         if (s.isMagnup && !s.authRequired)
-          PopupMenuItem(value: 'tour', child: Row(children: [const Icon(Icons.help_outline, size: 18), const SizedBox(width: 10), Text(l10n.topHowTo)])),
+          PopupMenuItem(value: 'tour', child: Row(children: [const Icon(Icons.help_outline, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.topHowTo))])),
         if (s.isMagnup && !s.authRequired)
           PopupMenuItem(
             value: 'logout',
             child: Row(children: [
               Icon(Icons.logout_rounded, size: 18, color: MagnupColors.danger),
               const SizedBox(width: 10),
-              Text(l10n.logout, style: TextStyle(color: MagnupColors.danger)),
+              Flexible(child: Text(l10n.logout, style: TextStyle(color: MagnupColors.danger))),
             ]),
           ),
       ],

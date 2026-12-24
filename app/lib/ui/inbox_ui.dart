@@ -159,7 +159,7 @@ class _InboxViewState extends State<InboxView> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
-        width: 380,
+        width: snackWidth(context, 380),
         duration: const Duration(seconds: 3),
         content: Text(l10n.inboxHideUnsupported),
       ));
@@ -196,7 +196,7 @@ class _InboxViewState extends State<InboxView> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
-        width: 380,
+        width: snackWidth(context, 380),
         duration: const Duration(seconds: 3),
         content: Text(err ?? (muted ? l10n.inboxMuted(buffer) : l10n.inboxUnmuted(buffer))),
       ));
@@ -277,9 +277,9 @@ class _InboxViewState extends State<InboxView> {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: phone ? 12 : 16),
           child: Row(children: [
-            _TabButton(label: l10n.inboxTabMessages, count: s.inboxChats, selected: _tab == _Tab.chats, onTap: () => _setTab(_Tab.chats)),
+            Flexible(child: _TabButton(label: l10n.inboxTabMessages, count: s.inboxChats, selected: _tab == _Tab.chats, onTap: () => _setTab(_Tab.chats))),
             const SizedBox(width: 8),
-            _TabButton(label: l10n.inboxTabActivity, count: s.inboxActivity, selected: _tab == _Tab.activity, onTap: () => _setTab(_Tab.activity)),
+            Flexible(child: _TabButton(label: l10n.inboxTabActivity, count: s.inboxActivity, selected: _tab == _Tab.activity, onTap: () => _setTab(_Tab.activity))),
           ]),
         ),
       const SizedBox(height: 6),
@@ -431,7 +431,10 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = selected ? MagnupColors.onAccent : MagnupColors.text;
-    return Material(
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
       color: selected ? MagnupColors.accent : MagnupColors.panel2,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
@@ -440,7 +443,7 @@ class _TabButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 13.5)),
+            Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 13.5))),
             if (count > 0) ...[
               const SizedBox(width: 6),
               Container(
@@ -454,6 +457,7 @@ class _TabButton extends StatelessWidget {
             ],
           ]),
         ),
+      ),
       ),
     );
   }

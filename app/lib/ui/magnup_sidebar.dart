@@ -42,10 +42,23 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
   Widget tile(Buffer b, int? cat, List<Buffer> siblings) {
     final plain = b.voiceRoom
         ? VoiceRoomTile(session: s, buffer: b, selected: isSel(b.name), onOpen: () => open(b.name))
-        : ChannelTile(buffer: b, selected: isSel(b.name), onTap: () => open(b.name), onClose: () => app.closeBuffer(s.info.id, b.name));
+        : Builder(
+            builder: (tctx) => ChannelTile(
+              buffer: b,
+              selected: isSel(b.name),
+              onTap: () => open(b.name),
+              onClose: () => app.closeBuffer(s.info.id, b.name),
+              onMenu: () {
+                final box = tctx.findRenderObject() as RenderBox;
+                _channelMenu(context, s, b, box.localToGlobal(box.size.center(Offset.zero)));
+              },
+            ),
+          );
     // Right click: the channel's settings (rename, category, delete — karar 0041).
+    // Screen readers reach the same menu through the tile's long press action.
     final child = GestureDetector(
       behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
       onSecondaryTapUp: (d) => _channelMenu(context, s, b, d.globalPosition),
       // Phones have no right click: a long press opens the same menu (people who arrange
       // channels drag them with it instead).
@@ -324,6 +337,7 @@ Future<void> _categoryMenu(BuildContext context, AccountSession s, MCategory c, 
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.sideDeleteCatQ(c.name)),
+          scrollable: true,
           content: Text(l10n.sideDeleteCategoryBody),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -391,6 +405,7 @@ Future<void> showCreateChannelDialog(BuildContext context, AccountSession s, {in
             );
         return AlertDialog(
           title: Text(l10n.sideCreateJoin),
+          scrollable: true,
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(

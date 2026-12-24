@@ -9,6 +9,7 @@ import 'irc_cert.dart';
 import 'magnup_ui.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 class _Preset {
@@ -208,7 +209,7 @@ class _ServerDialogState extends State<_ServerDialog> {
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 720),
         child: Form(
           key: _form,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: MinHeightScroll(minHeight: 320, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
               child: Text(_editing ? l10n.srvEdit : l10n.railAddServer,
@@ -351,16 +352,16 @@ class _ServerDialogState extends State<_ServerDialog> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              // Side by side, or one under the other when they do not fit.
+              child: OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
                 TextButton(onPressed: _saving ? null : () => Navigator.of(context).pop(), child: Text(l10n.commonCancel)),
-                const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _saving ? null : _save,
                   child: Text(_editing ? l10n.commonSave : l10n.srvAddConnect),
                 ),
               ]),
             ),
-          ]),
+          ])),
         ),
       ),
     );

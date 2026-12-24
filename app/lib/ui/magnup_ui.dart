@@ -39,10 +39,12 @@ Future<String?> chooseServerKind(BuildContext context) {
                   Icon(icon, color: MagnupColors.accent, size: 26),
                   const Spacer(),
                   if (recommended)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: MagnupColors.accent, borderRadius: BorderRadius.circular(20)),
-                      child: Text(l10n.addRecommended, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(color: MagnupColors.accent, borderRadius: BorderRadius.circular(20)),
+                        child: Text(l10n.addRecommended, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                      ),
                     ),
                 ]),
                 const SizedBox(height: 12),
@@ -54,6 +56,7 @@ Future<String?> chooseServerKind(BuildContext context) {
           );
       return AlertDialog(
         title: Text(l10n.railAddServer),
+        scrollable: true,
         content: SizedBox(width: 514, child: Wrap(spacing: 14, runSpacing: 14, children: [
           card('magnup', Icons.forum_rounded, l10n.addMagnupServer,
               l10n.addMagnupSub,
@@ -112,6 +115,7 @@ class _MagnupAddDialogState extends State<_MagnupAddDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(l10n.addMagnupTitle),
+      scrollable: true,
       content: SizedBox(
         width: 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -170,6 +174,7 @@ class _MagnupEditDialogState extends State<_MagnupEditDialog> {
     final s = widget.s;
     return AlertDialog(
       title: Text(l10n.addMagnupServer),
+      scrollable: true,
       content: SizedBox(
         width: 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -585,6 +590,7 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                       context: context,
                       builder: (ctx) => AlertDialog(
                         title: Text(l10n.blRemoveServer),
+                        scrollable: true,
                         content: Text(l10n.loginRemoveConfirm(serverName)),
                         actions: [
                           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),

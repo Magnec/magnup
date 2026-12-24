@@ -144,7 +144,7 @@ class NotificationBell extends StatelessWidget {
     final others = otherServersActive(app);
     return IconButton(
       tooltip: l10n.obStepNotifications,
-      visualDensity: compact ? VisualDensity.compact : null,
+      // Full size even when compact: a finger-sized target on phones.
       onPressed: () => openNotifications(context),
       icon: Badge(
         // A count for unread notifications; a dot when only another server has news.
@@ -239,7 +239,7 @@ class NotificationPanel extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 4),
               child: Row(children: [
                 Expanded(child: Text(l10n.obStepNotifications, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-                TextButton(onPressed: app.markAllNotificationsRead, child: Text(l10n.notifAllRead)),
+                Flexible(child: TextButton(onPressed: app.markAllNotificationsRead, child: Text(l10n.notifAllRead, maxLines: 1, overflow: TextOverflow.ellipsis))),
                 IconButton(
                   tooltip: l10n.commonClear,
                   onPressed: app.clearNotifications,
@@ -262,9 +262,11 @@ class NotificationPanel extends StatelessWidget {
             ],
             Divider(height: 1, color: MagnupColors.border),
             if (app.notifications.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(l10n.notifNone, textAlign: TextAlign.center, style: TextStyle(color: MagnupColors.muted)),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(32),
+                  child: Text(l10n.notifNone, textAlign: TextAlign.center, style: TextStyle(color: MagnupColors.muted)),
+                ),
               )
             else
               Flexible(

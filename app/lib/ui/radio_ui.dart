@@ -8,6 +8,7 @@ import '../core/models.dart';
 import 'magnup_pages.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 class RadioView extends StatelessWidget {
@@ -172,6 +173,7 @@ Future<void> showStationsDialog(BuildContext context, AccountSession s) async {
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(l10n.radioStations),
+        scrollable: true,
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
@@ -208,7 +210,7 @@ Future<void> showStationsDialog(BuildContext context, AccountSession s) async {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-          FilledButton(
+          AsyncFilledButton(
             onPressed: () async {
               final list = [
                 for (final r in rows)

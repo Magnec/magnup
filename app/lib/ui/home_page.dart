@@ -161,8 +161,12 @@ class _HomePageState extends State<HomePage> {
                   child: Padding(
                     padding: const EdgeInsetsDirectional.fromSTEB(4, _gap, _gap, _gap),
                     child: Row(children: [
-                      const SizedBox(width: 260, child: BufferList()),
-                      const SizedBox(width: _gap),
+                      // With a thread or the search open on a narrow window, the channel
+                      // list makes room for them (it stays in the server rail's reach).
+                      if (!((thread || searching) && w < 1100)) ...[
+                        const SizedBox(width: 260, child: BufferList()),
+                        const SizedBox(width: _gap),
+                      ],
                       Expanded(child: ChatView(showMembersButton: channel)),
                       if (thread) ...[
                         const SizedBox(width: _gap),

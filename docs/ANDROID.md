@@ -60,6 +60,14 @@ yalnızca arayanın kullanıcı adı ve görünen adıdır (Ayarlar → Bildirim
   gönderir. `call_end` push'u, `call.state` olayı ya da 45 saniye çalmayı durdurur.
 - Bunlar `docs/GORUSMELER-UYGULAMA-4-0.md` içinde ayrıntılı; push'u gönderen sunucu ve
   ağ geçidi tarafı sunucu geliştiricisinin işidir (PROTOCOL §10.3).
+- **4.2.1** ([ANDROID-ARAMA.md](ANDROID-ARAMA.md)): kilitli/uyuyan telefonda tam ekran amaç
+  uygulamayı değil, yerel arama ekranını (`IncomingCallActivity`: arayan, büyük **Yanıtla** ve
+  **Reddet**) açar; Flutter'ın başlamasını beklemez. Bildirimin **Reddet** düğmesi bir yayın
+  alıcısıdır (`CallActionReceiver`): kilit açtırmaz, uygulamayı açmaz; Dart çalışmıyorsa ekransız
+  başlatılır. Bildirime dokunmak onu artık kaldırmaz (uygulamanın çalma kartı gelene kadar çalar).
+  Ses tuşu arama ekranında zili susturur. "Hep bağlı kal" açıkken servis, süreç öldürülünce,
+  telefon yeniden başlayınca ya da uygulama güncellenince Dart'ı ekransız başlatır (`BootReceiver`,
+  `AppEngine.startDart`).
 
 ### Arama push'unun doğrulanması (4.1, PROTOCOL §36)
 

@@ -139,6 +139,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.discDirAddr),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

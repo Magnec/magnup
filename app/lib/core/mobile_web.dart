@@ -31,6 +31,7 @@ class Mobile {
     void Function(bool on)? onPip,
   }) {}
   Future<(CallPush, String, String?)?> callLaunch() async => null;
+  Future<bool> headless() async => false;
   Future<bool> callShow(CallPush p, {String? account}) async => false;
   Future<String> notificationState() async => 'ok';
   Future<void> setPip(bool on) async {}

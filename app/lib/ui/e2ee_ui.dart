@@ -43,8 +43,11 @@ class E2eeLock extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => showE2eeInfo(context, session, buffer),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 4, 4),
+          // At least 44 px so a finger finds it.
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(on ? Icons.lock_rounded : Icons.lock_open_rounded, size: 15, color: on ? MagnupColors.online : MagnupColors.muted),
               if (verified) Icon(Icons.verified_rounded, size: 14, color: MagnupColors.online),
@@ -72,6 +75,7 @@ Future<void> showE2eeInfo(BuildContext context, AccountSession session, Buffer b
         const SizedBox(width: 10),
         Expanded(child: Text(l10n.e2eeTitle)),
       ]),
+      scrollable: true,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -267,8 +271,10 @@ class E2eeChannelLock extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => showChannelE2eeInfo(context, session, buffer),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 4, 4),
+          // At least 44 px, like the timer chip beside it, so a finger finds it.
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            alignment: Alignment.center,
             child: down
                 ? Icon(Icons.gpp_maybe_rounded, size: 16, color: MagnupColors.danger)
                 : Icon(Icons.lock_rounded, size: 15, color: ready ? MagnupColors.online : MagnupColors.muted),
@@ -290,6 +296,7 @@ Future<void> showChannelE2eeEnable(BuildContext context, AccountSession session,
         const SizedBox(width: 10),
         Expanded(child: Text(l10n.e2eeChTurnOnTitle(buffer.name))),
       ]),
+      scrollable: true,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: SingleChildScrollView(child: Text(l10n.e2eeChTurnOnBody, style: const TextStyle(height: 1.45))),
@@ -325,6 +332,7 @@ Future<void> showChannelE2eeInfo(BuildContext context, AccountSession session, B
         const SizedBox(width: 10),
         Expanded(child: Text(l10n.e2eeChOn)),
       ]),
+      scrollable: true,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
         child: SingleChildScrollView(
@@ -361,9 +369,11 @@ Future<void> showChannelE2eeInfo(BuildContext context, AccountSession session, B
                       size: 20, color: app.e2ee.isVerified(id, m) ? MagnupColors.online : MagnupColors.muted),
                   title: Text(m),
                   subtitle: app.e2ee.isVerified(id, m) ? Text(l10n.e2eeChMemberVerified) : null,
-                  trailing: TextButton(
+                  // An icon button: the name and the state keep the width on a phone.
+                  trailing: IconButton(
+                    tooltip: l10n.e2eeSafetyNumber,
                     onPressed: () => showSafetyNumber(ctx, session, session.find(m) ?? Buffer(m)),
-                    child: Text(l10n.e2eeSafetyNumber),
+                    icon: const Icon(Icons.pin_outlined),
                   ),
                 ),
             ],
@@ -481,6 +491,7 @@ Future<void> showE2eeSetup(BuildContext context, String accountId, {bool replace
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(change ? l10n.e2eeChangePass : (replace ? l10n.e2eeNewKey : l10n.e2eeEncryptDms)),
+        scrollable: true,
         content: SizedBox(
           width: 440,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -579,6 +590,7 @@ Future<void> showE2eeUnlock(BuildContext context, String accountId) async {
 
         return AlertDialog(
           title: Text(l10n.e2eeUnlockTitle),
+          scrollable: true,
           content: SizedBox(
             width: 420,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

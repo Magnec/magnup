@@ -21,6 +21,7 @@ Future<void> showOperLogin(BuildContext context, String accountId) async {
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(l10n.operLoginTitle),
+        scrollable: true,
         content: SizedBox(
           width: 380,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -265,6 +266,7 @@ class _ActionCardState extends State<_ActionCard> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(widget.a.confirm ?? l10n.operConfirm(widget.a.title)),
+          scrollable: true,
           content: Text(line, style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),

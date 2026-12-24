@@ -188,7 +188,11 @@ extension MagnupOps on AppState {
 
   /// The call part of `ready` alone (the rest needs a whole server).
   @visibleForTesting
-  void debugCallAfterReady(AccountSession s, Map<String, dynamic> d) => _callAfterReady(s, d);
+  void debugCallAfterReady(AccountSession s, Map<String, dynamic> d) {
+    _callAfterReady(s, d);
+    _sendDeclined(s);
+    unawaited(_runPushAction(s));
+  }
 
   @visibleForTesting
   void debugMagnupEvent(AccountSession s, String ev, Map<String, dynamic> d) => _applyMagnupEvent(s, ev, d);
@@ -311,6 +315,8 @@ extension MagnupOps on AppState {
 
   void _callRinging(AccountSession s, Map<String, dynamic> d) {
     final id = (d['id'] as num).toInt();
+    // Declined here while the connection was down: not shown again.
+    if (_declined.contains((s.info.id, id))) return;
     final now = call;
     if (now != null) {
       if (now.accountId == s.info.id && now.id == id) {
@@ -392,16 +398,26 @@ extension MagnupOps on AppState {
             video: d['video'] == true,
             incoming: false,
             room: d['room'] as String? ?? 'call:$id',
+            elsewhere: true,
           );
           call = made;
           _watchRinging(made);
         }
       case 'active':
-        if (c != null && c.id == id && !c.incoming && c.state == 'ringing') {
+        if (c == null || c.id != id) break;
+        c.seen = DateTime.now();
+        if (c.elsewhere) {
+          // Answered, and it goes on on the device that called (a server before 4.2.1
+          // tells every device `active`): this one stops showing it.
+          _dropCall(c);
+        } else if (!c.incoming && c.state == 'ringing') {
           c.state = 'active';
-          c.seen = DateTime.now();
           // Usually already connected while it rang (karar 0053 §B.3).
           if (!voice.inRoom(c.accountId, c.room)) _joinCall(c, c.video);
+        } else if (c.state == 'active' && !voice.inRoom(c.accountId, c.room)) {
+          // 4.2.1: repeated after `ready` for a call this device is in but whose room it
+          // is not in (it was away when the call was answered, or its join was lost).
+          _joinCall(c, c.incoming ? c.answerVideo : c.video);
         }
       case 'answered_elsewhere':
         if (c != null && c.id == id) {
@@ -435,7 +451,13 @@ extension MagnupOps on AppState {
     final b = ses?.buffer(c.peer);
     select(c.accountId, b?.name ?? c.peer);
     // The camera opens together with the microphone, not after the connection is up.
-    await voice.join(c.accountId, c.room, callPeer: c.peer, camera: camera);
+    final ok = await voice.join(c.accountId, c.room, callPeer: c.peer, camera: camera);
+    // No microphone (none, or the permission refused): the call cannot go on. Before
+    // 4.2.1 the other person waited in it alone; now it ends and this side says why.
+    if (!ok && identical(call, c) && voice.error == l10n.voiceErrMic) {
+      callLost();
+      if (ses != null) _notify(ses, c.peer, c.peer, l10n.voiceErrMic);
+    }
   }
 
   /// The call's connection could not be repaired (voice.dart): it is over for us.
@@ -451,6 +473,7 @@ extension MagnupOps on AppState {
 
   /// Calls someone. Returns an error message, or null.
   Future<String?> startCall(String accountId, String user, {bool video = false}) async {
+    if (_callStarting) return null; // a second tap on the call button
     final old = call;
     if (old != null) {
       // A call whose end was missed does not block a new one; the server refuses a
@@ -458,8 +481,26 @@ extension MagnupOps on AppState {
       if (!_callIsStale(old)) return l10n.callAlreadyOn;
       _dropCall(old);
     }
-    if (voice.active) await voice.leave();
-    final r = await mreq(accountId, 'call.start', {'user': user, 'video': video});
+    _callStarting = true;
+    final MagnupReply r;
+    try {
+      // The end of the call just hung up goes first (calling again at once was refused
+      // as "already in a call" while it was on its way).
+      await _callEnding;
+      if (voice.active) await voice.leave();
+      r = await mreq(accountId, 'call.start', {'user': user, 'video': video}, const Duration(seconds: 15));
+    } finally {
+      _callStarting = false;
+    }
+    final now = call;
+    if (now != null) {
+      // While we asked, a call came in. Both of us calling each other at once (S6): the
+      // server took theirs first and refused ours: their call rings here, answer it.
+      if (!r.ok && now.incoming && now.accountId == accountId && now.peer.toLowerCase() == user.toLowerCase()) return null;
+      // Ours went through too (another server): ours gives way.
+      if (r.ok) unawaited(mreq(accountId, 'call.end', {'id': (r.r['id'] as num).toInt()}));
+      return l10n.callAlreadyOn;
+    }
     if (!r.ok) {
       // 4.0 servers word the error in our language (`key` is set); older ones in English.
       if (r.err['key'] != null) return r.message;
@@ -500,10 +541,21 @@ extension MagnupOps on AppState {
 
   Future<void> acceptCall({bool? video}) async {
     final c = call;
-    if (c == null || !c.incoming || c.state != 'ringing') return;
+    // Once only: a second tap (or a tap on the other answer button) while the first is on
+    // its way did a second `call.accept`, whose refusal took the call away (4.2.0).
+    if (c == null || !c.incoming || c.state != 'ringing' || c.answering) return;
+    c.answering = true;
+    c.answerVideo = video ?? c.video;
     _stopRing();
     _callGone(c.accountId, c.id);
-    // Rang from a push and the connection is not back yet: answered once it is.
+    changed();
+    await _accept(c);
+  }
+
+  /// Sends the answer for [c] (answering already set), or waits for the connection.
+  Future<void> _accept(CallInfo c) async {
+    // Rang from a push, or the connection dropped while it rang: answered once it is back
+    // (`ready` runs the pending action).
     if (sessions[c.accountId]?.state != ConnState.connected) {
       _pushAction = (c.id, 'answer', false);
       changed();
@@ -511,35 +563,66 @@ extension MagnupOps on AppState {
     }
     // The microphone opens while the server hears the answer.
     voice.warmUp();
-    final r = await mreq(c.accountId, 'call.accept', {'id': c.id});
+    final r = await mreq(c.accountId, 'call.accept', {'id': c.id}, const Duration(seconds: 15));
+    if (!identical(call, c)) {
+      // Declined, hung up or ended while the answer was on its way.
+      voice.coolDown();
+      return;
+    }
     if (!r.ok) {
       voice.coolDown();
-      if (call == c) call = null;
+      if (r.code == 'offline') {
+        // The connection dropped with the answer: asked again when it is back (the
+        // server knows it is the same device), or the call is gone by then.
+        _pushAction = (c.id, 'answer', false);
+        changed();
+        return;
+      }
+      call = null;
       _callGone(c.accountId, c.id);
+      // Taken on another device, or over: say so instead of a card that just vanishes.
+      final s = sessions[c.accountId];
+      if (s != null) _notify(s, c.peer, c.peer, r.message.isNotEmpty ? r.message : l10n.callAnswerFailed);
       changed();
       return;
     }
     c.state = 'active';
-    if (voice.active) await voice.leave();
+    c.seen = DateTime.now();
     changed();
-    await _joinCall(c, video ?? c.video);
+    if (voice.active && !voice.inRoom(c.accountId, c.room)) await voice.leave();
+    if (!identical(call, c)) return;
+    await _joinCall(c, c.answerVideo);
   }
 
   Future<void> declineCall() async {
     final c = call;
     if (c == null) return;
-    if (c.incoming && c.state == 'ringing' && sessions[c.accountId]?.state != ConnState.connected) {
-      _stopRing();
-      _callGone(c.accountId, c.id);
-      _pushAction = (c.id, 'decline', false);
-      changed();
-      return;
-    }
     call = null;
+    if (identical(c, _pushCall)) _pushCall = null;
+    if (_pushAction?.$1 == c.id) _pushAction = null;
     _stopRing();
     _callGone(c.accountId, c.id);
     changed();
+    if (c.incoming && c.state == 'ringing' && sessions[c.accountId]?.state != ConnState.connected) {
+      // Rang from a push, or the connection is down: the ringing screen goes at once, the
+      // "no" is sent when the connection is back (and the server's repeat of the ring
+      // after `ready` is not shown again).
+      _declineLater(c.accountId, c.id);
+      return;
+    }
     await mreq(c.accountId, c.incoming && c.state == 'ringing' ? 'call.decline' : 'call.end', {'id': c.id});
+  }
+
+  void _declineLater(String account, int id) {
+    _declined.add((account, id));
+    Timer(const Duration(seconds: 90), () => _declined.remove((account, id)));
+  }
+
+  /// `ready` of [s]: sends the "no" for calls declined while it was down.
+  void _sendDeclined(AccountSession s) {
+    for (final (acc, id) in _declined.where((x) => x.$1 == s.info.id).toList()) {
+      unawaited(mreq(acc, 'call.decline', {'id': id}));
+    }
   }
 
   /// Ends the call we are in (or stops calling).
@@ -549,9 +632,13 @@ extension MagnupOps on AppState {
     call = null;
     _stopRing();
     _callGone(c.accountId, c.id);
-    if (voice.inRoom(c.accountId, c.room)) await voice.leave();
     changed();
-    await mreq(c.accountId, 'call.end', {'id': c.id});
+    // The end first: it takes both out of the room on the server. A new call made at once
+    // waits for it (startCall).
+    final end = mreq(c.accountId, 'call.end', {'id': c.id}, const Duration(seconds: 10));
+    _callEnding = end.then((_) {});
+    if (voice.inRoom(c.accountId, c.room)) await voice.drop();
+    await end;
   }
 
   // ------------------------------------------------------------------ calls from a push
@@ -613,6 +700,8 @@ extension MagnupOps on AppState {
       return;
     }
     if (acc == null) return noCall();
+    // Declined here already (the push came late, or again).
+    if (_declined.contains((acc, p.callId))) return noCall();
     final c = call;
     if (c != null && (c.id != p.callId || c.accountId != acc)) return; // busy with another call
     if (c == null) {
@@ -657,7 +746,13 @@ extension MagnupOps on AppState {
     if (pending == null || c == null || c.accountId != s.info.id || c.id != pending.$1) return;
     _pushAction = null;
     if (pending.$2 == 'answer') {
-      await acceptCall(video: c.video);
+      if (c.state != 'ringing') return;
+      // From the notification's button the call's own kind; from the ringing screen what
+      // was chosen there.
+      if (!c.answering) c.answerVideo = c.video;
+      c.answering = true;
+      _stopRing();
+      await _accept(c);
     } else {
       await declineCall();
       // Opened only to say no: back to what the person was doing.
@@ -877,6 +972,7 @@ extension MagnupOps on AppState {
         _magnupReady(s, d);
         unawaited(pins.then((_) => _recheckChannelPins(s)));
         _callAfterReady(s, d);
+        _sendDeclined(s);
         _logReady(s, d);
         unawaited(_savedSync(s));
         ptt.onReady(s);

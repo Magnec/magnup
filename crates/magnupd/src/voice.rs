@@ -233,6 +233,14 @@ struct Call {
     video: bool,
     /// When the callee picked up (ms), None while ringing.
     answered: Option<i64>,
+    /// The device (login session, and connection for one without a session) each side
+    /// talks on (4.2.1): the caller's is the one that started the call, the callee's the
+    /// one that answered. The person's other devices may not take the call's room over:
+    /// a second device of the caller joined on `active` and pushed the first one out.
+    caller_session: Option<i64>,
+    caller_conn: u64,
+    callee_session: Option<i64>,
+    callee_conn: u64,
     /// Phones that were sent a call notification; they get `call_end` when it stops ringing.
     pushed: Vec<crate::api::push::Phone>,
 }
@@ -643,7 +651,16 @@ fn room_arg(app: &App, conn: &Conn, p: &Value) -> Result<RoomArg, ApiError> {
         // connection is ready when the other picks up; nothing is forwarded before, as
         // nobody else can be in the room).
         let ok = calls.get(&id).is_some_and(|c| (c.answered.is_some() && (c.caller == me.id || c.callee == me.id)) || c.caller == me.id);
-        if !ok {
+        // Only the device each side talks on (4.2.1): another device of the same person
+        // joining would push that one out of the call.
+        let device = calls.get(&id).is_some_and(|c| {
+            if c.caller == me.id {
+                side_device(c.caller_session, c.caller_conn, conn.id, conn.session)
+            } else {
+                side_device(c.callee_session, c.callee_conn, conn.id, conn.session)
+            }
+        });
+        if !ok || !device {
             return Err(ApiError::new(code::NOT_FOUND, tx!("error.no_such_call")));
         }
         return Ok(arg(format!("call:{id}"), crate::perms::ALL, false));
@@ -1196,7 +1213,19 @@ pub fn active_for(app: &App, user: i64, session: Option<i64>) -> Option<Value> {
 /// person, so an app opened from a call notification (or by hand) can answer. The events
 /// are held until `ready` like everything else.
 pub fn on_login(app: &App, user: i64, conn: u64) {
-    let calls: Vec<Call> = app.voice.calls.lock().unwrap().values().filter(|c| c.answered.is_none() && (c.callee == user || c.caller == user)).cloned().collect();
+    let all: Vec<Call> = app.voice.calls.lock().unwrap().values().filter(|c| c.callee == user || c.caller == user).cloned().collect();
+    let session = app.hub.conns_of(user).into_iter().find(|x| x.0 == conn).and_then(|x| x.1);
+    let (calls, answered): (Vec<Call>, Vec<Call>) = all.into_iter().partition(|c| c.answered.is_none());
+    // 4.2.1: a call answered while this device (the one the call is on) was away, and it is
+    // not in the call's room: it was not told `active` (or did not get to join). It joins
+    // now; the room is kept for it for the resume time.
+    for c in answered {
+        let room = format!("call:{}", c.id);
+        let mine = if c.caller == user { side_device(c.caller_session, c.caller_conn, conn, session) } else { side_device(c.callee_session, c.callee_conn, conn, session) };
+        if mine && app.voice.room_of(user).is_none_or(|(r, _)| r != room) {
+            app.hub.send_conns(&[conn], &event("call.state", json!({"id": c.id, "room": room, "state": "active", "video": c.video})));
+        }
+    }
     for c in calls {
         let frame = if c.callee == user {
             event("call.ringing", call_json(&c))
@@ -1417,6 +1446,37 @@ fn notes(app: std::sync::Weak<App>, rx: mpsc::Receiver<Note>) {
 
 // ------------------------------------------------------------------ one-to-one calls
 
+/// Is connection `conn` (of login `session`) the device a side of a call talks on? The
+/// side's session when it has one, else its connection.
+fn side_device(side_session: Option<i64>, side_conn: u64, conn: u64, session: Option<i64>) -> bool {
+    match side_session {
+        Some(s) => session == Some(s),
+        None => side_conn == conn,
+    }
+}
+
+/// An answered call whose two people are not both in its room after the resume time is
+/// over (4.2.1): the one who answered closed the app before joining, or the caller's
+/// device that started it went away. Before, the other person waited alone for ever.
+fn watch_answered(app: &Arc<App>, id: u64, at: i64) {
+    let weak = Arc::downgrade(app);
+    let wait = Duration::from_secs(app.voice.cfg.resume_seconds.max(1));
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        let Some(app) = weak.upgrade() else { return };
+        let Some((caller, callee)) = app.voice.calls.lock().unwrap().get(&id).filter(|c| c.answered == Some(at)).map(|c| (c.caller, c.callee)) else { return };
+        let room = format!("call:{id}");
+        let both = {
+            let rooms = app.voice.rooms.lock().unwrap();
+            rooms.get(&room).is_some_and(|r| r.parts.iter().any(|p| p.user == caller) && r.parts.iter().any(|p| p.user == callee))
+        };
+        if !both {
+            tracing::info!("arama {id}: cevaplandı ama iki taraf odaya gelmedi");
+            end_call(&app, id, "ended");
+        }
+    });
+}
+
 /// A call ends as soon as one of the two leaves its room.
 fn room_emptied(app: &App, room: &str) {
     let Some(id) = call_id_of(room) else { return };
@@ -1534,8 +1594,20 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
             }
             let call_phones = phones.clone();
             let id = v.call_seq.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut call =
-                Call { id, caller: me.id, callee: other.id, caller_name: me.username.clone(), callee_name: other.username.clone(), video, answered: None, pushed: vec![] };
+            let mut call = Call {
+                id,
+                caller: me.id,
+                callee: other.id,
+                caller_name: me.username.clone(),
+                callee_name: other.username.clone(),
+                video,
+                answered: None,
+                caller_session: conn.session,
+                caller_conn: conn.id,
+                callee_session: None,
+                callee_conn: 0,
+                pushed: vec![],
+            };
             let j = call_json(&call);
             if !phones.is_empty() {
                 let from_name = {
@@ -1580,16 +1652,39 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
                     // both get the call.
                     let took = match v.calls.lock().unwrap().get_mut(&id) {
                         Some(c) if c.callee == me.id && c.answered.is_none() => {
-                            c.answered = Some(crate::util::now_ms());
-                            true
+                            let at = crate::util::now_ms();
+                            c.answered = Some(at);
+                            c.callee_session = conn.session;
+                            c.callee_conn = conn.id;
+                            Some(at)
                         }
-                        _ => false,
+                        // The same device asking again (a second tap, or its reply was lost
+                        // with the connection and it asks again from the new one): it has
+                        // the call already. Another connection of the session that is still
+                        // open (a second browser tab) does not.
+                        Some(c)
+                            if c.callee == me.id
+                                && c.answered.is_some()
+                                && (c.callee_conn == conn.id || (c.callee_session.is_some() && c.callee_session == conn.session && !app.hub.conn_open(c.callee_conn))) =>
+                        {
+                            c.callee_conn = conn.id;
+                            return Ok(json!({"room": format!("call:{id}"), "video": c.video}));
+                        }
+                        _ => None,
                     };
-                    if !took {
+                    let Some(at) = took else {
                         return Err(ApiError::new(code::CONFLICT, tx!("error.call_cannot_answer")));
-                    }
-                    let st = json!({"id": id, "room": format!("call:{id}"), "state": "active"});
-                    app.hub.send_user(call.caller, &event("call.state", st.clone()), None);
+                    };
+                    // The caller's device that started the call goes on with it; the caller's
+                    // other devices stop showing "calling…" (4.2.1: they joined the room on
+                    // `active` and pushed the first device out of the call).
+                    let st = event("call.state", json!({"id": id, "room": format!("call:{id}"), "state": "active"}));
+                    let elsewhere = event("call.state", json!({"id": id, "room": format!("call:{id}"), "state": "answered_elsewhere"}));
+                    let (mine, others): (Vec<_>, Vec<_>) =
+                        app.hub.conns_of(call.caller).into_iter().partition(|(c, s)| side_device(call.caller_session, call.caller_conn, *c, *s));
+                    app.hub.send_conns(&mine.iter().map(|x| x.0).collect::<Vec<_>>(), &st);
+                    app.hub.send_conns(&others.iter().map(|x| x.0).collect::<Vec<_>>(), &elsewhere);
+                    watch_answered(app, id, at);
                     // The callee's other devices stop ringing, phones included.
                     app.hub.send_user(me.id, &event("call.state", json!({"id": id, "room": format!("call:{id}"), "state": "answered_elsewhere"})), Some(conn.id));
                     let others: Vec<_> = call.pushed.iter().filter(|ph| ph.session != conn.session).cloned().collect();

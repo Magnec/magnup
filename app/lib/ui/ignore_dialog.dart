@@ -42,6 +42,7 @@ class _IgnoreDialogState extends State<_IgnoreDialog> {
     return AlertDialog(
       backgroundColor: MagnupColors.panel,
       title: Text('${l10n.ignoreTitle}${s == null ? '' : ' · ${s.info.name}'}'),
+      scrollable: true,
       content: SizedBox(
         width: 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [

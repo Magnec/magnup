@@ -32,6 +32,11 @@ class MagnupService : Service() {
             onPttStop?.invoke()
             return START_STICKY
         }
+        // 4.2.1: Android restarted the service after it killed the process (a null intent:
+        // START_STICKY), or a reboot / an update did (BootReceiver). The Flutter side that
+        // keeps the connections is gone with the old process: start it without a screen,
+        // it reconnects and calls ring again. It then starts this service with its texts.
+        val restarted = intent == null || intent.action == ACTION_RESTART
         val title = intent?.getStringExtra("title") ?: "Magnup"
         val text = intent?.getStringExtra("text") ?: ""
         val voice = intent?.getBooleanExtra("voice", false) ?: false
@@ -111,6 +116,7 @@ class MagnupService : Service() {
                 return START_NOT_STICKY
             }
         }
+        if (restarted) AppEngine.startDart(applicationContext)
         if (!voice && !ptt) {
             wake?.let { if (it.isHeld) it.release() }
             wake = null
@@ -136,6 +142,7 @@ class MagnupService : Service() {
         const val CHANNEL = "magnup_connection"
         const val ID = 4201
         const val ACTION_STOP_PTT = "com.magnup.app.STOP_PTT"
+        const val ACTION_RESTART = "com.magnup.app.RESTART"
 
         /** Set by MainActivity: tells the Flutter side to stop listening to the telsiz. */
         @Volatile

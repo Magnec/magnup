@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/app_state.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 /// Opens the picker; returns the chosen template's text, or null.
@@ -92,6 +93,7 @@ class _TemplatePickerState extends State<_TemplatePicker> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: Text(t == null ? (scope == 'server' ? l10n.tplAddServer : l10n.tplAdd) : l10n.tplEdit),
+          scrollable: true,
           content: SizedBox(
             width: 460,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -103,7 +105,7 @@ class _TemplatePickerState extends State<_TemplatePicker> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-            FilledButton(
+            AsyncFilledButton(
               onPressed: () async {
                 final p = {'name': name.text.trim(), 'text': text.text.trim()};
                 final r = t == null ? await app.mreq(widget.accountId, 'template.create', {'scope': scope, ...p}) : await app.mreq(widget.accountId, 'template.update', {'id': t['id'], ...p});
@@ -127,6 +129,7 @@ class _TemplatePickerState extends State<_TemplatePicker> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.tplDelete),
+        scrollable: true,
         content: Text(l10n.tplDeleteQ(t['name'])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),

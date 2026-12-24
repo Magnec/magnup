@@ -153,10 +153,10 @@ class _FontCard extends StatelessWidget {
             Text(l10n.tpTagline, style: TextStyle(fontFamily: family, fontSize: 13.5, color: MagnupColors.muted)),
             const SizedBox(height: 10),
             Row(children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
               if (name == 'Manrope') ...[
                 const SizedBox(width: 6),
-                Text(l10n.tpLogoText, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted)),
+                Flexible(child: Text(l10n.tpLogoText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted))),
               ],
               const Spacer(),
               if (selected) Icon(Icons.check_circle, size: 18, color: MagnupColors.accent),
@@ -558,42 +558,31 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.editing ? l10n.tpEditTheme : l10n.tpNewThemeTitle),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.commonCancel)),
-          const SizedBox(width: 8),
-          FilledButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: Text(l10n.tpSaveApply)),
-          const SizedBox(width: 16),
-        ],
-      ),
-      body: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          flex: 5,
-          child: ListView(padding: const EdgeInsets.all(24), children: [
+    // Phones: the controls and the preview one under the other; the back button cancels
+    // and a check button saves.
+    final narrow = MediaQuery.sizeOf(context).width < 700;
+    final controls = <Widget>[
             TextField(
               controller: _name,
               decoration: InputDecoration(labelText: l10n.tpThemeName, prefixIcon: const Icon(Icons.label_outline)),
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 18),
-            SegmentedButton<bool>(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<bool>(
               segments: [
                 ButtonSegment(value: false, label: Text(l10n.tpEasy), icon: const Icon(Icons.auto_awesome)),
                 ButtonSegment(value: true, label: Text(l10n.tpAdvanced), icon: const Icon(Icons.tune)),
               ],
               selected: {_advanced},
               onSelectionChanged: (v) => setState(() => _advanced = v.first),
+              ),
             ),
             const SizedBox(height: 18),
             if (!_advanced) ..._easyControls() else ..._advancedControls(),
-          ]),
-        ),
-        Container(width: 1, color: MagnupColors.border),
-        Expanded(
-          flex: 4,
-          child: ListView(padding: const EdgeInsets.all(24), children: [
+    ];
+    final preview = <Widget>[
             Text(l10n.tpPreview, style: TextStyle(fontWeight: FontWeight.w700, color: MagnupColors.muted)),
             const SizedBox(height: 10),
             _ChatPreview(palette: _p),
@@ -602,7 +591,30 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
               l10n.tpLiveNote,
               style: TextStyle(color: MagnupColors.muted, fontSize: 12.5),
             ),
-          ]),
+    ];
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.editing ? l10n.tpEditTheme : l10n.tpNewThemeTitle),
+        actions: narrow
+            ? [IconButton(tooltip: l10n.tpSaveApply, onPressed: _save, icon: const Icon(Icons.check)), const SizedBox(width: 4)]
+            : [
+                TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.commonCancel)),
+                const SizedBox(width: 8),
+                FilledButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: Text(l10n.tpSaveApply)),
+                const SizedBox(width: 16),
+              ],
+      ),
+      body: narrow
+          ? ListView(padding: const EdgeInsets.all(16), children: [...controls, const SizedBox(height: 24), ...preview])
+          : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          flex: 5,
+          child: ListView(padding: const EdgeInsets.all(24), children: controls),
+        ),
+        Container(width: 1, color: MagnupColors.border),
+        Expanded(
+          flex: 4,
+          child: ListView(padding: const EdgeInsets.all(24), children: preview),
         ),
       ]),
     );
@@ -611,7 +623,10 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
   List<Widget> _easyControls() => [
         Text(l10n.tpBase, style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
+        // Sideways scrolling when the three do not fit (phones, large text).
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SegmentedButton<String>(
           segments: [
             ButtonSegment(value: 'koyu', label: Text(l10n.tpDark), icon: const Icon(Icons.dark_mode_outlined)),
             ButtonSegment(value: 'acik', label: Text(l10n.tpLight), icon: const Icon(Icons.light_mode_outlined)),
@@ -622,6 +637,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
             _base = v.first;
             _easy();
           },
+          ),
         ),
         const SizedBox(height: 20),
         Text(l10n.tpMainColor, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -728,7 +744,7 @@ class _ChatPreview extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Text(nick, style: t(nc, w: FontWeight.w700)),
+                  Flexible(child: Text(nick, overflow: TextOverflow.ellipsis, style: t(nc, w: FontWeight.w700))),
                   const SizedBox(width: 8),
                   Text('21:04', style: t(p.muted).copyWith(fontSize: 11)),
                 ]),
@@ -865,6 +881,7 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
     final c = _hsv.toColor();
     return AlertDialog(
       title: Text(widget.title),
+      scrollable: true,
       content: SizedBox(
         width: 360,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -917,6 +934,7 @@ Future<void> showShareThemeDialog(BuildContext context, Palette p) {
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(l10n.tpShareTitle(p.name)),
+      scrollable: true,
       content: SizedBox(
         width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -989,6 +1007,7 @@ class _ImportDialogState extends State<_ImportDialog> {
     final app = AppScope.of(context);
     return AlertDialog(
       title: Text(l10n.tpImportTitle),
+      scrollable: true,
       content: SizedBox(
         width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [

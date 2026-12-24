@@ -56,7 +56,10 @@ class _PurgeDialogState extends State<_PurgeDialog> {
   @override
   void initState() {
     super.initState();
-    _check();
+    // After the first frame: the check reads the app from the context.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _check();
+    });
   }
 
   @override
@@ -191,7 +194,7 @@ class _PurgeDialogState extends State<_PurgeDialog> {
             if (_mode == _Mode.last)
               Padding(
                 padding: const EdgeInsetsDirectional.fromSTEB(40, 0, 0, 8),
-                child: Row(children: [
+                child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   SegmentedButton<bool>(
                     segments: [ButtonSegment(value: false, label: Text(l10n.purgeUnitMessages)), ButtonSegment(value: true, label: Text(l10n.purgeUnitHours))],
                     selected: {_byHours},
@@ -200,13 +203,12 @@ class _PurgeDialogState extends State<_PurgeDialog> {
                       _check();
                     },
                   ),
-                  const SizedBox(width: 12),
                   SizedBox(
                     width: 110,
                     child: TextField(
                       controller: _byHours ? _hours : _count,
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(isDense: true, suffixText: _byHours ? 'saat' : 'mesaj'),
+                      decoration: InputDecoration(isDense: true, suffixText: (_byHours ? l10n.purgeUnitHours : l10n.purgeUnitMessages).toLowerCase()),
                       onChanged: (_) => _check(),
                     ),
                   ),

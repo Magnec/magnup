@@ -376,6 +376,7 @@ class _ComponentRowsState extends State<ComponentRows> {
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, set) => AlertDialog(
           title: Text(c['placeholder'] as String? ?? l10n.botPick),
+          scrollable: true,
           content: SizedBox(
             width: 360,
             child: ListView(shrinkWrap: true, children: [

@@ -515,6 +515,8 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
     splashFactory: InkSparkle.splashFactory,
     dividerTheme: DividerThemeData(color: p.border, space: 1, thickness: 1),
     dialogTheme: DialogThemeData(
+      // Flutter's 40 px side margins leave a small phone a 240 px wide dialog.
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       backgroundColor: p.panel,
       surfaceTintColor: Colors.transparent,
       elevation: 16,

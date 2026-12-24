@@ -69,13 +69,15 @@ Future<void> showMagnupMemberMenu(
       : <MRole>[];
   final online = s.presence.containsKey(nick.toLowerCase());
 
+  // Finger-sized rows on phones, compact ones under a mouse.
+  final rowHeight = MediaQuery.sizeOf(context).shortestSide < 600 ? kMinInteractiveDimension : 40.0;
   PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem(
         value: value,
-        height: 40,
+        height: rowHeight,
         child: Row(children: [
           Icon(icon, size: 18, color: color ?? MagnupColors.text),
           const SizedBox(width: 12),
-          Text(label, style: TextStyle(color: color)),
+          Flexible(child: Text(label, style: TextStyle(color: color))),
         ]),
       );
 
@@ -173,6 +175,7 @@ Future<void> showRolePicker(BuildContext context, String accountId, String nick,
           final mine = s?.rolesOf(nick) ?? const <int>[];
           return AlertDialog(
             title: Text(l10n.pplRolesTitle(nick)),
+            scrollable: true,
             content: SizedBox(
               width: 360,
               child: roles.isEmpty
@@ -223,6 +226,7 @@ Future<String?> _askReason(BuildContext context, bool ban, String nick, String c
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(ban ? l10n.pplBanQ(nick, channel) : l10n.pplKickQ(nick, channel)),
+      scrollable: true,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
           ban ? l10n.pplBanHelp : l10n.pplKickHelp,
@@ -315,7 +319,9 @@ class _ProfileState extends State<_Profile> {
       backgroundColor: MagnupColors.panel,
       child: SizedBox(
         width: 400,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // Scrolls when it is taller than the screen (a phone on its side, large text).
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(
             height: 132,
             child: Stack(children: [
@@ -419,6 +425,7 @@ class _ProfileState extends State<_Profile> {
               ]),
           ),
         ]),
+        ),
       ),
     );
   }
@@ -438,7 +445,7 @@ class _Chip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (dot != null) ...[Container(width: 8, height: 8, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)), const SizedBox(width: 6)],
         if (icon != null) ...[icon!, const SizedBox(width: 6)],
-        Text(text, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        Flexible(child: Text(text, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
       ]),
     );
   }
@@ -524,6 +531,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: Text(l10n.pplDeleteChanQ(name)),
+          scrollable: true,
           content: SizedBox(width: 440, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(l10n.pplDeleteChannelBody),
             const SizedBox(height: 14),
@@ -585,7 +593,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
         child: DefaultTabController(
           length: 4,
           initialIndex: widget.tab.clamp(0, 3),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: MinHeightScroll(minHeight: 440, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(24, 18, 12, 4),
               child: Row(children: [
@@ -860,7 +868,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
                 _bansTab(app, b, s.can(P.ban, b)),
               ]),
             ),
-          ]),
+          ])),
         ),
       ),
     );
@@ -1206,6 +1214,7 @@ Future<bool?> confirmBlock(BuildContext context, String nick) => showDialog<bool
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.pplBlockQ(nick)),
+        scrollable: true,
         content: SizedBox(
           width: 420,
           child: Text(l10n.pplBlockHelp),

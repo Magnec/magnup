@@ -28,6 +28,7 @@ Future<void> showPollDialog(BuildContext context, AccountSession s, Buffer b) as
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(l10n.pollTitle),
+        scrollable: true,
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
@@ -49,9 +50,8 @@ Future<void> showPollDialog(BuildContext context, AccountSession s, Buffer b) as
                 title: Text(l10n.pollAnon),
                 subtitle: Text(l10n.pollAnonSub, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
               ),
-              Row(children: [
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
                 Text(l10n.pollDuration),
-                const Spacer(),
                 DropdownButton<int>(
                   value: hours,
                   onChanged: (v) => set(() => hours = v ?? 24),
@@ -109,7 +109,11 @@ Future<DateTime?> pickLaterTime(BuildContext context, {String? title}) async {
         for (final q in quick)
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, q.$2),
-            child: Row(children: [Expanded(child: Text(q.$1)), Text(_fmt(q.$2), style: TextStyle(color: MagnupColors.muted, fontSize: 12.5))]),
+            child: Row(children: [
+              Expanded(child: Text(q.$1)),
+              const SizedBox(width: 8),
+              Flexible(child: Text(_fmt(q.$2), textAlign: TextAlign.end, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5))),
+            ]),
           ),
         SimpleDialogOption(onPressed: () => Navigator.pop(ctx, 'custom'), child: Text(l10n.laterCustom)),
       ],
@@ -161,6 +165,7 @@ Future<void> showScheduledDialog(BuildContext context, String accountId, {String
           final list = (s?.scheduled ?? const []).where((x) => target == null || (x['target'] as String).toLowerCase() == target.toLowerCase()).toList();
           return AlertDialog(
             title: Text(l10n.laterListTitle),
+            scrollable: true,
             content: SizedBox(
               width: 520,
               child: list.isEmpty
@@ -215,6 +220,7 @@ Future<void> showForumPostDialog(BuildContext context, AccountSession s, Buffer 
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(l10n.forumNewPost),
+        scrollable: true,
         content: SizedBox(
           width: 560,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

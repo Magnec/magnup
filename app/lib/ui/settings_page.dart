@@ -53,8 +53,10 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 900;
+    // Phones keep their narrow width for the settings, not for the margins.
+    final side = MediaQuery.sizeOf(context).width < 600 ? 12.0 : 36.0;
     final content = ListView(
-      padding: const EdgeInsets.fromLTRB(36, 28, 36, 40),
+      padding: EdgeInsets.fromLTRB(side, side < 36 ? 16 : 28, side, 40),
       children: [
         Text(_sections[_index].title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
         const SizedBox(height: 4),
@@ -165,7 +167,7 @@ class _NavItem extends StatelessWidget {
             child: Row(children: [
               Icon(section.icon, size: 20, color: selected ? MagnupColors.accent : MagnupColors.muted),
               const SizedBox(width: 12),
-              Text(section.title, style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.w500, fontSize: 14.5)),
+              Expanded(child: Text(section.title, style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.w500, fontSize: 14.5))),
             ]),
           ),
         ),
@@ -342,6 +344,7 @@ class _PhoneGroupState extends State<_PhoneGroup> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.setNoDistributor),
+          scrollable: true,
           content: Text(
               l10n.setNoDistributorBody),
           actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(l10n.commonOk))],
@@ -541,6 +544,7 @@ class _NotificationsSection extends StatelessWidget {
               context: context,
               builder: (ctx) => AlertDialog(
                 title: Text(l10n.setHighlight),
+                scrollable: true,
                 content: SizedBox(
                   width: 420,
                   child: TextField(
@@ -607,6 +611,7 @@ class _VoiceSectionState extends State<_VoiceSection> {
           },
           child: AlertDialog(
             title: Text(l10n.setPttKey),
+            scrollable: true,
             content: Text(l10n.setPttKeyHelp),
             actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel))],
           ),
@@ -743,17 +748,21 @@ class _ChatSection extends StatelessWidget {
           ('/np', l10n.obTipNp),
           ('/theme classic', l10n.setScTheme),
         ])
-          ListTile(
-            leading: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: MagnupColors.panel2,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: MagnupColors.border),
+          // The key and what it does side by side, one under the other when narrow.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: MagnupColors.panel2,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: MagnupColors.border),
+                ),
+                child: Text(k, style: const TextStyle(fontFamily: 'JetBrainsMono', fontWeight: FontWeight.w700, fontSize: 12.5)),
               ),
-              child: Text(k, style: const TextStyle(fontFamily: 'JetBrainsMono', fontWeight: FontWeight.w700, fontSize: 12.5)),
-            ),
-            title: Text(d),
+              Text(d, style: const TextStyle(fontSize: 15)),
+            ]),
           ),
       ]),
     ]);
@@ -843,6 +852,7 @@ class _PrivacySection extends StatelessWidget {
                   context: context,
                   builder: (ctx) => AlertDialog(
                     title: Text(l10n.setSure),
+                    scrollable: true,
                     content: Text(l10n.setIrreversible),
                     actions: [
                       TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.commonCancel)),

@@ -141,7 +141,7 @@ class _PttViewState extends State<PttView> {
           child: ConstrainedBox(
           // On wide screens the clips stay readable instead of stretching across.
           constraints: const BoxConstraints(maxWidth: 860),
-          child: Column(children: [
+          child: MinHeightScroll(minHeight: screenMinHeight(context) + 40, child: Column(children: [
           // Settings line: autoplay and how long clips stay.
           Padding(
             padding: EdgeInsetsDirectional.fromSTEB(phone ? 12 : 20, 10, phone ? 8 : 16, 4),
@@ -234,7 +234,7 @@ class _PttViewState extends State<PttView> {
             onDown: _down,
             onUp: _up,
           ),
-        ]),
+        ])),
         ),
         ),
       ),
@@ -516,7 +516,7 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.cell_tower_rounded, size: 44, color: MagnupColors.muted),

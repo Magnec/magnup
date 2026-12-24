@@ -209,7 +209,7 @@ class _SearchPanelState extends State<SearchPanel> {
   }
 
   Widget _empty(IconData icon, String title, String body) {
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(28, 40, 28, 20),
       child: Column(children: [
         Icon(icon, size: 38, color: MagnupColors.muted.withValues(alpha: 0.7)),

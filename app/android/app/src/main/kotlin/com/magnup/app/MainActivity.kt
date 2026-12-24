@@ -37,9 +37,11 @@ import io.flutter.plugin.common.MethodChannel
  *    Android side shows on its own (AppLocale)
  *
  * Calls (karar 0053 §B, see IncomingCall):
- *  - call.launch -> {action, type, call_id, from, from_name, video, server} | null: the app was
- *    opened by the incoming call notification; asked once by the Flutter side at start.
- *    While it runs, a notification button calls `call.action {…}` back instead.
+ *  - call.launch -> {action, type, call_id, from, from_name, video, server, account} | null: the
+ *    app was opened by the incoming call notification (or Dart was started in the background
+ *    for a declined call); asked once by the Flutter side at start. While it runs, a
+ *    notification button calls `call.action {…}` back instead.
+ *  - engine.headless -> bool: Dart runs without this activity (4.2.1, see AppEngine)
  *  - call.show {type, call_id, …, account?} / call.cancel {id, account?}: the incoming call notification
  *  - call.keys {keys: {account: call key}}: the call keys call pushes are checked with (4.1)
  *  - lockscreen {on}: show over the lock screen and turn the screen on (a call rings/runs)
@@ -63,7 +65,6 @@ class MainActivity : FlutterActivity() {
     private var nearby: NearbyTransport? = null
     private var focus: AudioFocusRequest? = null
     private var channel: MethodChannel? = null
-    private var launchCall: HashMap<String, String>? = null
     private var proximity: PowerManager.WakeLock? = null
 
     /** A call with pictures runs: leaving the app shrinks it into a small window (4.2). */
@@ -123,12 +124,22 @@ class MainActivity : FlutterActivity() {
 
     /** Opened by the incoming call notification (or one of its buttons). */
     private fun onCallIntent(call: HashMap<String, String>, running: Boolean) {
-        call["call_id"]?.let { IncomingCall.cancel(this, call["account"], it) }
+        call["call_id"]?.let {
+            if (call["action"] == "open") {
+                // 4.2.1: the notification itself was tapped. It keeps ringing (with its
+                // Answer button) until the Flutter side's ringing card takes over and
+                // takes it away: a closed app needs seconds to start, and before, the call
+                // went quiet with nothing on screen to answer it with.
+                IncomingCallActivity.close(call["account"] ?: "", it)
+            } else {
+                IncomingCall.cancel(this, call["account"], it)
+            }
+        }
         showOverLock(true)
         // Only once: a later recreation of the activity must not answer again.
         intent?.removeExtra(IncomingCall.EXTRA_ACTION)
         val ch = channel
-        if (running && ch != null) ch.invokeMethod("call.action", call) else launchCall = call
+        if (running && ch != null) ch.invokeMethod("call.action", call) else AppEngine.keep(call)
     }
 
     private fun showOverLock(on: Boolean) {
@@ -162,15 +173,24 @@ class MainActivity : FlutterActivity() {
         proximity?.let { if (it.isHeld) it.release() }
         proximity = null
         channel = null
+        // A newer instance may already show the engine (4.2.1): then its channel handlers
+        // stay as they are.
+        val last = shown === this
+        if (last) {
+            shown = null
+            AppEngine.attached = false
+        }
         val engine = flutterEngine
-        engine?.let {
-            MethodChannel(it.dartExecutor.binaryMessenger, "magnup/nearby").setMethodCallHandler(null)
-            EventChannel(it.dartExecutor.binaryMessenger, "magnup/nearby/events").setStreamHandler(null)
+        if (last) {
+            engine?.let {
+                MethodChannel(it.dartExecutor.binaryMessenger, "magnup/nearby").setMethodCallHandler(null)
+                EventChannel(it.dartExecutor.binaryMessenger, "magnup/nearby/events").setStreamHandler(null)
+            }
         }
         super.onDestroy()
         // The engine stays (the Dart side keeps the connections and rings incoming calls):
         // its channel now answers without this activity.
-        if (engine != null && AppEngine.running()) AppEngine.headless(applicationContext, engine)
+        if (last && engine != null && AppEngine.running()) AppEngine.headless(applicationContext, engine)
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -181,15 +201,13 @@ class MainActivity : FlutterActivity() {
         EventChannel(engine.dartExecutor.binaryMessenger, "magnup/nearby/events").setStreamHandler(n)
         val channel = AppEngine.channel(engine)
         this.channel = channel
+        AppEngine.attached = true
+        shown = this
         AppEngine.watchNetwork(this, engine)
         MagnupService.onPttStop = { runOnUiThread { channel.invokeMethod("ptt.stop", null) } }
         channel.setMethodCallHandler { call, result ->
             if (AppEngine.common(this, call, result)) return@setMethodCallHandler
             when (call.method) {
-                "call.launch" -> {
-                    result.success(launchCall)
-                    launchCall = null
-                }
                 "pip.auto" -> {
                     setPip(call.argument<Boolean>("on") == true)
                     result.success(true)
@@ -324,6 +342,9 @@ class MainActivity : FlutterActivity() {
         /** MainActivity is on screen: a call push then rings inside the app, not natively. */
         @Volatile
         var inFront = false
+
+        /** The instance that shows the engine now (the last one configured). */
+        private var shown: MainActivity? = null
 
         private const val BLUETOOTH_REQUEST = 7301
     }

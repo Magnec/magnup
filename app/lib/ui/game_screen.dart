@@ -239,6 +239,7 @@ class _GameScreenState extends State<GameScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF241A14),
         title: Text(title, style: const TextStyle(color: GameMat.textOnRoom)),
+        scrollable: true,
         content: Text(body, style: const TextStyle(color: GameMat.mutedOnRoom, height: 1.4)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
@@ -426,6 +427,7 @@ class _GameScreenState extends State<GameScreen> {
               const SizedBox(width: 10),
               Text(l10n.gRulesTitle(gameName(t)), style: const TextStyle(color: GameMat.textOnRoom)),
             ]),
+            scrollable: true,
             content: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
               child: Text(gameRules[t['kind']] ?? l10n.gRulesOnPage, style: const TextStyle(color: GameMat.mutedOnRoom, height: 1.5, fontSize: 14.5)),
@@ -583,7 +585,7 @@ class _TopBar extends StatelessWidget {
         child: Row(children: [
           Icon(i, size: 18, color: danger ? const Color(0xFFFF8A8C) : GameMat.textOnRoom),
           const SizedBox(width: 12),
-          Text(text, style: TextStyle(color: danger ? const Color(0xFFFF8A8C) : GameMat.textOnRoom)),
+          Flexible(child: Text(text, style: TextStyle(color: danger ? const Color(0xFFFF8A8C) : GameMat.textOnRoom))),
         ]),
       );
 }

@@ -32,6 +32,7 @@ Future<void> showReportDialog(BuildContext context, String accountId, {int? mess
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         title: Text(messageId != null ? l10n.repMessage : l10n.repUser(user)),
+        scrollable: true,
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
@@ -102,6 +103,7 @@ Future<void> showRulesDialog(BuildContext context, String accountId) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(l10n.rulesDlgTitle(s.info.name)),
+      scrollable: true,
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(

@@ -645,6 +645,7 @@ class _TourneyPageState extends State<TourneyPage> {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: Text(l10n.trWithdrawQ),
+                          scrollable: true,
                           content: Text(_group(t['kind'] as String?)
                               ? l10n.trWithdrawGroup
                               : l10n.trWithdraw1v1),
@@ -667,6 +668,7 @@ class _TourneyPageState extends State<TourneyPage> {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: Text(l10n.trCancelQ),
+                          scrollable: true,
                           content: Text(l10n.trCancelBody),
                           actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.laterCancel))],
                         ),

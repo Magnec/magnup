@@ -1071,7 +1071,7 @@ Future<void> showActionMenu(BuildContext context, Offset pos, List<MenuAction> a
 PopupMenuItem<T> actionMenuItem<T>(T value, MenuAction a) => PopupMenuItem<T>(
       value: value,
       height: 40,
-      child: Row(children: [Icon(a.icon, size: 18, color: a.color ?? MagnupColors.text), const SizedBox(width: 12), Text(a.label, style: TextStyle(color: a.color))]),
+      child: Row(children: [Icon(a.icon, size: 18, color: a.color ?? MagnupColors.text), const SizedBox(width: 12), Flexible(child: Text(a.label, style: TextStyle(color: a.color)))]),
     );
 
 class _BarButton extends StatelessWidget {

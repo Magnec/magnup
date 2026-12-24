@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'widgets.dart';
 import '../l10n/l10n.dart';
 
 Future<void> showChannelListDialog(BuildContext context, String accountId) {
@@ -61,7 +62,7 @@ class _ChannelListDialogState extends State<_ChannelListDialog> {
       backgroundColor: MagnupColors.panel,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 720),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: MinHeightScroll(minHeight: 420, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(24, 20, 12, 4),
             child: Row(children: [
@@ -156,7 +157,7 @@ class _ChannelListDialogState extends State<_ChannelListDialog> {
                         },
                       ),
           ),
-        ]),
+        ])),
       ),
     );
   }
