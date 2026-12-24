@@ -178,6 +178,25 @@ void main() {
       expect(g.failures, 0);
     });
 
+    test('4.2.3: a step that never finishes does not block the next ones', () async {
+      final applied = <bool>[];
+      var hang = true;
+      final g = MicGate((on) {
+        if (hang) {
+          hang = false;
+          return Completer<void>().future; // the native side never answers
+        }
+        applied.add(on);
+        return Future<void>.value();
+      }, retryDelay: const Duration(milliseconds: 5), stepTimeout: const Duration(milliseconds: 20));
+      unawaited(g.set(true));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(applied, [true], reason: 'retried after the stuck step timed out');
+      expect(g.applied, isTrue);
+      await g.set(false);
+      expect(applied, [true, false]);
+    });
+
     test('retries stop after the limit and when the wish changed', () async {
       var tries = 0;
       final g = MicGate((on) async {
@@ -187,6 +206,57 @@ void main() {
       await g.set(true);
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(tries, 3, reason: 'the first try and two retries');
+    });
+  });
+
+  group('AudioDeviceWatch (4.2.3)', () {
+    final t0 = DateTime(2026, 12, 24, 12);
+    DateTime at(int i) => t0.add(Duration(seconds: 2 * i));
+
+    test('a working call: capture and playout grow, nothing to do', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 20; i++) {
+        expect(w.sample(capturing: true, captured: 2.0 * i, inPackets: 100 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('DTX silence still counts as capture; a silent other side as playout', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 20; i++) {
+        // Few packets (DTX) and the samples still grow: not a stall.
+        expect(w.sample(capturing: true, captured: 2.0 * i, inPackets: 5 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('the microphone stops delivering: restart after about 4 s', () {
+      final w = AudioDeviceWatch();
+      final got = [for (var i = 0; i < 6; i++) w.sample(capturing: true, captured: i < 2 ? 2.0 * i : 2.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i))];
+      expect(got, [false, false, false, true, false, false]);
+      expect(w.reason, 'capture');
+    });
+
+    test('audio arrives but is not played: restart', () {
+      final w = AudioDeviceWatch();
+      final got = [for (var i = 0; i < 5; i++) w.sample(capturing: true, captured: 2.0 * i, inPackets: 100 * i, inSamples: i < 2 ? 96000 * i : 96000, now: at(i))];
+      expect(got.where((x) => x).length, 1);
+      expect(w.reason, 'playout');
+    });
+
+    test('muted (not capturing): a still counter is fine', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 10; i++) {
+        expect(w.sample(capturing: false, captured: 1.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('restarts are spaced and limited', () {
+      final w = AudioDeviceWatch(cooldown: const Duration(seconds: 20), maxRestarts: 2);
+      var n = 0;
+      for (var i = 0; i < 100; i++) {
+        if (w.sample(capturing: true, captured: 1.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i))) n++;
+      }
+      expect(n, 2);
+      expect(w.restarts, 2);
     });
   });
 
@@ -247,6 +317,108 @@ void main() {
         p += 50;
         expect(h.sample(expected: true, packetsSent: p), '');
       }
+    });
+  });
+
+  group('MicHealth without the silence check (4.2.3, desktop and web)', () {
+    test('zero energy is not called silence; no packets still are', () {
+      final h = MicHealth(checkSilence: false);
+      var p = 0;
+      for (var i = 0; i < 12; i++) {
+        p += 50;
+        expect(h.sample(expected: true, packetsSent: p, energy: 0), '');
+      }
+      expect(h.problem, '');
+      final acts = [for (var i = 0; i < 6; i++) h.sample(expected: true, packetsSent: p, energy: 0)];
+      expect(acts.where((a) => a.isNotEmpty), ['reattach', 'reopen', 'nosend']);
+      expect(h.problem, 'nosend');
+    });
+  });
+
+  group('LinkHealth (4.2.3)', () {
+    test('ICE connected but DTLS not: dtls after three samples, gone when connected', () {
+      final h = LinkHealth();
+      expect(h.sample(iceConnected: true, dtlsState: 'connecting', expectSend: true), '');
+      expect(h.sample(iceConnected: true, dtlsState: 'connecting', expectSend: true), '');
+      expect(h.sample(iceConnected: true, dtlsState: 'failed', expectSend: true), 'dtls');
+      expect(h.sample(iceConnected: true, dtlsState: 'connected', expectSend: true), '');
+      // Without ICE nothing is said about DTLS (the reconnect banner speaks then).
+      final g = LinkHealth();
+      for (var i = 0; i < 5; i++) {
+        expect(g.sample(iceConnected: false, dtlsState: 'new', expectSend: true), '');
+      }
+      // A stack that does not report DTLS: nothing.
+      for (var i = 0; i < 5; i++) {
+        expect(g.sample(iceConnected: true, expectSend: true), '');
+      }
+    });
+
+    test('a microphone line negotiated not to send', () {
+      final h = LinkHealth();
+      for (var i = 0; i < 2; i++) {
+        expect(h.sample(iceConnected: true, dtlsState: 'connected', expectSend: true, micDirection: 'inactive'), '');
+      }
+      expect(h.sample(iceConnected: true, dtlsState: 'connected', expectSend: true, micDirection: 'inactive'), 'direction');
+      // Muted: the line's direction does not matter.
+      expect(h.sample(iceConnected: true, dtlsState: 'connected', expectSend: false, micDirection: 'inactive'), '');
+      for (var i = 0; i < 4; i++) {
+        expect(h.sample(iceConnected: true, dtlsState: 'connected', expectSend: true, micDirection: 'sendonly'), '');
+      }
+    });
+
+    test('we send, the server receives nothing: server after two of its replies', () {
+      final h = LinkHealth();
+      var sent = 0;
+      String step({required int fromYou, bool expect = true, bool reply = true}) {
+        sent += 150;
+        return h.sample(
+          iceConnected: true,
+          dtlsState: 'connected',
+          expectSend: expect,
+          micDirection: 'sendonly',
+          micPacketsSent: sent,
+          inAudioPackets: 0,
+          server: reply ? ServerCounts(audioFromYou: fromYou, audioToYou: 0) : null,
+        );
+      }
+
+      expect(step(fromYou: 0), '', reason: 'first reply: nothing to compare');
+      expect(step(fromYou: 0, reply: false), '');
+      expect(step(fromYou: 0), '');
+      expect(step(fromYou: 0), 'server');
+      expect(step(fromYou: 300), '', reason: 'the server hears us again');
+      // Muted in between: that interval does not count.
+      expect(step(fromYou: 300, expect: false, reply: false), '');
+      expect(step(fromYou: 300), '');
+      expect(step(fromYou: 300), '');
+      expect(step(fromYou: 300), 'server');
+    });
+
+    test('the server forwards audio, none arrives: incoming', () {
+      final h = LinkHealth();
+      var fwd = 0;
+      String step(int inPackets) {
+        fwd += 200;
+        return h.sample(iceConnected: true, dtlsState: 'connected', expectSend: false, inAudioPackets: inPackets, server: ServerCounts(audioFromYou: 0, audioToYou: fwd));
+      }
+
+      expect(step(0), '');
+      expect(step(0), '');
+      expect(step(0), 'incoming');
+      expect(step(180), '');
+      // A trickle forwarded (DTX silence) is not enough to judge.
+      final g = LinkHealth();
+      for (var i = 0; i < 5; i++) {
+        expect(g.sample(iceConnected: true, dtlsState: 'connected', expectSend: false, inAudioPackets: 0, server: ServerCounts(audioFromYou: 0, audioToYou: i * 5)), '');
+      }
+    });
+
+    test('the most basic problem wins, reset forgets', () {
+      final h = LinkHealth(after: 1, serverAfter: 1);
+      h.sample(iceConnected: true, dtlsState: 'connecting', expectSend: true, micDirection: 'inactive');
+      expect(h.problem, 'dtls');
+      h.reset();
+      expect(h.problem, '');
     });
   });
 

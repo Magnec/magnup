@@ -95,10 +95,20 @@ object MagnupTelecom {
 
     /** Can this phone take self-managed calls at all? */
     fun supported(ctx: Context): Boolean {
-        if (broken || !wanted(ctx)) return false
+        if (broken || !wanted(ctx)) {
+            Log.i(TAG, "not used (broken=$broken, wanted=${wanted(ctx)})")
+            return false
+        }
         return try {
-            ctx.packageManager.hasSystemFeature("android.software.connectionservice") &&
-                ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
+            // Android 13 replaced the old feature name with `android.software.telecom`
+            // (FEATURE_TELECOM); newer phones and the emulator declare only that one, and
+            // asking for the old one alone turned Telecom off on them (4.2.3).
+            val pm = ctx.packageManager
+            val feature = pm.hasSystemFeature("android.software.connectionservice") ||
+                (Build.VERSION.SDK_INT >= 33 && pm.hasSystemFeature(PackageManager.FEATURE_TELECOM))
+            val perm = ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
+            if (!feature || !perm) Log.i(TAG, "not supported on this phone (connectionservice=$feature, MANAGE_OWN_CALLS=$perm)")
+            feature && perm
         } catch (_: Exception) {
             false
         }
@@ -124,6 +134,7 @@ object MagnupTelecom {
                 .addSupportedUriScheme(SCHEME)
                 .build()
             tm(ctx)?.registerPhoneAccount(acc) ?: return false
+            Log.i(TAG, "phone account registered")
             registered = true
             true
         } catch (e: Exception) {
@@ -162,6 +173,7 @@ object MagnupTelecom {
             putBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS, extras)
             if (video) putInt(TelecomManager.EXTRA_INCOMING_VIDEO_STATE, VideoProfile.STATE_BIDIRECTIONAL)
         }
+        Log.i(TAG, "incoming $k active=$active")
         try {
             tm(ctx)?.addNewIncomingCall(handle(ctx), b)
         } catch (e: Exception) {
@@ -189,6 +201,7 @@ object MagnupTelecom {
             putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, extras)
             putInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, if (video) VideoProfile.STATE_BIDIRECTIONAL else VideoProfile.STATE_AUDIO_ONLY)
         }
+        Log.i(TAG, "outgoing $k")
         try {
             tm(ctx)?.placeCall(Uri.fromParts(SCHEME, peer, null), b)
         } catch (e: Exception) {
@@ -203,6 +216,7 @@ object MagnupTelecom {
             wanted[k] = "active"
             calls[k]
         }
+        Log.i(TAG, "active $k (connection ${if (c != null) "known" else "not yet"})")
         if (c != null) {
             main.post { c.talk() }
             return
@@ -235,6 +249,46 @@ object MagnupTelecom {
         main.post { for (c in list) c.route(route) }
     }
 
+    /**
+     * 4.2.3, call diagnostics (Dart `telecomInfo`): whether Telecom is used and what the
+     * phone's audio is doing. Read only; nothing is logged or changed.
+     */
+    fun info(ctx: Context): Map<String, Any?> {
+        val pm = ctx.packageManager
+        val feature = try {
+            pm.hasSystemFeature("android.software.connectionservice") ||
+                (Build.VERSION.SDK_INT >= 33 && pm.hasSystemFeature(PackageManager.FEATURE_TELECOM))
+        } catch (_: Exception) {
+            false
+        }
+        val perm = ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
+        val states = synchronized(calls) { calls.values.map { Connection.stateToString(it.state) } }
+        val out = HashMap<String, Any?>()
+        out["wanted"] = wanted(ctx)
+        out["feature"] = feature
+        out["permission"] = perm
+        out["broken"] = broken
+        out["registered"] = registered
+        out["calls"] = states.joinToString(",")
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            out["audioMode"] = when (am.mode) {
+                android.media.AudioManager.MODE_NORMAL -> "normal"
+                android.media.AudioManager.MODE_RINGTONE -> "ringtone"
+                android.media.AudioManager.MODE_IN_CALL -> "in_call"
+                android.media.AudioManager.MODE_IN_COMMUNICATION -> "in_communication"
+                else -> "${am.mode}"
+            }
+            out["micMuted"] = am.isMicrophoneMute
+            out["speakerphone"] = am.isSpeakerphoneOn
+            if (Build.VERSION.SDK_INT >= 31) out["communicationDevice"] = am.communicationDevice?.type
+        } catch (_: Exception) {
+        }
+        out["sdk"] = Build.VERSION.SDK_INT
+        out["device"] = "${Build.MANUFACTURER} ${Build.MODEL}"
+        return out
+    }
+
     fun isRinging(account: String?, callId: String): Boolean = synchronized(calls) { calls[key(account, callId)]?.state == Connection.STATE_RINGING }
 
     // ---- MagnupConnectionService
@@ -263,6 +317,7 @@ object MagnupTelecom {
             if (old == null) calls[k] = c
             Pair(wanted[k], old != null)
         }
+        Log.i(TAG, "connection created $k incoming=$incoming want=$want")
         if (twice) {
             // Telecom made a second connection for a call it already has: gone at once.
             main.post { c.finish("local") }
@@ -420,6 +475,7 @@ class MagnupConnection(
     }
 
     override fun onHold() {
+        Log.i("MagnupTelecom", "hold $account|$callId")
         setOnHold()
         MagnupTelecom.toDart(ctx, this, "hold")
     }
@@ -444,6 +500,7 @@ class MagnupConnection(
     }
 
     override fun onMuteStateChanged(isMuted: Boolean) {
+        Log.i("MagnupTelecom", "mute state $isMuted")
         report(lastRoute, isMuted)
     }
 
@@ -495,6 +552,7 @@ class MagnupConnection(
     fun finish(reason: String) {
         if (done) return
         done = true
+        Log.i("MagnupTelecom", "finish $account|$callId $reason (state $state)")
         val cause = when (reason) {
             "remote" -> DisconnectCause.REMOTE
             "missed" -> DisconnectCause.MISSED

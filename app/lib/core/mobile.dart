@@ -23,6 +23,7 @@ import 'package:unifiedpush_platform_interface/unifiedpush_platform_interface.da
 import '../l10n/l10n.dart';
 import 'call_push.dart';
 import 'net_limits.dart';
+import 'notification_router.dart';
 import 'notifier.dart';
 import 'plat/plat.dart' as plat;
 
@@ -431,6 +432,13 @@ class Mobile {
 
   Future<void> telecomRoute(String route) => _invoke<void>('telecom.route', {'route': route});
 
+  /// 4.2.3, call diagnostics: whether Telecom is wanted, supported and registered, its live
+  /// calls with their state, and the phone's audio mode, microphone mute and output.
+  Future<Map<String, Object?>> telecomInfo() async {
+    final m = await _invoke<Map<dynamic, dynamic>>('telecom.info');
+    return {for (final e in (m ?? const {}).entries) '${e.key}': e.value};
+  }
+
   /// 4.2.2: a short keep-alive while the phone sleeps with "always connected" on: the
   /// Android side wakes Dart every few minutes ([listen]'s `onKeepAlive`) and keeps the CPU
   /// awake for the given time while Dart checks its connections.
@@ -554,6 +562,7 @@ Future<void> _fetchOne(HttpClient client, String account, Map<String, dynamic> c
     if (res.statusCode != 200) return;
     final j = jsonDecode(utf8.decode(raw, allowMalformed: true)) as Map<String, dynamic>;
     final server = (j['server'] as String?) ?? (c['name'] as String? ?? '');
+    var shown = 0;
     for (final it in (j['items'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().take(50)) {
       final dm = it['dm'] == true;
       final target = it['target'] as String? ?? '';
@@ -562,14 +571,18 @@ Future<void> _fetchOne(HttpClient client, String account, Map<String, dynamic> c
       final buffer = dm ? (target.startsWith('@') ? target.substring(1) : target) : target;
       final id = it['id'];
       if (id is! num) continue;
+      // A tap opens this conversation at this message (notification_router.dart).
       await _bgNotifier.show(
         id: id.toInt() & 0x7fffffff,
         title: title,
         body: it['text'] as String? ?? '',
-        notificationDetails: details('magnup:$account', tag: 'magnup:$account'),
-        payload: '$account\n$buffer',
+        notificationDetails: details(NotificationRouter.groupOf(account), tag: NotificationRouter.groupOf(account)),
+        payload: NotifTarget(account: account, buffer: buffer, msgid: '${id.toInt()}').encode(),
       );
+      shown++;
     }
+    // One summary per server: its notifications fold into one group.
+    if (shown > 0) await showAndroidSummary(_bgNotifier, NotificationRouter.groupOf(account), title: server.isNotEmpty ? server : null);
     if (server.isNotEmpty && server != c['name']) changes[account] = {...c, 'name': server};
   } catch (_) {
     // offline, the server is down or its reply too slow or too large: the messages wait

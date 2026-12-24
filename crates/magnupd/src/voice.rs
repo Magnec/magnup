@@ -46,6 +46,7 @@ use str0m::format::{Codec, CodecExtra, FormatParams};
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Rid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use crate::voice_diag::Diag;
 use tokio::sync::oneshot;
 
 /// Redundant audio (RED) is offered (`voice.red`, on by default); set once at start.
@@ -175,6 +176,9 @@ enum Cmd {
     Resume { user: i64, conn: u64 },
     /// A packet from the UDP socket or one of the TCP connections.
     Packet { proto: Protocol, source: SocketAddr, data: Vec<u8> },
+    /// `voice.diag` (4.2.3): the counters of the person's own connection and counts of the
+    /// others in the room (None: no peer connection).
+    Diag { user: i64, reply: oneshot::Sender<Option<Value>> },
 }
 
 /// What a participant may send in its room (4.1): pictures need VIDEO / SCREEN, and sound
@@ -950,7 +954,7 @@ pub async fn handle(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
     }
     // Signalling that only concerns the caller's own peer connection: checked against the
     // room list in memory, no database (an app may send a dozen candidates at once).
-    if matches!(m, "voice.candidate" | "voice.answer" | "voice.layers") {
+    if matches!(m, "voice.candidate" | "voice.answer" | "voice.layers" | "voice.diag") {
         let me = conn.user.as_ref().ok_or_else(|| ApiError::new(code::UNAUTHORIZED, tx!("error.login_first")))?.id;
         let room = p.get("room").and_then(Value::as_str).unwrap_or("");
         let here = v.room_of(me).is_some_and(|(r, part)| r.eq_ignore_ascii_case(room) && part.conn == conn.id);
@@ -974,6 +978,26 @@ pub async fn handle(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
                 let sdp = p.get("sdp").and_then(Value::as_str).ok_or_else(|| ApiError::new(code::BAD_REQUEST, tx!("error.field_required", key = "sdp")))?;
                 v.send(Cmd::Answer { user: me, sdp: sdp.to_string() });
                 Ok(json!({}))
+            }
+            "voice.diag" => {
+                // 4.2.3 (PROTOCOL §10.6): only from the connection in the room; one's own
+                // details, the others as counts (no addresses).
+                if !here {
+                    return Err(ApiError::new(code::BAD_REQUEST, tx!("error.voice_join_first")));
+                }
+                let (tx, rx) = oneshot::channel();
+                v.send(Cmd::Diag { user: me, reply: tx });
+                let peer = match tokio::time::timeout(Duration::from_secs(5), rx).await {
+                    Ok(Ok(x)) => x,
+                    _ => return Err(ApiError::new(code::INTERNAL, tx!("error.voice_no_answer"))),
+                };
+                let mut r = json!({"room": room, "server_version": crate::VERSION, "peer": peer.is_some()});
+                if let Some(Value::Object(m)) = peer {
+                    for (k, val) in m {
+                        r[k] = val;
+                    }
+                }
+                Ok(r)
             }
             _ => {
                 // {room, caps: {"ayse|camera": "off"|"l"|"m"|"h", ...}}
@@ -2104,9 +2128,44 @@ struct Client {
     quality: Option<Quality>,
     quality_next: Option<Quality>,
     quality_changed: bool,
+    /// Diagnostics counters (4.2.3, `voice.diag`, the `voice:` log lines).
+    diag: Diag,
 }
 
 impl Client {
+    /// Whether this person's microphone should be heard now: may speak, not muted, connected.
+    fn expects_audio(&self) -> bool {
+        self.allow.speak && !self.muted && !self.detached && self.rtc.is_alive()
+    }
+
+    /// `voice.diag` "you": the counters plus what the server knows of the lines.
+    fn diag_json(&self, now: Instant) -> Value {
+        let mut v = self.diag.own_json(now);
+        v["muted"] = json!(self.muted);
+        v["may_speak"] = json!(self.allow.speak);
+        v["lines_in"] = json!(self.tracks_in.iter().map(|t| json!({"mid": t.mid.to_string(), "label": t.label})).collect::<Vec<_>>());
+        v["lines_out"] = json!(self
+            .tracks_out
+            .iter()
+            .filter_map(|t| {
+                let tin = t.track_in.upgrade()?;
+                let state = match t.state {
+                    OutState::ToOpen => "to_open",
+                    OutState::Negotiating(_) => "negotiating",
+                    OutState::Open(_) => "open",
+                };
+                Some(json!({"mid": t.mid().map(|m| m.to_string()), "user": tin.origin_name, "label": tin.label, "state": state}))
+            })
+            .collect::<Vec<_>>());
+        v["pending_offer"] = json!(self.pending.is_some());
+        v
+    }
+
+    /// The one-line log summary ("voice: user X in room R: …").
+    fn log_line(&self, what: &str) -> String {
+        format!("voice: user {} in room {}: {what}, muted={} may_speak={} {}", self.username, self.room, self.muted, self.allow.speak, self.diag.summary(Instant::now()))
+    }
+
     /// A stats report of the peer connection (every [`STATS_EVERY`]).
     fn note_stats(&mut self, st: &str0m::stats::PeerStats) {
         let loss = st.ingress_loss_fraction.unwrap_or(0.0).max(st.egress_loss_fraction.unwrap_or(0.0)).clamp(0.0, 1.0);
@@ -2539,6 +2598,7 @@ impl Sfu {
             }
         };
         let Some(c) = self.clients.get_mut(&key) else { return };
+        c.diag.note_packet(tcp, source, data);
         if let Err(e) = c.rtc.handle_input(input) {
             tracing::debug!("ses: girdi hatası: {e:?}");
             c.rtc.disconnect();
@@ -2601,6 +2661,12 @@ impl Sfu {
             if !c.rtc.is_alive() {
                 dead.push(*key);
                 continue;
+            }
+            // 4.2.3: a microphone that should be heard but brought no audio for 30 s is
+            // logged (docs/SES-SORUNU-4-2-3.md "Tanılama").
+            let expect = c.expects_audio();
+            if let Some(rtp) = c.diag.silent_window(now, expect) {
+                tracing::info!("{}", c.log_line(&format!("audio 0 frames in 30 s (not muted), rtp {rtp} pkts in 30 s")));
             }
             let speaking = !c.muted && c.last_voice.is_some_and(|t| now.duration_since(t) < Duration::from_millis(400));
             if speaking != c.speaking {
@@ -2666,7 +2732,9 @@ impl Sfu {
                     Prop::Media(d) => {
                         let Some(room) = self.clients.get(&origin).map(|c| c.room_id) else { continue };
                         let Some(members) = self.members.get(&room) else { continue };
+                        let audio = matches!(d.params.spec().codec, Codec::Opus | Codec::Red);
                         let mut sent = 0u64;
+                        let mut to: Vec<String> = Vec::new();
                         for k in members {
                             if *k == origin {
                                 continue;
@@ -2674,10 +2742,17 @@ impl Sfu {
                             let Some(c) = self.clients.get_mut(k) else { continue };
                             if forward(c, origin, &d) {
                                 sent += 1;
+                                c.diag.received_forward(audio);
+                                to.push(c.username.clone());
                                 if !c.dirty {
                                     c.dirty = true;
                                     self.dirty.push(*k);
                                 }
+                            }
+                        }
+                        if let Some(o) = self.clients.get_mut(&origin) {
+                            for name in &to {
+                                o.diag.forwarded_to(name, audio);
                             }
                         }
                         app.voice.stats.forwarded.fetch_add(sent, Ordering::Relaxed);
@@ -2709,6 +2784,7 @@ impl Sfu {
     /// Takes a client out of every index.
     fn remove(&mut self, key: u64) -> Option<Client> {
         let mut c = self.clients.remove(&key)?;
+        tracing::info!("{}", c.log_line("left"));
         c.rtc.disconnect();
         if self.by_user.get(&c.user) == Some(&key) {
             self.by_user.remove(&c.user);
@@ -2765,13 +2841,15 @@ impl Sfu {
                     }
                     match c.rtc.sdp_api().accept_offer(offer) {
                         Ok(answer) => {
+                            let answer = outgoing_sdp(answer.to_sdp_string());
+                            c.diag.note_sdp(&answer);
                             c.labels.extend(labels);
                             c.conn = conn;
                             c.replied = false;
                             c.early = early;
                             c.ice_lost = None;
                             c.allow = allow;
-                            let _ = reply.send(Ok(outgoing_sdp(answer.to_sdp_string())));
+                            let _ = reply.send(Ok(answer));
                             self.index_ufrag(gen);
                             self.mark(gen);
                         }
@@ -2794,6 +2872,9 @@ impl Sfu {
                     }
                 };
                 let room_id = self.room_id(&room);
+                let answer = outgoing_sdp(answer.to_sdp_string());
+                let mut diag = Diag::new(Instant::now());
+                diag.note_sdp(&answer);
                 let mut client = Client {
                     key: gen,
                     user,
@@ -2829,6 +2910,7 @@ impl Sfu {
                     quality: None,
                     quality_next: None,
                     quality_changed: false,
+                    diag,
                 };
                 // Everyone already in this room.
                 let members = self.members.entry(room_id).or_default();
@@ -2842,7 +2924,7 @@ impl Sfu {
                 members.push(gen);
                 self.clients.insert(gen, client);
                 self.by_user.insert(user, gen);
-                let _ = reply.send(Ok(outgoing_sdp(answer.to_sdp_string())));
+                let _ = reply.send(Ok(answer));
                 self.index_ufrag(gen);
                 self.mark(gen);
             }
@@ -2861,6 +2943,7 @@ impl Sfu {
                             }
                             return;
                         }
+                        c.diag.note_sdp(&sdp);
                         for t in &mut c.tracks_out {
                             if let OutState::Negotiating(m) = t.state {
                                 t.state = OutState::Open(m);
@@ -2943,6 +3026,32 @@ impl Sfu {
                     self.remove(key);
                 }
             }
+            Cmd::Diag { user, reply } => {
+                let now = Instant::now();
+                let Some(key) = self.by_user.get(&user).copied() else {
+                    let _ = reply.send(None);
+                    return;
+                };
+                let Some(me) = self.clients.get(&key) else {
+                    let _ = reply.send(None);
+                    return;
+                };
+                let mut others: Vec<Value> = self
+                    .members
+                    .get(&me.room_id)
+                    .map(|m| m.iter().filter(|k| **k != key).filter_map(|k| self.clients.get(k)).collect::<Vec<_>>())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|o| {
+                        let mut v = o.diag.other_json(&me.username);
+                        v["user"] = json!(o.username);
+                        v["muted"] = json!(o.muted);
+                        v
+                    })
+                    .collect();
+                others.sort_by(|a, b| a["user"].as_str().cmp(&b["user"].as_str()));
+                let _ = reply.send(Some(json!({"you": me.diag_json(now), "others": others})));
+            }
             Cmd::Packet { .. } => {}
         }
     }
@@ -2957,14 +3066,17 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
             break;
         }
         match client.rtc.poll_output() {
-            Ok(Output::Transmit(t)) => match t.proto {
-                Protocol::Tcp => {
-                    tcp_send(tcp, t.destination, &t.contents);
+            Ok(Output::Transmit(t)) => {
+                client.diag.sent.add(t.contents.len());
+                match t.proto {
+                    Protocol::Tcp => {
+                        tcp_send(tcp, t.destination, &t.contents);
+                    }
+                    _ => {
+                        let _ = udp.send_to(&t.contents, t.destination);
+                    }
                 }
-                _ => {
-                    let _ = udp.send_to(&t.contents, t.destination);
-                }
-            },
+            }
             Ok(Output::Timeout(t)) => {
                 if client.scheduled.is_none_or(|s| t < s) {
                     client.scheduled = Some(t);
@@ -2975,6 +3087,8 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
             Ok(Output::Event(e)) => match e {
                 Event::Connected => {
                     client.connected = true;
+                    client.diag.note_dtls(Instant::now());
+                    tracing::info!("{}", client.log_line("connected"));
                     // Nothing was forwarded before (see `forward`): pictures start on a
                     // fresh keyframe.
                     for t in client.tracks_out.iter_mut().filter(|t| t.video && matches!(t.state, OutState::Open(_))) {
@@ -2982,6 +3096,7 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                     }
                 }
                 Event::IceConnectionStateChange(st) => {
+                    client.diag.note_ice(&format!("{st:?}").to_lowercase(), Instant::now());
                     client.ice_lost = match st {
                         IceConnectionState::Disconnected => Some(client.ice_lost.unwrap_or_else(Instant::now)),
                         _ => None,
@@ -3035,10 +3150,12 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                 }
                 Event::MediaData(d) => {
                     let Some(tin) = client.tracks_in.iter().find(|t| t.mid == d.mid) else { continue };
+                    client.diag.note_media(tin.kind == MediaKind::Audio, d.data.len());
                     if tin.kind == MediaKind::Audio {
                         // Sound needs the right to speak (SPEAK, no server mute, a stage speaker);
                         // screen-share sound keeps flowing while the microphone is muted.
                         if !client.allow.speak {
+                            client.diag.audio_dropped += 1;
                             continue;
                         }
                         if tin.label == "audio" {
@@ -3047,6 +3164,7 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                             // decoder ends the sound cleanly instead of stretching the last
                             // syllable into a buzz (4.2.1, docs/MEDYA-TESTLERI.md).
                             if client.muted && client.muted_at.is_none_or(|t| t.elapsed() > MUTE_GRACE) {
+                                client.diag.audio_dropped += 1;
                                 continue;
                             }
                             // RFC 6464: level is -dBov (0 loudest, 127 silence). The VAD flag

@@ -105,7 +105,7 @@ String layerFor(String kind, double px) =>
 /// (`replaceTrack(null)`) instead of sending silence. Push to talk and mute change this
 /// quickly, so the steps are chained and only the last wish counts; nothing is sent twice.
 class MicGate {
-  MicGate(this._apply, {this.retryDelay = const Duration(milliseconds: 400), this.retries = 3});
+  MicGate(this._apply, {this.retryDelay = const Duration(milliseconds: 400), this.retries = 3, this.stepTimeout = const Duration(seconds: 4)});
 
   /// Puts the track on the sender (true) or takes it off (false).
   final Future<void> Function(bool on) _apply;
@@ -115,6 +115,12 @@ class MicGate {
   /// sender until the next mute toggle: the other side heard nothing and nothing said so.
   final Duration retryDelay;
   final int retries;
+
+  /// 4.2.3: a step that never finishes (the native side did not answer `replaceTrack`)
+  /// counts as failed after this long. Before, every later step (unmute, MicHealth's
+  /// reattach and reopen) queued behind it for the rest of the call: the microphone stayed
+  /// off the sender and "your microphone's sound is not going out" could not be repaired.
+  final Duration stepTimeout;
 
   Future<void> _chain = Future.value();
   bool _want = false;
@@ -136,7 +142,7 @@ class MicGate {
       final want = _want;
       if (_applied == want) return;
       try {
-        await _apply(want);
+        await _apply(want).timeout(stepTimeout);
         _applied = want;
         _failed = 0;
         _retry?.cancel();
@@ -174,6 +180,11 @@ class MicGate {
 /// Zero energy is digital silence: a real microphone always hears a little noise, so
 /// `totalAudioEnergy` grows even in a quiet room, also with noise suppression.
 class MicHealth {
+  /// `checkSilence`: judge the energy too ("only silence leaves"). 4.2.3: off where the
+  /// microphone's level is not known to be reliable (only Android words that case).
+  MicHealth({this.checkSilence = true});
+  final bool checkSilence;
+
   int? _packets;
   double? _energy;
   int _noSend = 0;
@@ -198,6 +209,7 @@ class MicHealth {
   /// nothing is sending on that line). Returns '', 'reattach', 'reopen', 'nosend' or
   /// 'silent'.
   String sample({required bool expected, int? packetsSent, double? energy}) {
+    if (!checkSilence) energy = null;
     if (!expected) {
       // Muted, push to talk released, not connected yet: counting starts again on return.
       _packets = packetsSent;
@@ -243,6 +255,175 @@ class MicHealth {
     }
     if (sending && problem == 'nosend') problem = '';
     return '';
+  }
+}
+
+/// What the connection's statistics and the server's `voice.diag` (PROTOCOL §10.6) say
+/// about the path of the sound, beyond our microphone (4.2.3, docs/SES-SORUNU-4-2-3.md
+/// "Tanılama"). Fed with every statistics sample (every 2 s); [problem] is what the call
+/// screen says, most basic first:
+///
+///  - `dtls`: ICE is connected but the encrypted connection (DTLS) is not: no media can
+///    flow either way;
+///  - `direction`: our microphone line is not negotiated to send (its current direction is
+///    `inactive` or `recvonly`);
+///  - `server`: our microphone sends packets but the server receives no audio from us
+///    (the server's count does not grow between two of its replies);
+///  - `incoming`: the server forwards audio to us but none arrives.
+///
+/// Each needs a few samples in a row, so a moment of renegotiation does not flash a warning.
+class LinkHealth {
+  LinkHealth({this.after = 3, this.serverAfter = 2});
+
+  /// Samples in a row for `dtls` and `direction` (3: about 6 s).
+  final int after;
+
+  /// Server replies in a row for `server` and `incoming`.
+  final int serverAfter;
+
+  int _dtls = 0, _dir = 0, _srv = 0, _in = 0;
+  int? _micAtServer, _inAtServer;
+  ServerCounts? _lastServer;
+  bool _expectedAll = true;
+
+  String problem = '';
+
+  void reset() {
+    _dtls = _dir = _srv = _in = 0;
+    _micAtServer = _inAtServer = null;
+    _lastServer = null;
+    _expectedAll = true;
+    problem = '';
+  }
+
+  /// `server`: a new `voice.diag` reply since the last sample (null: none this time).
+  String sample({
+    required bool iceConnected,
+    String? dtlsState,
+    required bool expectSend,
+    String? micDirection,
+    int? micPacketsSent,
+    int? inAudioPackets,
+    ServerCounts? server,
+  }) {
+    _dtls = iceConnected && dtlsState != null && dtlsState != 'connected' ? _dtls + 1 : 0;
+    final sendDir = micDirection == null || micDirection == 'sendonly' || micDirection == 'sendrecv';
+    _dir = iceConnected && expectSend && !sendDir ? _dir + 1 : 0;
+    if (!expectSend) _expectedAll = false;
+    if (server != null) {
+      final prev = _lastServer;
+      final mic0 = _micAtServer, in0 = _inAtServer;
+      if (prev != null && mic0 != null && micPacketsSent != null) {
+        // Our line sent a real amount (more than a DTX trickle) the whole time, the server
+        // saw none of it.
+        final sent = micPacketsSent - mic0;
+        _srv = _expectedAll && sent >= 10 && server.audioFromYou <= prev.audioFromYou ? _srv + 1 : 0;
+      } else {
+        _srv = 0;
+      }
+      if (prev != null && in0 != null && inAudioPackets != null) {
+        final forwarded = server.audioToYou - prev.audioToYou;
+        _in = forwarded >= 10 && inAudioPackets <= in0 ? _in + 1 : 0;
+      } else {
+        _in = 0;
+      }
+      _lastServer = server;
+      _micAtServer = micPacketsSent;
+      _inAtServer = inAudioPackets;
+      _expectedAll = expectSend;
+    }
+    problem = _dtls >= after
+        ? 'dtls'
+        : _dir >= after
+            ? 'direction'
+            : _srv >= serverAfter
+                ? 'server'
+                : _in >= serverAfter
+                    ? 'incoming'
+                    : '';
+    return problem;
+  }
+}
+
+/// The counters of the server's `voice.diag` reply that [LinkHealth] compares.
+class ServerCounts {
+  const ServerCounts({required this.audioFromYou, required this.audioToYou});
+
+  /// Audio frames the server received from us / forwarded to us, since our connection began.
+  final int audioFromYou, audioToYou;
+}
+
+/// Whether the phone's audio device still works during a call (4.2.3,
+/// docs/SES-SORUNU-4-2-3.md). libwebrtc on Android records and plays through one
+/// AudioRecord and one AudioTrack; when the phone's audio system invalidates them (its audio
+/// server restarted, a route or mode change the low-latency stream does not survive) the
+/// recording thread delivers nothing more and the playout thread stops for good. The call
+/// stays connected, nothing goes out (no frames, so no packets: MicHealth's "nosend") and
+/// nothing is heard, in both directions, until the call ends. Re-attaching or reopening the
+/// microphone does not help: the dead AudioRecord is not replaced while a sending stream
+/// exists. Only a new peer connection (all streams gone, the audio device started again)
+/// brings sound back.
+///
+/// Fed with every statistics sample (every 2 s). `captured`: the microphone's media-source
+/// `totalSamplesDuration` (seconds the audio device delivered; grows in DTX silence too);
+/// `inPackets` / `inSamples`: all incoming audio lines' `packetsReceived` and
+/// `totalSamplesReceived` (the latter grows only while the playout thread pulls audio).
+/// Returns true when the call's audio should be started again.
+class AudioDeviceWatch {
+  AudioDeviceWatch({this.after = 2, this.cooldown = const Duration(seconds: 20), this.maxRestarts = 3});
+
+  /// Samples in a row that must show the stall (2: about 4 s).
+  final int after;
+  final Duration cooldown;
+  final int maxRestarts;
+
+  double? _captured;
+  int? _inPackets, _inSamples;
+  int _capStall = 0, _playStall = 0;
+  int restarts = 0;
+  DateTime? _last;
+
+  /// What stalled when [sample] last said restart: 'capture', 'playout' or both.
+  String reason = '';
+
+  void reset({bool newCall = false}) {
+    _captured = null;
+    _inPackets = null;
+    _inSamples = null;
+    _capStall = 0;
+    _playStall = 0;
+    if (newCall) {
+      restarts = 0;
+      _last = null;
+    }
+  }
+
+  bool sample({required bool capturing, double? captured, int? inPackets, int? inSamples, DateTime? now}) {
+    final t = now ?? DateTime.now();
+    final pc = _captured, pp = _inPackets, ps = _inSamples;
+    _captured = captured;
+    _inPackets = inPackets;
+    _inSamples = inSamples;
+    if (capturing && captured != null && pc != null && captured <= pc) {
+      _capStall++;
+    } else {
+      _capStall = 0;
+    }
+    // Audio keeps arriving (more than a DTX trickle) but none of it is played.
+    if (inPackets != null && pp != null && inPackets - pp >= 10 && inSamples != null && ps != null && inSamples <= ps) {
+      _playStall++;
+    } else {
+      _playStall = 0;
+    }
+    if (_capStall < after && _playStall < after) return false;
+    reason = [if (_capStall >= after) 'capture', if (_playStall >= after) 'playout'].join('+');
+    _capStall = 0;
+    _playStall = 0;
+    if (restarts >= maxRestarts) return false;
+    if (_last != null && t.difference(_last!) < cooldown) return false;
+    _last = t;
+    restarts++;
+    return true;
   }
 }
 

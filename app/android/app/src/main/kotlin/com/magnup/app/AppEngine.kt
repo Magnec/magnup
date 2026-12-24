@@ -248,6 +248,7 @@ object AppEngine {
                 MagnupTelecom.setWanted(ctx, call.argument<Boolean>("on") ?: true)
                 result.success(true)
             }
+            "telecom.info" -> result.success(MagnupTelecom.info(ctx))
             "telecom.route" -> {
                 MagnupTelecom.route(call.argument<String>("route") ?: "")
                 result.success(true)

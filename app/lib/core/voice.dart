@@ -12,6 +12,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:media_kit/media_kit.dart';
@@ -21,6 +22,7 @@ import 'app_state.dart';
 import 'community_prefs.dart';
 import 'models.dart' show ConnState;
 import 'plat/plat.dart' as plat;
+import 'voice_diag.dart';
 import 'voice_signal.dart';
 import 'global_keys.dart' if (dart.library.js_interop) 'global_keys_web.dart';
 
@@ -76,7 +78,39 @@ class VoiceController {
   /// known), 'nosend' (no sound leaves) or 'silent' (only silence leaves). The call screen
   /// says so instead of the other side just hearing nothing.
   String get micProblem => _micHealth.problem;
-  final MicHealth _micHealth = MicHealth();
+  final MicHealth _micHealth = MicHealth(checkSilence: plat.isAndroid);
+
+  /// 4.2.3: what the call screen warns about: the path of the sound ([LinkHealth]: 'dtls',
+  /// 'direction', 'server', 'incoming') first, then our microphone ('nosend', 'silent').
+  String get callProblem => _linkHealth.problem.isNotEmpty ? _linkHealth.problem : _micHealth.problem;
+  final LinkHealth _linkHealth = LinkHealth();
+
+  /// 4.2.3, call diagnostics (docs/SES-SORUNU-4-2-3.md "Tanılama"): recent signalling, ICE
+  /// and error events of this call, and the last descriptions on each side.
+  final VoiceEventLog diagLog = VoiceEventLog();
+  String _localSdp = '', _localType = '', _remoteSdp = '', _remoteType = '';
+
+  /// The server answers `voice.diag` (null: not asked yet; false: a server before 4.2.3).
+  bool? _serverDiag;
+  Map<String, dynamic>? _lastServerDiag;
+  String? _serverDiagError;
+  int _measureTick = 0;
+  String? _dtlsState;
+
+  void _note(String text) {
+    diagLog.add(text);
+    if (kDebugMode) debugPrint('voice: $text');
+  }
+
+  void _noteLocal(String type, String? sdp) {
+    _localType = type;
+    _localSdp = sdp ?? '';
+  }
+
+  void _noteRemote(String type, String? sdp) {
+    _remoteType = type;
+    _remoteSdp = sdp ?? '';
+  }
 
   /// The mid of our microphone line (from the last offer).
   String _micMid = '';
@@ -279,6 +313,12 @@ class VoiceController {
   RTCPeerConnection? _pc;
   MediaStream? _mic;
   RTCRtpSender? _micSender;
+
+  /// The call's connection and microphone sender, for the device tests
+  /// (app/integration_test/android_call_e2e.dart, docs/SES-SORUNU-4-2-3.md).
+  RTCPeerConnection? get debugPc => _pc;
+  RTCRtpSender? get debugMicSender => _micSender;
+  MediaStreamTrack? get debugMicTrack => _micTrack;
   MediaStream? _cam;
   MediaStream? _screen;
   RTCRtpSender? _camSender;
@@ -473,6 +513,9 @@ class VoiceController {
     }
     await leave();
     final gen = ++_gen;
+    // An audio restart joins again within the same call: its history is kept.
+    if (!_restartingAudio) diagLog.clear();
+    _note('join $r${camera ? ' (camera)' : ''}${quiet ? ' (while ringing)' : ''}');
     accountId = account;
     room = r;
     this.callPeer = callPeer;
@@ -514,6 +557,7 @@ class VoiceController {
       _mic = mic;
       _micGate.forget();
       _micHealth.reset();
+      _audioWatch.reset(newCall: true);
       _setMic();
       // 4.2.2: Android's microphone mute is the whole phone's and outlives the app that set
       // it (another calling app, a phone call, our own earlier call). A muted system
@@ -535,6 +579,7 @@ class VoiceController {
       unawaited(camF?.then((c) => identical(c, _cam) ? null : _stopStream(c)));
       if (gen != _gen || e is SignalCancelled) return false;
       final msg = e is _Refused ? e.message : '$e';
+      _note('join failed: $msg');
       error = quiet
           ? null
           : msg.contains('NotFound') || msg.contains('getUserMedia') || msg.contains('Unable to getUserMedia') || msg.contains('Permission')
@@ -576,6 +621,12 @@ class VoiceController {
     };
     pc.onConnectionState = (s) => _onPcState(pc, s);
     pc.onIceConnectionState = (s) => _onIceState(pc, s);
+    pc.onIceGatheringState = (s) {
+      if (identical(pc, _pc)) _note('gathering ${_enumName(s)}');
+    };
+    pc.onSignalingState = (s) {
+      if (identical(pc, _pc)) _note('signaling ${_enumName(s)}');
+    };
     pc.onTrack = _onTrack;
     return pc;
   }
@@ -628,6 +679,8 @@ class VoiceController {
     // lines as they are.
     final offer = await pc.createOffer(restart ? <String, dynamic>{} : {'offerToReceiveAudio': false});
     await pc.setLocalDescription(offer);
+    _noteLocal('offer', offer.sdp);
+    _note('offer sent${restart ? ' (ICE restart)' : ''}: ${sdpSummary(offer.sdp ?? '')}');
     // Tell the server which line is which, so others know a camera from a screen.
     // By order (microphone, camera, screen, screen sound): in the browser a sender
     // without a track has no id yet, so ids cannot tell these lines apart.
@@ -642,6 +695,7 @@ class VoiceController {
     }
     final a = await app.mreq(acc, 'voice.offer', {'room': r, 'sdp': offer.sdp, 'tracks': labels});
     if (!a.ok) {
+      _note('offer refused: ${a.message}');
       // Back to "stable", so a server offer can still be applied.
       try {
         await pc.setLocalDescription(RTCSessionDescription('', 'rollback'));
@@ -649,11 +703,20 @@ class VoiceController {
       throw _Refused(a.message);
     }
     if (!identical(pc, _pc)) return;
-    await pc.setRemoteDescription(RTCSessionDescription(_munge(a.r['sdp'] as String), 'answer'));
+    final answer = _munge(a.r['sdp'] as String);
+    _noteRemote('answer', answer);
+    _note('answer received: ${sdpSummary(answer)}');
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
+    } catch (e) {
+      _note('answer not applied: $e');
+      rethrow;
+    }
   }
 
   void _onPcState(RTCPeerConnection pc, RTCPeerConnectionState s) {
     if (!identical(pc, _pc)) return;
+    _note('connection ${_enumName(s)}');
     if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
       status = 'connected';
       error = null;
@@ -676,6 +739,10 @@ class VoiceController {
   void _onIceState(RTCPeerConnection pc, RTCIceConnectionState s) {
     if (!identical(pc, _pc)) return;
     _iceState = s;
+    _note('ice ${_enumName(s)}');
+    // 4.2.3: statistics start with ICE, not only once the whole connection is up, so a
+    // connection whose encryption (DTLS) never comes up is told apart (LinkHealth 'dtls').
+    if (_mediaOk && _qualityTimer == null) _startQuality();
     if (!_everConnected) return;
     switch (s) {
       case RTCIceConnectionState.RTCIceConnectionStateDisconnected:
@@ -726,6 +793,7 @@ class VoiceController {
     _setReconnecting(true);
     if (_recovering) return;
     _recovering = true;
+    _note('repairing the connection${_linkDown ? ' (server link down)' : ''}');
     try {
       if (_linkDown) {
         _kick();
@@ -799,6 +867,7 @@ class VoiceController {
     if (pc == null || !_everConnected) return; // still joining: it reports its own errors
     final r = await app.mreq(account, 'voice.resume', {'room': room, 'caps': const ['queue']});
     if (!identical(pc, _pc)) return;
+    _note(r.ok ? 'voice.resume ok' : 'voice.resume failed: ${r.code}');
     if (r.ok) {
       _readJoin(r.r);
       try {
@@ -895,11 +964,19 @@ class VoiceController {
           if (v is Map) _lines['$k'] = v.cast<String, dynamic>();
         });
       }
-      await pc.setRemoteDescription(RTCSessionDescription(_munge(d['sdp'] as String), 'offer'));
+      final offer = _munge(d['sdp'] as String);
+      _noteRemote('offer', offer);
+      _note('server offer received: ${sdpSummary(offer)}');
+      await pc.setRemoteDescription(RTCSessionDescription(offer, 'offer'));
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      await app.mreq(account, 'voice.answer', {'room': room, 'sdp': answer.sdp});
-    }).catchError((_) {});
+      _noteLocal('answer', answer.sdp);
+      _note('answer sent: ${sdpSummary(answer.sdp ?? '')}');
+      final sent = await app.mreq(account, 'voice.answer', {'room': room, 'sdp': answer.sdp});
+      if (!sent.ok) _note('voice.answer refused: ${sent.code}');
+    }).catchError((Object e) {
+      if (e is! SignalCancelled) _note('server offer failed: $e');
+    });
   }
 
   /// Ayarlar → Ses changed noise suppression or echo cancellation during a call: a new
@@ -1497,16 +1574,24 @@ class VoiceController {
       final byId = {for (final r in reports) r.id: r};
       var bytesIn = 0, bytesOut = 0, lost = 0, recv = 0;
       int? micPackets;
-      double? micEnergy;
+      double? micEnergy, micCaptured;
+      int? inAudioPackets, inAudioSamples;
+      String? dtls;
       final frames = <String, int>{};
       for (final r in reports) {
         final v = r.values;
         num n(String k) => (v[k] as num?) ?? 0;
         switch (r.type) {
+          case 'transport':
+            dtls ??= v['dtlsState'] as String?;
           case 'inbound-rtp':
             bytesIn += n('bytesReceived').toInt();
             lost += n('packetsLost').toInt();
             recv += n('packetsReceived').toInt();
+            if (v['kind'] == 'audio') {
+              inAudioPackets = (inAudioPackets ?? 0) + n('packetsReceived').toInt();
+              if (v['totalSamplesReceived'] is num) inAudioSamples = (inAudioSamples ?? 0) + n('totalSamplesReceived').toInt();
+            }
             if (v['kind'] == 'video') {
               final who = _lines['${v['mid']}']?['user'] as String? ?? '?';
               frames[who] = (frames[who] ?? 0) + n('framesDecoded').toInt();
@@ -1521,6 +1606,8 @@ class VoiceController {
               final src = byId['${v['mediaSourceId']}']?.values;
               final e = src?['totalAudioEnergy'];
               if (e is num) micEnergy = (micEnergy ?? 0) + e.toDouble();
+              final d = src?['totalSamplesDuration'];
+              if (d is num) micCaptured = (micCaptured ?? 0) + d.toDouble();
             }
           case 'candidate-pair':
             final selected = v['nominated'] == true && v['state'] == 'succeeded';
@@ -1558,7 +1645,10 @@ class VoiceController {
       _lastFrames
         ..clear()
         ..addAll(frames);
+      _dtlsState = dtls;
       _checkMic(micPackets, micEnergy);
+      _checkAudioDevice(micCaptured, inAudioPackets, inAudioSamples);
+      await _checkLink(pc, micPackets, inAudioPackets);
       notifyListeners();
     } catch (_) {
       // Stats are best effort.
@@ -1569,10 +1659,12 @@ class VoiceController {
   void _checkMic(int? packets, double? energy) {
     // The phone's sound mixed into the microphone (Android screen share) keeps the line
     // busy whatever the microphone does: not judged then.
-    // Android only for now (where the report came from; its words speak of the phone).
-    final expected = plat.isAndroid && status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk;
+    // 4.2.3: on every platform ("only silence" is judged on Android only, see MicHealth).
+    final expected = status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk;
     final before = _micHealth.problem;
-    switch (_micHealth.sample(expected: expected, packetsSent: packets, energy: energy)) {
+    final action = _micHealth.sample(expected: expected, packetsSent: packets, energy: energy);
+    if (action.isNotEmpty) _note('microphone check: $action');
+    switch (action) {
       case 'reattach':
         _micGate.forget();
         unawaited(_micGate.set(transmitting));
@@ -1580,6 +1672,210 @@ class VoiceController {
         unawaited(_reopenMic());
     }
     if (_micHealth.problem != before) notifyListeners();
+  }
+
+  /// Whether our microphone should be leaving right now (for [LinkHealth]).
+  bool get _expectSend => status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk && _micGate.applied == true;
+
+  /// 4.2.3: see [LinkHealth]. Every third sample (6 s) the server is asked what it received
+  /// (`voice.diag`, servers from 4.2.3).
+  Future<void> _checkLink(RTCPeerConnection pc, int? micPackets, int? inAudioPackets) async {
+    final expectSend = _expectSend;
+    String? micDirection;
+    try {
+      final all = await pc.getTransceivers();
+      final mic = all.where((t) => t.mid.isNotEmpty && t.mid == _micMid).firstOrNull ?? all.firstOrNull;
+      final d = await mic?.getCurrentDirection();
+      if (d != null) micDirection = _directionName(d);
+    } catch (_) {}
+    ServerCounts? server;
+    _measureTick++;
+    if (_mediaOk && _serverDiag != false && _measureTick % 3 == 0) {
+      final r = await _askServer();
+      final sd = ServerDiag.from(r);
+      if (sd != null && sd.peer) server = ServerCounts(audioFromYou: sd.audioFromYou, audioToYou: sd.audioToYou);
+    }
+    if (!identical(pc, _pc)) return;
+    final before = _linkHealth.problem;
+    _linkHealth.sample(
+      iceConnected: _mediaOk,
+      dtlsState: _dtlsState,
+      expectSend: expectSend,
+      micDirection: micDirection,
+      micPacketsSent: micPackets,
+      inAudioPackets: inAudioPackets,
+      server: server,
+    );
+    if (_linkHealth.problem != before) {
+      _note('link check: ${_linkHealth.problem.isEmpty ? 'fine' : _linkHealth.problem}');
+      notifyListeners();
+    }
+  }
+
+  /// `voice.diag` (PROTOCOL §10.6). Null when the server cannot say.
+  Future<Map<String, dynamic>?> _askServer() async {
+    final acc = accountId, r = room;
+    if (acc == null || r == null || _serverDiag == false) return null;
+    final reply = await app.mreq(acc, 'voice.diag', {'room': r}, const Duration(seconds: 4));
+    if (reply.ok) {
+      _serverDiag = true;
+      _lastServerDiag = reply.r;
+      _serverDiagError = null;
+      return reply.r;
+    }
+    _serverDiagError = reply.code.isEmpty ? 'no reply' : reply.code;
+    // A server before 4.2.3 does not know the method; it is not asked again in this stay.
+    final key = reply.err['key'];
+    if (_serverDiag == null && reply.code == 'bad_request' && (key == null || key == 'error.unknown_method')) _serverDiag = false;
+    return null;
+  }
+
+  /// The connection diagnostics report (the call screen's "Connection diagnostics" sheet):
+  /// statistics, transceivers, the server's view and the app's state, as plain text.
+  Future<VoiceDiagnostics> diagnostics() async {
+    final pc = _pc;
+    final acc = accountId;
+    final session = app.sessions[acc];
+    final stats = <Map<String, dynamic>>[];
+    final lines = <DiagTransceiver>[];
+    var pcState = '-', iceState = '-', gathering = '-', signaling = '-';
+    if (pc != null) {
+      try {
+        for (final r in await pc.getStats()) {
+          stats.add({for (final e in r.values.entries) '${e.key}': e.value, 'id': r.id, 'type': r.type});
+        }
+      } catch (_) {}
+      pcState = _enumName(pc.connectionState);
+      iceState = _enumName(pc.iceConnectionState);
+      gathering = _enumName(pc.iceGatheringState);
+      signaling = _enumName(pc.signalingState);
+      try {
+        const ours = ['microphone', 'camera', 'screen', 'screen sound'];
+        final all = await pc.getTransceivers();
+        for (var i = 0; i < all.length; i++) {
+          final t = all[i];
+          String? dir, cur;
+          try {
+            dir = _directionName(await t.getDirection());
+          } catch (_) {}
+          try {
+            final c = await t.getCurrentDirection();
+            if (c != null) cur = _directionName(c);
+          } catch (_) {}
+          final track = t.sender.track;
+          final info = _lines[t.mid];
+          final kind = track?.kind ?? (info?['kind'] == 'camera' || info?['kind'] == 'screen' ? 'video' : (i == 1 || i == 2) ? 'video' : 'audio');
+          lines.add(DiagTransceiver(
+            mid: t.mid,
+            kind: kind,
+            direction: dir,
+            currentDirection: cur,
+            label: i < ours.length ? ours[i] : (info == null ? '' : '${info['user']} ${info['kind']}'),
+            trackId: track?.id,
+            trackEnabled: track?.enabled,
+            trackMuted: track?.muted,
+          ));
+        }
+      } catch (_) {}
+    }
+    final server = active ? await _askServer() : null;
+    final telecom = plat.isAndroid ? await app.mobile.telecomInfo() : const <String, Object?>{};
+    final now = DateTime.now();
+    final header = <String, String>{
+      'time': '${now.toIso8601String()} (UTC${now.timeZoneOffset.isNegative ? '-' : '+'}${now.timeZoneOffset.inHours.abs()})',
+      'app': '${app.version} ${plat.isWeb ? 'web' : plat.isAndroid ? 'android' : plat.isWindows ? 'windows' : plat.isLinux ? 'linux' : 'other'}',
+      'os': '${plat.osDescription}${plat.isAndroid ? ' (sdk ${app.mobile.androidSdk})' : ''}',
+      'server': '${session?.info.name ?? '-'} version=${session?.serverInfo?['version'] ?? '-'}',
+      'room': '${room ?? '-'}${callPeer != null ? ' (call with $callPeer)' : ''}',
+      'call': app.call == null ? '-' : 'id=${app.call!.id} state=${app.call!.state} video=${app.call!.video}', // i18n-ignore (diagnostics record)
+      'status': '$status reconnecting=$reconnecting linkDown=$_linkDown everConnected=$_everConnected',
+      'peer connection': 'connectionState=$pcState iceConnectionState=$iceState iceGatheringState=$gathering signalingState=$signaling',
+    };
+    final flags = <String, Object?>{
+      'micMid': _micMid,
+      'micGate.wanted': _micGate.wanted,
+      'micGate.applied': _micGate.applied,
+      'micGate.failures': _micGate.failures,
+      'micTrack': _micTrack == null ? 'none' : 'id=${_micTrack!.id} enabled=${_micTrack!.enabled} muted=${_micTrack!.muted}',
+      'micHealth.problem': _micHealth.problem,
+      'linkHealth.problem': _linkHealth.problem,
+      'audioDeviceWatch.restarts': _audioWatch.restarts,
+      'audioRoute': audioRoute.isEmpty ? '-' : '$audioRoute of ${audioRoutes.join(',')}',
+      if (plat.isAndroid) 'telecom.enabled': app.useTelecom,
+      for (final e in telecom.entries) 'telecom.${e.key}': e.value,
+      'pushToTalk': ptt,
+      'pttHeld': _pttHeld,
+      'muted': muted,
+      'deafened': deafened,
+      'held': held,
+      'transmitting': transmitting,
+      'camera': cameraOn,
+      'screen': screenOn,
+      'screenAudio': screenAudioOn,
+      'phoneAudio': _phoneAudio,
+      'background': _background,
+      'remoteAudioTracks': _remoteAudio.length,
+      'webAudioPlayers': _webAudio.length,
+      'quality': 'route=${quality.route} rttMs=${quality.rttMs} loss=${quality.loss.toStringAsFixed(3)} up=${quality.upKbps} down=${quality.downKbps}',
+    };
+    final text = buildDiagReport(
+      DiagInput(
+        header: header,
+        stats: stats,
+        transceivers: lines,
+        flags: flags,
+        server: server ?? (_serverDiag == false ? null : _lastServerDiag),
+        serverError: _serverDiag == false ? 'server does not support voice.diag' : _serverDiagError,
+        events: diagLog.last(20),
+        localSdp: _localSdp,
+        localType: _localType,
+        remoteSdp: _remoteSdp,
+        remoteType: _remoteType,
+      ),
+      micMid: _micMid,
+    );
+    return VoiceDiagnostics(text: text, server: ServerDiag.from(server), serverSupported: _serverDiag, problem: callProblem);
+  }
+
+  /// 4.2.3: see [AudioDeviceWatch]. Android only (where libwebrtc's Java audio device does
+  /// not recover by itself).
+  final AudioDeviceWatch _audioWatch = AudioDeviceWatch();
+  bool _restartingAudio = false;
+
+  /// How many times this call's audio was started again (tests, diagnostics).
+  int get audioRestarts => _audioWatch.restarts;
+
+  void _checkAudioDevice(double? captured, int? inPackets, int? inSamples) {
+    if (!plat.isAndroid || _restartingAudio) return;
+    final capturing = status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk && _micGate.applied == true;
+    if (!_audioWatch.sample(capturing: capturing, captured: captured, inPackets: _mediaOk ? inPackets : null, inSamples: inSamples)) return;
+    unawaited(_restartAudio());
+  }
+
+  /// The phone's audio device died under the call: the room is joined again with a new peer
+  /// connection, which starts recording and playout from scratch (about a second of
+  /// silence instead of a silent call). The server keeps our place: the new join replaces
+  /// the old one.
+  Future<void> _restartAudio() async {
+    final acc = accountId, rm = room;
+    if (acc == null || rm == null || _restartingAudio) return;
+    _restartingAudio = true;
+    final cam = cameraOn, peer = callPeer, wasMuted = muted, route = audioRoute;
+    try {
+      debugPrint('voice: audio device stalled (${_audioWatch.reason}), joining $rm again (${_audioWatch.restarts})');
+      _note('audio device stalled (${_audioWatch.reason}), joining again (${_audioWatch.restarts})');
+      final restarts = _audioWatch.restarts;
+      await _teardown(sendLeave: false);
+      room = null;
+      accountId = null;
+      status = 'idle';
+      final ok = await join(acc, rm, callPeer: peer, camera: cam);
+      _audioWatch.restarts = restarts;
+      if (ok && wasMuted && !muted) await toggleMute();
+      if (ok && route.isNotEmpty && audioRoutes.contains(route) && audioRoute != route) await _applyRoute(route);
+    } finally {
+      _restartingAudio = false;
+    }
   }
 
   /// Opens the microphone again and puts the new track on the sender.
@@ -1674,6 +1970,13 @@ class VoiceController {
     _lines.clear();
     _remoteAudio.clear();
     _micHealth.reset();
+    _audioWatch.reset();
+    _linkHealth.reset();
+    _measureTick = 0;
+    _dtlsState = null;
+    _lastServerDiag = null;
+    _serverDiagError = null;
+    _serverDiag = null;
     _micMid = '';
     held = false;
     final pc = _pc;
@@ -1702,6 +2005,35 @@ class VoiceController {
   }
 }
 
+
+/// What [VoiceController.diagnostics] returns: the report, and the server's counts for the
+/// sheet's first lines.
+class VoiceDiagnostics {
+  VoiceDiagnostics({required this.text, this.server, this.serverSupported, this.problem = ''});
+  final String text;
+  final ServerDiag? server;
+
+  /// The server answers `voice.diag` (null: not known yet).
+  final bool? serverSupported;
+  final String problem;
+}
+
+/// "RTCIceConnectionState.RTCIceConnectionStateConnected" → "connected".
+String _enumName(Object? e) {
+  if (e == null) return '-';
+  final name = e.toString().split('.').last;
+  final m = RegExp(r'^RTC(?:IceConnection|PeerConnection|IceGathering|Signaling)State(.*)$').firstMatch(name);
+  final rest = m?.group(1) ?? name;
+  return rest.isEmpty ? name : rest[0].toLowerCase() + rest.substring(1);
+}
+
+String _directionName(TransceiverDirection d) => switch (d) {
+      TransceiverDirection.SendRecv => 'sendrecv',
+      TransceiverDirection.SendOnly => 'sendonly',
+      TransceiverDirection.RecvOnly => 'recvonly',
+      TransceiverDirection.Inactive => 'inactive',
+      _ => d.name.toLowerCase(),
+    };
 
 class _Refused implements Exception {
   const _Refused(this.message);

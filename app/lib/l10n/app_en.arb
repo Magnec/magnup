@@ -6840,6 +6840,41 @@
   "voiceResume": "Tap to resume",
   "voiceMicNoSend": "Your microphone isn't reaching the others. Turn it off and on again; if that doesn't help, leave the call and join again.",
   "voiceMicSilent": "Your microphone only gives silence: another app may be using it, or microphone access is off in the phone's settings.",
+  "voiceLinkDtls": "The encrypted audio connection could not be set up: the connection is there, but no sound can pass either way.",
+  "voiceLinkDirection": "Your microphone's line is not set to send: the others cannot hear you. Leave the call and join again.",
+  "voiceLinkServer": "Your microphone sends, but the server receives no audio from you: a network or firewall on the way may be blocking it.",
+  "voiceLinkIncoming": "The server is sending you the others' audio, but none arrives: a network or firewall on the way may be blocking it.",
+  "voiceDiagButton": "Diagnostics",
+  "voiceDiagTitle": "Connection diagnostics",
+  "voiceDiagCopy": "Copy",
+  "voiceDiagCopied": "Report copied",
+  "voiceDiagHint": "Copy the report and send it to whoever helps you with the call. Addresses are shortened and passwords left out.",
+  "voiceDiagServerGot": "The server received from you: {audio} audio packets, {video} video frames",
+  "@voiceDiagServerGot": {
+    "placeholders": {
+      "audio": {
+        "type": "Object?"
+      },
+      "video": {
+        "type": "Object?"
+      }
+    }
+  },
+  "voiceDiagServerSent": "The server forwarded to you: {audio} audio packets, {video} video frames",
+  "@voiceDiagServerSent": {
+    "placeholders": {
+      "audio": {
+        "type": "Object?"
+      },
+      "video": {
+        "type": "Object?"
+      }
+    }
+  },
+  "voiceDiagServerNoPeer": "The server has no connection from you yet.",
+  "voiceDiagServerOld": "This server cannot tell what it receives (it is older than 4.2.3).",
+  "voiceDiagServerAsking": "Asking the server…",
+  "voiceDiagNoProblem": "No problem found right now.",
   "setNoWakeTitle": "Calls can't wake this phone",
   "setNoWakeSub": "No push service is set up for this phone (no Google services, no UnifiedPush app). With the app in the background or the phone locked, calls only arrive while \"Always connected\" is on.",
   "setBatteryTitle": "Battery optimisation is on for Magnup",
@@ -7435,5 +7470,24 @@
   "e2eeChServerDowngrade": "The server no longer reports this channel as encrypted; messages are not sent. This may indicate a problem with the server.",
   "e2eeChPlainMark": "⚠ Not encrypted:",
   "setTelecom": "Use Android's call system",
-  "setTelecomSub": "Answer with Bluetooth headsets and car buttons, and hold Magnup calls during phone calls. Turn off if your voice doesn't get through on this phone."
+  "setTelecomSub": "Answer with Bluetooth headsets and car buttons, and hold Magnup calls during phone calls. Turn off if your voice doesn't get through on this phone.",
+  "webCallTabTitle": "📞 Call: {user}",
+  "@webCallTabTitle": {
+    "description": "Browser tab title while a call rings.",
+    "placeholders": {
+      "user": {
+        "type": "Object?"
+      }
+    }
+  },
+  "webNotifBanner": "Turn on browser notifications so you don't miss calls and messages while Magnup is in another tab.",
+  "webNotifTurnOn": "Turn on",
+  "webNotifNotNow": "Not now",
+  "setWebNotifTitle": "Browser notifications",
+  "setWebNotifOn": "On: calls and messages show a notification while Magnup is in another tab or window. Clicking it brings you back here.",
+  "setWebNotifDefault": "Off: turn them on so you don't miss calls while Magnup is in another tab.",
+  "setWebNotifDenied": "Notifications are blocked for this site. Click the icon next to the address (lock or settings), open Site settings → Notifications, choose Allow, then reload the page.",
+  "setWebNotifUnsupported": "This browser can't show notifications on this page (it needs a secure https address).",
+  "setWebPush": "Also when no tab is open",
+  "setWebPushSub": "Calls and messages reach this browser while it is running, even with Magnup closed (servers from 4.2.3). Contents are encrypted for this browser only."
 }

@@ -1083,7 +1083,7 @@
   "message.e2ee_channel": "🔒 Bu kanal uçtan uca şifreli. Mesajlarını okumak için Magnup'ı 4.2 ya da sonraki bir sürüme güncelleyin.",
   "push.err.https": "UnifiedPush adresi https:// ile başlamalı",
   "push.err.keys": "p256dh/auth: geçerli Web Push anahtarları değil",
-  "push.err.kind": "kind: fcm, unifiedpush ya da wns",
+  "push.err.kind": "kind: fcm, unifiedpush, wns ya da webpush",
   "push.err.login": "Önce bu cihazda giriş yap",
   "push.err.target": "target gerekli",
   "push.err.wns": "WNS adresi https://….notify.windows.com biçiminde olmalı",
@@ -1521,5 +1521,11 @@
   "upload.err.too_many": "Çok fazla resim; daha sonra yeniden dene",
   "webapp.wrong_origin": "Bu sunucu bu web adresinden kullanılamaz",
   "welcome.err.max_roles": "En çok {max} rol seçebilirsin.",
-  "welcome.err.role_not_offered": "Bu rollerden biri seçilebilecek roller arasında değil."
+  "welcome.err.role_not_offered": "Bu rollerden biri seçilebilecek roller arasında değil.",
+  "push.call.title": "{user} arıyor",
+  "push.call.voice": "Sesli arama",
+  "push.call.video": "Görüntülü arama",
+  "push.call.answer": "Cevapla",
+  "push.call.decline": "Reddet",
+  "push.call.missed": "Cevapsız arama: {user}"
 }

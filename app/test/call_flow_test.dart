@@ -65,6 +65,32 @@ void main() {
     expect(sent, isNot(contains('call.end')));
   });
 
+  test('4.2.3: an answer that arrives before the call.start reply is read still makes the call active', () async {
+    final (app, s, sent) = fakeApp((m, p) => m == 'call.start' ? null : server(m, p));
+    // The server's reply and the callee's instant answer come in one batch: the event is
+    // read first, while `call.start` still waits for its reply.
+    app.debugCore = (cmd) {
+      if (cmd['cmd'] == 'magnup_request') {
+        final m = cmd['m'] as String;
+        sent.add(m);
+        final req = cmd['req'] as int;
+        if (m == 'call.start') {
+          Future<void>.delayed(Duration.zero, () {
+            app.debugMagnupEvent(s, 'call.state', {'id': 7, 'room': 'call:7', 'state': 'active'});
+            app.debugMagnupReply(s, req, server(m, {})!);
+          });
+        } else {
+          Future<void>.delayed(Duration.zero, () => app.debugMagnupReply(s, req, server(m, {}) ?? {}));
+        }
+      }
+      return {'ok': true};
+    };
+    expect(await app.startCall('a', 'ece'), isNull);
+    await settle();
+    expect(app.call?.state, 'active');
+    expect(sent, contains('voice.join'));
+  });
+
   test('a refused early join (server before 4.0) stays quiet too', () async {
     final (app, _, sent) = fakeApp((m, p) => m == 'voice.join' ? null : server(m, p));
     expect(await app.startCall('a', 'ece'), isNull);

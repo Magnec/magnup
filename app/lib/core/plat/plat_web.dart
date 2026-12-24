@@ -24,6 +24,9 @@ void setContentHint(Object track, String hint) {
   } catch (_) {}
 }
 bool get isLinux => false;
+
+/// The browser and system, for call diagnostics (4.2.3).
+String get osDescription => web.window.navigator.userAgent;
 bool get isAndroid => false;
 bool get isWindows => false;
 bool get isDesktop => false;

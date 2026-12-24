@@ -438,6 +438,8 @@ class _ChatViewState extends State<ChatView> {
         _Capped(fraction: 0.35, children: [
         // 4.2: the connection state is always in sight.
         ConnBanner(session: s),
+        // 4.2.3: browser notifications, asked in the app's words first.
+        const WebNotifBanner(),
         if (showBanner)
           _TopicBanner(text: topic, onClose: () => setState(() => _hiddenBanners[key] = b.topic)),
         if (_searching)

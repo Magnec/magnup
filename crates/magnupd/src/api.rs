@@ -418,7 +418,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "audit.list" => audit_list(app, conn, p),
         "account.update" => account_update(app, conn, p),
         _ if m.starts_with("account.") => account::handle(app, conn, m, p).await,
-        "push.register" | "push.unregister" | "push.status" => push::handle(app, conn, m, p),
+        "push.register" | "push.unregister" | "push.status" | "push.vapid" => push::handle(app, conn, m, p),
         "report.create" | "report.list" | "report.resolve" | "server.rules" | "server.rules.accept" | "server.safety" => {
             moderation::handle(app, conn, m, p)
         }

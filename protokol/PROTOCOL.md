@@ -409,6 +409,7 @@ participant's Opus and VP8 streams to the others.
 | `voice.media` | `room, camera?: bool, screen?: bool` | `{}` — tells the others whether your camera / screen is on |
 | `voice.leave` | `room` | `{}` |
 | `voice.hand` | `room, up?: bool` | `{}` — stage rooms: raise or lower your hand. |
+| `voice.diag` | `room` | Connection diagnostics (since 4.2.3, §10.6): what the server received from you and forwarded to you. |
 | `voice.moderate` | `room, user, action` | `{}` — `VOICE_MODERATE`. `action`: `speaker` / `audience` (stage rooms), `mute`, `unmute`, `kick`. Mute and kick only on people ranked below you. The person removed gets `voice.kicked {room, by}`. |
 
 **Flow.** `voice.join` → the client creates a peer connection with its microphone and two
@@ -687,6 +688,51 @@ All additive within `magnup/1`; older apps and servers work with it unchanged.
 - **Nobody came.** An answered call ends (`ended`, reason `ended`) when its two people are not
   both in its room `voice.resume_seconds` (30 s) after the answer.
 
+### 10.6 Connection diagnostics (4.2.3)
+
+Additive within `magnup/1`; servers before 4.2.3 answer `voice.diag` with `bad_request`
+(unknown method) and apps then do without it.
+
+`voice.diag {room}` may be sent only from the connection that is in `room` (anything else:
+`bad_request`, like `voice.answer`). It answers what the server's SFU counted on the asker's
+own peer connection, and counts only for the others in the room — never their addresses:
+
+```json
+{"room": "call:12", "server_version": "4.2.3", "peer": true,
+ "you": {"age_ms": 41000, "ice_state": "connected", "ice_connected_ms": 310,
+         "dtls": true, "dtls_connected_ms": 480,
+         "candidate": {"protocol": "udp", "address": "203.0.113.x:40211", "scope": "public"},
+         "packets": {"stun": 40, "dtls": 6, "rtp": 1830, "rtcp": 52, "other": 0},
+         "rtp_streams": [{"ssrc": 305419896, "pt": 63, "packets": 1830, "bytes": 190000}],
+         "audio": {"frames": 1828, "bytes": 170000, "dropped": 0},
+         "video": {"frames": 0, "bytes": 0},
+         "to_others": [{"user": "burak", "audio": 1820, "video": 0}],
+         "to_you": {"audio": 1790, "video": 0},
+         "sent": {"packets": 2100, "bytes": 260000},
+         "red": true, "codecs": "audio: 63 red/48000/2, 111 opus/48000/2; video: 96 VP8/90000",
+         "muted": false, "may_speak": true,
+         "lines_in": [{"mid": "0", "label": "audio"}],
+         "lines_out": [{"mid": "4", "user": "burak", "label": "audio", "state": "open"}],
+         "pending_offer": false},
+ "others": [{"user": "burak", "muted": false, "dtls": true, "audio_frames": 1795,
+             "video_frames": 0, "to_you": {"audio": 1790, "video": 0}}]}
+```
+
+- `peer: false` (and no `you` / `others`): in the room, but no peer connection yet (no
+  `voice.offer` answered, or it was closed).
+- `packets`: datagrams the server accepted on this connection, told apart by their first
+  byte (RFC 7983). `rtp_streams`: incoming RTP per SSRC and payload type (at most 16; header
+  fields, readable before decryption). `audio` / `video`: media frames that came out of
+  them after SRTP decryption; `audio.dropped`: not forwarded (muted, or no right to speak).
+  RTP packets without frames mean the server cannot decrypt or does not know the line.
+- `to_others`: your frames forwarded to each viewer; `to_you` (in `you`): frames forwarded to
+  you from everyone; `to_you` (in an entry of `others`): that person's frames forwarded to you.
+- `candidate`: the protocol and the address the latest packet came from (an ICE-lite server's
+  view of the selected pair), with the last part of the address hidden (`x`); `scope`:
+  `public`, `private`, `cgnat`, `loopback`, `link-local`.
+- `codecs` / `red`: what the latest negotiation agreed on.
+- Counters start with the peer connection and are not reset; apps compare two replies.
+
 ## 11. Limits
 
 Defaults (configurable): 20 requests/second per connection with bursts of 40;
@@ -725,8 +771,9 @@ in their inbox (§17.1, since 3.2). The phone then fetches the messages itself.
 
 | Method | Params | Reply |
 |---|---|---|
-| `push.register` | `kind: "fcm"\|"unifiedpush"\|"wns", target, p256dh?, auth?, device?, call_key?` | `{device: id, key, call_mac?}` — one address per session; logging out removes it. `call_key` (4.1, §36): the phone's key for authenticating call notifications; `call_mac: true` says the server will sign them. `target` is the FCM token, the UnifiedPush endpoint (`https://`) or (4.2, §37) the Windows app's WNS channel URI (`https://*.notify.windows.com/...`). With `p256dh` and `auth` (Web Push keys) UnifiedPush bodies are encrypted (RFC 8291, `aes128gcm`). |
+| `push.register` | `kind: "fcm"\|"unifiedpush"\|"wns"\|"webpush", target, p256dh?, auth?, device?, call_key?` | `{device: id, key, call_mac?}` — one address per session; logging out removes it. `call_key` (4.1, §36): the phone's key for authenticating call notifications; `call_mac: true` says the server will sign them. `target` is the FCM token, the UnifiedPush endpoint (`https://`) or (4.2, §37) the Windows app's WNS channel URI (`https://*.notify.windows.com/...`). With `p256dh` and `auth` (Web Push keys) UnifiedPush bodies are encrypted (RFC 8291, `aes128gcm`). |
 | `push.unregister` | `device?` | `{}` — without `device`: this session's address. |
+| `push.vapid` | — | `{key}` — since 4.2.3 (§40): the server's VAPID public key (uncompressed P-256 point, unpadded base64url), the `applicationServerKey` a browser subscribes to before `push.register {kind: "webpush"}`. |
 | `push.status` | — | `{registered, call_push, gateway}` — since 4.2: what `push.register` would say now about this session's address (`call_push: "none"` when it has none); `gateway`: the server has a push gateway set. |
 
 Since 4.2 the `push.register` reply adds `call_push`: whether a call can ring this
@@ -2567,3 +2614,28 @@ Schema 37: `channels.e2ee_id`, `channels.e2ee_epoch`, `channels.e2ee_since`, `ch
 created)`; triggers `members_e2ee_left` and `devices_e2ee_left` (epoch, and waiting keys of a
 member who left). Schema 36 was reserved during 4.2 work and is unused (there is no
 schema 36 change); the 37 block checks what it adds.
+
+## 40. Browser notifications: Web Push (since 4.2.3)
+
+The web app subscribes each account's service worker registration (scope
+`magnup-sw/<account>/`) to the server's VAPID key (`push.vapid`) and registers the
+subscription with `push.register {kind: "webpush", target: <endpoint>, p256dh, auth,
+call_key}`. `p256dh` and `auth` are required; `target` follows the UnifiedPush rules
+(`https://`, a public host). `call_push` is always `"ok"`.
+
+A browser cannot fetch with its tab closed, so each push carries what the notification
+shows, always encrypted for that browser (RFC 8291, `aes128gcm`) and sent with
+`Authorization: vapid t=<JWT>, k=<key>` (RFC 8292; ES256, `aud` = the push service's origin,
+`exp` 12 hours, `sub` = the server's https address), `TTL`, `Urgency: high` and a `Topic`:
+
+- A message (the same rule as phones: private messages, mentions, replies, not muted,
+  the user has no open connection): `{"type": "msg", "id", "target", "dm", "from", "text",
+  "ts", "server", "server_name"}`, the fields of a `/api/push/pending` item. Every message
+  is its own push (no queue, no 10-second gap); `Topic` is per conversation, so an
+  undelivered push is replaced by the next one of the same conversation. TTL 24 hours.
+- A call and its end: the bodies of §13 / §36 (with `mac` under the subscription's call
+  key), plus `"l": {title, body, answer, decline, missed}` — the words of the notification
+  in the account's language. TTL 60 seconds, `Topic: call<id>`.
+
+A `404`/`410` answer forgets the subscription.
+

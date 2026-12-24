@@ -510,6 +510,50 @@ class _WindowsGroup extends StatelessWidget {
   }
 }
 
+/// The browser (4.2.3, docs/BILDIRIMLER-4-2-3.md): its notification permission, what to
+/// do when it is blocked, and Web Push for when no tab is open.
+class _WebGroup extends StatelessWidget {
+  const _WebGroup({required this.app});
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) {
+    final perm = app.webNotifPermission;
+    final sub = switch (perm) {
+      'granted' => l10n.setWebNotifOn,
+      'denied' => l10n.setWebNotifDenied,
+      'unsupported' => l10n.setWebNotifUnsupported,
+      _ => l10n.setWebNotifDefault,
+    };
+    return _Group(title: l10n.setWebNotifTitle, children: [
+      ListTile(
+        key: const Key('webNotifState'),
+        leading: Icon(perm == 'granted' ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
+        title: Text(l10n.setWebNotifTitle),
+        subtitle: Text(sub),
+        trailing: perm == 'default'
+            ? FilledButton.tonal(
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  final p = await app.enableWebNotifications();
+                  if (p == 'denied') messenger?.showSnackBar(SnackBar(content: Text(l10n.setWebNotifDenied)));
+                },
+                child: Text(l10n.webNotifTurnOn),
+              )
+            : null,
+      ),
+      if (app.webPushSupported)
+        SwitchListTile(
+          secondary: const Icon(Icons.cloud_outlined),
+          title: Text(l10n.setWebPush),
+          subtitle: Text(l10n.setWebPushSub),
+          value: app.pushMode != 'off' && perm == 'granted',
+          onChanged: perm == 'granted' ? (v) => app.setPushMode(v ? 'auto' : 'off') : null,
+        ),
+    ]);
+  }
+}
+
 class _NotificationsSection extends StatelessWidget {
   const _NotificationsSection({required this.app});
   final AppState app;
@@ -528,6 +572,7 @@ class _NotificationsSection extends StatelessWidget {
       ]),
       if (app.isPhone) _PhoneGroup(app: app),
       if (plat.isWindows) _WindowsGroup(app: app),
+      if (plat.isWeb) _WebGroup(app: app),
       _Group(title: l10n.setHow, children: [
         SwitchListTile(
           secondary: const Icon(Icons.notifications_outlined),

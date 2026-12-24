@@ -19,7 +19,7 @@ import 'web_input.dart';
 /// package-server.sh passes the real one (`--dart-define=MAGNUP_VERSION=…` from Cargo.toml);
 /// the default must equal pubspec.yaml's version — test/version_test.dart checks it, so a
 /// release can no longer ship with a stale number (4.2.x web builds said 4.1.0).
-const _version = String.fromEnvironment('MAGNUP_VERSION', defaultValue: '4.2.2');
+const _version = String.fromEnvironment('MAGNUP_VERSION', defaultValue: '4.2.3');
 
 class _Account {
   _Account(this.id, this.name, this.server, this.username, this.autoconnect, this.ignore);
@@ -316,9 +316,20 @@ class NativeCore {
 
   void _save() => plat.writeText('accounts.json', jsonEncode([for (final a in _accounts) a.toJson()]));
 
-  void _status(String id, Map<String, dynamic> s) => _events.add({'account': id, 'kind': {'source': 'Status', ...s}});
-  void _magnup(String id, Map<String, dynamic> m) => _events.add({'account': id, 'kind': {'source': 'Magnup', ...m}});
-  void _notice(String id, String buffer, String text) => _events.add({'account': id, 'kind': {'source': 'Notice', 'buffer': buffer, 'text': text, 'error': true}});
+  /// Called when an event is queued (4.2.3). A background tab slows the app's 50 ms poll
+  /// timer down to once a second, and after five minutes to once a minute (Chrome's
+  /// intensive throttling): a call then rang unseen for most of its 45 s. The socket's own
+  /// events are not slowed down, so the app drains the queue right after each one.
+  void Function()? onEvent;
+
+  void _push(Map<String, dynamic> e) {
+    _events.add(e);
+    onEvent?.call();
+  }
+
+  void _status(String id, Map<String, dynamic> s) => _push({'account': id, 'kind': {'source': 'Status', ...s}});
+  void _magnup(String id, Map<String, dynamic> m) => _push({'account': id, 'kind': {'source': 'Magnup', ...m}});
+  void _notice(String id, String buffer, String text) => _push({'account': id, 'kind': {'source': 'Notice', 'buffer': buffer, 'text': text, 'error': true}});
 
   _Account? _acc(Object? id) => _accounts.where((a) => a.id == id).firstOrNull;
 

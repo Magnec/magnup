@@ -73,6 +73,10 @@ class NativeCore {
   /// the core's connections and queued events belong to the one before.
   bool wasRunning = false;
 
+  /// Web only (native_web.dart): called when an event is queued. The Rust core's events
+  /// are polled.
+  void Function()? onEvent;
+
   /// Runs one command and returns the decoded reply.
   Map<String, dynamic> call(Map<String, dynamic> command) {
     final req = jsonEncode(command).toNativeUtf8();

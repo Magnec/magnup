@@ -17,6 +17,9 @@ const bool isMobileWeb = false;
 /// ("motion"). The desktop app does the same with encoder settings.
 void setContentHint(Object track, String hint) {}
 bool get isLinux => Platform.isLinux;
+
+/// The operating system and its version, for call diagnostics (4.2.3).
+String get osDescription => '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
 bool get isAndroid => Platform.isAndroid;
 /// The Windows app (Microsoft Store package, karar 0058).
 bool get isWindows => Platform.isWindows;

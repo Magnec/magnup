@@ -29,6 +29,7 @@ pub mod totp;
 pub mod util;
 pub mod turn;
 pub mod voice;
+pub(crate) mod voice_diag;
 pub mod games;
 pub mod webapp;
 pub mod webpush;

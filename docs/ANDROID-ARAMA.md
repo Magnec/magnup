@@ -1,6 +1,9 @@
 # Android'de gelen arama: her durumda çalması ve yanıtlanması (4.2.1, 4.2.2)
 
 > 4.2.2 bölümü en üstte; 4.2.1'in incelemesi aşağıda olduğu gibi duruyor.
+>
+> 4.2.3: Telecom Android 13+ telefonlarda hiç devreye girmiyordu (yalnız eski `android.software.connectionservice`
+> özelliğine bakılıyordu); düzeltildi ve emülatörde sınandı: [SES-SORUNU-4-2-3.md](SES-SORUNU-4-2-3.md).
 
 ## 4.2.2: tek yönlü ses, kilitli telefon, susmayan zil, Android'in arama sistemi
 

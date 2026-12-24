@@ -592,7 +592,7 @@ class GameAlert {
 }
 
 class AppNotification {
-  AppNotification({required this.accountId, required this.buffer, required this.title, required this.body})
+  AppNotification({required this.accountId, required this.buffer, required this.title, required this.body, this.msgid})
       : time = DateTime.now(),
         id = _next++;
   static int _next = 1;
@@ -601,6 +601,9 @@ class AppNotification {
   final String buffer;
   final String title;
   final String body;
+
+  /// The message a click scrolls to (Magnup), if any.
+  final String? msgid;
   final DateTime time;
   bool read = false;
 }

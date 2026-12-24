@@ -177,6 +177,30 @@ void main() {
         }
         expect(find.byIcon(Icons.mic_rounded).hitTestable(), findsOneWidget);
         expect(find.byIcon(Icons.videocam_off_rounded).hitTestable(), findsOneWidget);
+        // 4.2.3: "Connection diagnostics" in the "more" menu on every size; the sheet opens,
+        // fits and closes.
+        _usable(tester, size, 'call-more');
+        await tester.tap(find.byKey(const ValueKey('call-more')));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        // A long menu on a small phone scrolls.
+        await tester.ensureVisible(find.byIcon(Icons.troubleshoot_rounded).last);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.byIcon(Icons.troubleshoot_rounded).last);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        expect(tester.takeException(), isNull);
+        _usable(tester, size, 'call-diag-copy');
+        expect(find.byKey(const ValueKey('call-diag-report')), findsOneWidget);
+        expect(sent, contains('voice.diag'));
+        _usable(tester, size, 'call-diag-close');
+        await tester.tap(find.byKey(const ValueKey('call-diag-close')));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.byKey(const ValueKey('call-diag-copy')), findsNothing);
         await tester.tap(find.byKey(const ValueKey('call-hangup')));
         await tester.pump(const Duration(milliseconds: 50));
         expect(sent, contains('call.end'));

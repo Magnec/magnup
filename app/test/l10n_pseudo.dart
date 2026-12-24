@@ -136,6 +136,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get passkeyUnsupported => _x(super.passkeyUnsupported);
   @override
+  String get passkeyBusy => _x(super.passkeyBusy);
+  @override
   String get licenseChessPieces => _x(super.licenseChessPieces);
   @override
   String get startupFailed => _x(super.startupFailed);
@@ -3184,6 +3186,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get pkAndroid => _x(super.pkAndroid);
   @override
+  String get pkWindows => _x(super.pkWindows);
+  @override
   String get pkAdd => _x(super.pkAdd);
   @override
   String get pkAddHelp => _x(super.pkAddHelp);
@@ -5464,6 +5468,28 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get callBlocked => _x(super.callBlocked);
   @override
+  String voicePeerQualityGood(Object? user) => _x(super.voicePeerQualityGood(user));
+  @override
+  String voicePeerQualityFair(Object? user) => _x(super.voicePeerQualityFair(user));
+  @override
+  String voicePeerQualityPoor(Object? user) => _x(super.voicePeerQualityPoor(user));
+  @override
+  String callNoPush(Object? user) => _x(super.callNoPush(user));
+  @override
+  String get setCallsCannotRing => _x(super.setCallsCannotRing);
+  @override
+  String get setCallsNotifOff => _x(super.setCallsNotifOff);
+  @override
+  String get setCallsChannelOff => _x(super.setCallsChannelOff);
+  @override
+  String setCallPushOff(Object? server) => _x(super.setCallPushOff(server));
+  @override
+  String get setCallPushNoFcm => _x(super.setCallPushNoFcm);
+  @override
+  String get setCallPushNoGateway => _x(super.setCallPushNoGateway);
+  @override
+  String get setCallPushUnreachable => _x(super.setCallPushUnreachable);
+  @override
   String callNotTaking(Object? user) => _x(super.callNotTaking(user));
   @override
   String callInAnother(Object? user) => _x(super.callInAnother(user));
@@ -5536,6 +5562,52 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get voiceReconnecting => _x(super.voiceReconnecting);
   @override
+  String get voiceOnHold => _x(super.voiceOnHold);
+  @override
+  String get voiceResume => _x(super.voiceResume);
+  @override
+  String get voiceMicNoSend => _x(super.voiceMicNoSend);
+  @override
+  String get voiceMicSilent => _x(super.voiceMicSilent);
+  @override
+  String get voiceLinkDtls => _x(super.voiceLinkDtls);
+  @override
+  String get voiceLinkDirection => _x(super.voiceLinkDirection);
+  @override
+  String get voiceLinkServer => _x(super.voiceLinkServer);
+  @override
+  String get voiceLinkIncoming => _x(super.voiceLinkIncoming);
+  @override
+  String get voiceDiagButton => _x(super.voiceDiagButton);
+  @override
+  String get voiceDiagTitle => _x(super.voiceDiagTitle);
+  @override
+  String get voiceDiagCopy => _x(super.voiceDiagCopy);
+  @override
+  String get voiceDiagCopied => _x(super.voiceDiagCopied);
+  @override
+  String get voiceDiagHint => _x(super.voiceDiagHint);
+  @override
+  String voiceDiagServerGot(Object? audio, Object? video) => _x(super.voiceDiagServerGot(audio, video));
+  @override
+  String voiceDiagServerSent(Object? audio, Object? video) => _x(super.voiceDiagServerSent(audio, video));
+  @override
+  String get voiceDiagServerNoPeer => _x(super.voiceDiagServerNoPeer);
+  @override
+  String get voiceDiagServerOld => _x(super.voiceDiagServerOld);
+  @override
+  String get voiceDiagServerAsking => _x(super.voiceDiagServerAsking);
+  @override
+  String get voiceDiagNoProblem => _x(super.voiceDiagNoProblem);
+  @override
+  String get setNoWakeTitle => _x(super.setNoWakeTitle);
+  @override
+  String get setNoWakeSub => _x(super.setNoWakeSub);
+  @override
+  String get setBatteryTitle => _x(super.setBatteryTitle);
+  @override
+  String get setBatterySub => _x(super.setBatterySub);
+  @override
   String get voiceRinging => _x(super.voiceRinging);
   @override
   String get voiceConnected => _x(super.voiceConnected);
@@ -5557,6 +5629,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get voiceStartGame => _x(super.voiceStartGame);
   @override
   String get voiceEndCall => _x(super.voiceEndCall);
+  @override
+  String get voiceMore => _x(super.voiceMore);
   @override
   String get voiceLeave => _x(super.voiceLeave);
   @override
@@ -5663,6 +5737,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get callAnswer => _x(super.callAnswer);
   @override
   String get callCancel => _x(super.callCancel);
+  @override
+  String get callAnswerFailed => _x(super.callAnswerFailed);
   @override
   String voiceUserVolume(Object? percent) => _x(super.voiceUserVolume(percent));
   @override
@@ -5919,4 +5995,70 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get a11yPlay => _x(super.a11yPlay);
   @override
   String get a11yPause => _x(super.a11yPause);
+  @override
+  String get e2eeChLocked => _x(super.e2eeChLocked);
+  @override
+  String get e2eeChWaiting => _x(super.e2eeChWaiting);
+  @override
+  String get e2eeChBeforeJoined => _x(super.e2eeChBeforeJoined);
+  @override
+  String get e2eeChNotReady => _x(super.e2eeChNotReady);
+  @override
+  String get e2eeChCantSend => _x(super.e2eeChCantSend);
+  @override
+  String get e2eeChTurnOn => _x(super.e2eeChTurnOn);
+  @override
+  String e2eeChTurnOnTitle(Object? name) => _x(super.e2eeChTurnOnTitle(name));
+  @override
+  String get e2eeChTurnOnBody => _x(super.e2eeChTurnOnBody);
+  @override
+  String get e2eeChTurnOnConfirm => _x(super.e2eeChTurnOnConfirm);
+  @override
+  String e2eeChTurnedOn(Object? name) => _x(super.e2eeChTurnedOn(name));
+  @override
+  String get e2eeChOn => _x(super.e2eeChOn);
+  @override
+  String get e2eeChInfo => _x(super.e2eeChInfo);
+  @override
+  String e2eeChSince(Object? name, Object? date) => _x(super.e2eeChSince(name, date));
+  @override
+  String e2eeChUnreadable(Object? names) => _x(super.e2eeChUnreadable(names));
+  @override
+  String get e2eeChAllCanRead => _x(super.e2eeChAllCanRead);
+  @override
+  String get e2eeChMembers => _x(super.e2eeChMembers);
+  @override
+  String get e2eeChMemberVerified => _x(super.e2eeChMemberVerified);
+  @override
+  String get repShareText => _x(super.repShareText);
+  @override
+  String get e2eeChServerDowngrade => _x(super.e2eeChServerDowngrade);
+  @override
+  String get e2eeChPlainMark => _x(super.e2eeChPlainMark);
+  @override
+  String get setTelecom => _x(super.setTelecom);
+  @override
+  String get setTelecomSub => _x(super.setTelecomSub);
+  @override
+  String webCallTabTitle(Object? user) => _x(super.webCallTabTitle(user));
+  @override
+  String get webNotifBanner => _x(super.webNotifBanner);
+  @override
+  String get webNotifTurnOn => _x(super.webNotifTurnOn);
+  @override
+  String get webNotifNotNow => _x(super.webNotifNotNow);
+  @override
+  String get setWebNotifTitle => _x(super.setWebNotifTitle);
+  @override
+  String get setWebNotifOn => _x(super.setWebNotifOn);
+  @override
+  String get setWebNotifDefault => _x(super.setWebNotifDefault);
+  @override
+  String get setWebNotifDenied => _x(super.setWebNotifDenied);
+  @override
+  String get setWebNotifUnsupported => _x(super.setWebNotifUnsupported);
+  @override
+  String get setWebPush => _x(super.setWebPush);
+  @override
+  String get setWebPushSub => _x(super.setWebPushSub);
 }

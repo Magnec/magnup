@@ -1927,3 +1927,63 @@ async fn android_shaped_senders_are_heard() {
         }
     }
 }
+
+/// 4.2.3 (PROTOCOL §10.6): `voice.diag` tells a participant what the server received from
+/// them and forwarded to them; the others appear as counts only (no addresses), and only
+/// the connection in the room may ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn voice_diag_counts_and_keeps_others_private() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, token_a) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    let (mut c, _) = login_token(&s, "cem").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    c.ok("channel.join", json!({"name": "#oda"})).await;
+    // Not in the room yet.
+    assert_eq!(a.code("voice.diag", json!({"room": "#oda"})).await, "bad_request");
+    a.ok("voice.join", json!({"room": "#oda"})).await;
+    // In the room, no peer connection yet.
+    let r = a.ok("voice.diag", json!({"room": "#oda"})).await;
+    assert_eq!(r["peer"], false);
+    assert!(r["server_version"].as_str().is_some_and(|v| !v.is_empty()));
+    let (ra, offer_a) = spawn_rtc();
+    let ans = a.ok("voice.offer", json!({"room": "#oda", "sdp": offer_a})).await;
+    ra.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    let (rb, offer_b) = spawn_rtc();
+    let ans = b.ok("voice.offer", json!({"room": "#oda", "sdp": offer_b})).await;
+    rb.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    {
+        let (ga, gb) = (ra.received.clone(), rb.received.clone());
+        let mut pairs = [(&mut a, &ra, "#oda"), (&mut b, &rb, "#oda")];
+        relay_until(&mut pairs, || ga.load(Ordering::SeqCst) > 20 && gb.load(Ordering::SeqCst) > 20).await;
+    }
+    let r = a.ok("voice.diag", json!({"room": "#oda"})).await;
+    assert_eq!(r["peer"], true, "{r}");
+    let you = &r["you"];
+    assert_eq!(you["dtls"], true, "{you}");
+    assert!(you["packets"]["rtp"].as_u64().unwrap() > 20, "{you}");
+    assert!(you["packets"]["stun"].as_u64().unwrap() > 0);
+    assert!(you["audio"]["frames"].as_u64().unwrap() > 20, "{you}");
+    assert!(you["to_you"]["audio"].as_u64().unwrap() > 20, "Burak's audio forwarded to Ayşe: {you}");
+    assert!(you["to_others"].as_array().unwrap().iter().any(|t| t["user"] == "burak" && t["audio"].as_u64().unwrap() > 20), "{you}");
+    assert_eq!(you["candidate"]["protocol"], "udp");
+    assert!(you["candidate"]["address"].as_str().unwrap().starts_with("127.0.0.x:"), "masked: {you}");
+    assert!(!you["rtp_streams"].as_array().unwrap().is_empty());
+    assert!(you["codecs"].as_str().unwrap().contains("opus"), "{you}");
+    assert_eq!(you["lines_in"][0]["label"], "audio");
+    let others = r["others"].as_array().unwrap();
+    assert_eq!(others.len(), 1);
+    let o = &others[0];
+    assert_eq!(o["user"], "burak");
+    assert!(o["audio_frames"].as_u64().unwrap() > 20);
+    assert!(o["to_you"]["audio"].as_u64().unwrap() > 20);
+    assert!(o.get("candidate").is_none() && o.get("rtp_streams").is_none() && !o.to_string().contains("127.0.0"), "no details of others: {o}");
+    // A channel member outside the room, and another connection of a participant, may not ask.
+    assert_eq!(c.code("voice.diag", json!({"room": "#oda"})).await, "bad_request");
+    let mut a2 = resume(&s, &token_a).await;
+    assert_eq!(a2.code("voice.diag", json!({"room": "#oda"})).await, "bad_request");
+    // Nor about another room.
+    assert_eq!(a.code("voice.diag", json!({"room": "#baska"})).await, "bad_request");
+}

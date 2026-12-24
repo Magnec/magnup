@@ -230,7 +230,8 @@ extension MagnupOps on AppState {
     final looking = t != null && t.rootId == line.thread && appActive;
     if ((mine || line.highlight) && !looking) {
       final b = s.find(buffer);
-      _notify(s, buffer, l10n.notifThreadReply(line.from, b != null && b.isChannel ? ' · ${b.name}' : ''), line.text);
+      // A click opens the conversation at the thread's first message.
+      _notify(s, buffer, l10n.notifThreadReply(line.from, b != null && b.isChannel ? ' · ${b.name}' : ''), line.text, msgid: line.thread, kind: NotifKind.thread);
       if (soundEnabled && !dnd) _sound.play('mention');
     }
   }
@@ -239,19 +240,37 @@ extension MagnupOps on AppState {
 
   void _startRing() {
     _ringTimer?.cancel();
-    if (soundEnabled && !dnd) _sound.play('ring');
+    final sound = soundEnabled && !dnd;
+    // The browser: a looping sound of the page (a background tab's timers are slowed down
+    // to once a minute, a loop is not), the title and the tab's icon flash.
+    final web = plat.isWeb && debugNoticeSink == null;
+    final c = call;
+    if (plat.isWeb) _notices.ringStart(l10n.webCallTabTitle(c?.peer ?? ''), sound: sound);
+    if (sound && !web) _sound.play('ring');
     _ringTimer = Timer.periodic(const Duration(milliseconds: 2600), (_) {
       if (call?.state != 'ringing' || !(call?.incoming ?? false)) {
         _stopRing();
         return;
       }
-      if (soundEnabled && !dnd) _sound.play('ring');
+      if (soundEnabled && !dnd && !web) _sound.play('ring');
     });
   }
 
   void _stopRing() {
+    final ringing = _ringTimer != null;
     _ringTimer?.cancel();
     _ringTimer = null;
+    if (plat.isWeb && ringing) _notices.ringStop();
+    _closeCallNotice();
+  }
+
+  /// The ringing call's system notification (desktop, web) goes when the call stops
+  /// ringing: answered here or elsewhere, declined, cancelled, missed.
+  void _closeCallNotice() {
+    final tag = _callNoticeTag;
+    if (tag == null) return;
+    _callNoticeTag = null;
+    unawaited(_notices.closeNotice(tag));
   }
 
   /// Takes a call off the line without telling its server (it is over there already).
@@ -364,11 +383,26 @@ extension MagnupOps on AppState {
         unawaited(winShell.flash(true));
       }
     }
-    // The ringing card is on screen; a desktop notification only when the window is hidden.
-    if (notificationsEnabled && !appActive && !isPhone) {
-      _notifier.show(title: l10n.callIncomingTitle(from), body: video ? l10n.callKindVideo : l10n.callKindVoice, payload: '${s.info.id}\n$from');
-    }
+    // The ringing card is on screen; a system notification (with Answer / Decline) only
+    // when the window is hidden or in the back. Android has its own call notification.
+    if (!isPhone) _showCallNotice(s, c);
     changed();
+  }
+
+  void _showCallNotice(AccountSession s, CallInfo c) {
+    if (!NotificationRouter.shouldShow(notificationsEnabled: notificationsEnabled, appActive: appActive, dnd: dnd, kind: NotifKind.call)) return;
+    final n = AppState._router.call(
+      account: s.info.id,
+      id: c.id,
+      peer: c.peer,
+      title: l10n.callIncomingTitle(c.peer),
+      body: '${c.video ? l10n.callKindVideo : l10n.callKindVoice} · ${s.title}',
+      video: c.video,
+      answerLabel: l10n.callAnswer,
+      declineLabel: l10n.commonDecline,
+    );
+    _callNoticeTag = n.tag;
+    unawaited(_notices.showNotice(n));
   }
 
   /// `account`'s incoming call notification and the lock-screen permission are not needed
@@ -407,6 +441,7 @@ extension MagnupOps on AppState {
           _watchRinging(made);
         }
       case 'active':
+        if ((c == null || c.id != id) && _callStarting && id != null) _earlyActive.add((s.info.id, id));
         if (c == null || c.id != id) break;
         c.seen = DateTime.now();
         if (c.elsewhere) {
@@ -529,6 +564,8 @@ extension MagnupOps on AppState {
       incoming: false,
       room: r.r['room'] as String,
     );
+    if (_earlyActive.remove((accountId, c.id))) c.state = 'active';
+    _earlyActive.clear();
     call = c;
     _watchRinging(c);
     // 4.2: the other person's app is closed and their server cannot wake their phone (its

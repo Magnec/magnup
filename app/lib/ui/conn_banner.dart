@@ -99,3 +99,51 @@ class _ConnBannerState extends State<ConnBanner> {
     );
   }
 }
+
+/// Web (4.2.3, docs/BILDIRIMLER-4-2-3.md): asks once, in the app's own words, whether the
+/// browser may show notifications, so calls and messages are not missed in another tab.
+/// The browser's own question comes only from the "Turn on" click (never at page load).
+class WebNotifBanner extends StatelessWidget {
+  const WebNotifBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (!app.showWebNotifPrompt) return const SizedBox.shrink();
+    final color = MagnupColors.accent;
+    final buttons = [
+      TextButton(key: const Key('webNotifLater'), onPressed: app.dismissWebNotifPrompt, child: Text(l10n.webNotifNotNow)),
+      FilledButton.tonal(
+        key: const Key('webNotifOn'),
+        onPressed: () async {
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          final p = await app.enableWebNotifications();
+          if (p == 'denied') messenger?.showSnackBar(SnackBar(content: Text(l10n.setWebNotifDenied)));
+        },
+        child: Text(l10n.webNotifTurnOn),
+      ),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 8, 6),
+      color: color.withValues(alpha: 0.12),
+      child: LayoutBuilder(builder: (context, c) {
+        final narrow = c.maxWidth < 380 + 180 * MediaQuery.textScalerOf(context).scale(1);
+        final text = Text(l10n.webNotifBanner, style: TextStyle(fontSize: 13, color: MagnupColors.text));
+        return Row(crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+          Padding(padding: EdgeInsets.only(top: narrow ? 2 : 0), child: Icon(Icons.notifications_active_outlined, size: 16, color: color)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: narrow
+                ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    text,
+                    Align(alignment: AlignmentDirectional.centerEnd, child: Wrap(alignment: WrapAlignment.end, spacing: 4, children: buttons)),
+                  ])
+                : text,
+          ),
+          if (!narrow) ...buttons,
+        ]);
+      }),
+    );
+  }
+}

@@ -1,7 +1,10 @@
 // Voice rooms: the room in the channel list with who is in it, the bar that shows
 // while you are connected, and the panel at the top of a voice room's window.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../core/app_state.dart';
@@ -178,8 +181,8 @@ class VoiceBar extends StatelessWidget {
               v.active
                   ? (v.held
                       ? l10n.voiceOnHold
-                      : v.micProblem.isNotEmpty
-                          ? (v.micProblem == 'silent' ? l10n.voiceMicSilent : l10n.voiceMicNoSend)
+                      : v.callProblem.isNotEmpty
+                          ? callProblemText(v.callProblem)
                           : (v.inCall ? l10n.voiceCallWith(v.callPeer ?? '', server) : '${v.room} · $server'))
                   : (v.error ?? ''),
               maxLines: 2,
@@ -317,7 +320,16 @@ Future<void> showVoiceQuality(BuildContext context) {
                   ),
               ]),
             ),
-            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonClose))],
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  unawaited(showVoiceDiagnostics(context));
+                },
+                child: Text(l10n.voiceDiagButton),
+              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonClose)),
+            ],
           );
         },
       );
@@ -520,6 +532,163 @@ Widget _stageBoxIn(BuildContext context, List<Map<String, dynamic>> parts, Widge
   );
 }
 
+/// 4.2.3: the call screen's words for [VoiceController.callProblem].
+String callProblemText(String problem) => switch (problem) {
+      'dtls' => l10n.voiceLinkDtls,
+      'direction' => l10n.voiceLinkDirection,
+      'server' => l10n.voiceLinkServer,
+      'incoming' => l10n.voiceLinkIncoming,
+      'silent' => l10n.voiceMicSilent,
+      _ => l10n.voiceMicNoSend,
+    };
+
+/// 4.2.3: the connection diagnostics (docs/SES-SORUNU-4-2-3.md "Tanılama"): what the call's
+/// statistics, the server and the app say, refreshed every second, and a button that copies
+/// it all as plain text.
+Future<void> showVoiceDiagnostics(BuildContext context) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _DiagnosticsSheet(),
+    );
+
+class _DiagnosticsSheet extends StatefulWidget {
+  const _DiagnosticsSheet();
+
+  @override
+  State<_DiagnosticsSheet> createState() => _DiagnosticsSheetState();
+}
+
+class _DiagnosticsSheetState extends State<_DiagnosticsSheet> {
+  VoiceDiagnostics? _d;
+  Timer? _timer, _copiedTimer;
+  bool _busy = false, _copied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (_busy || !mounted) return;
+    _busy = true;
+    try {
+      final d = await AppScope.of(context).voice.diagnostics();
+      if (mounted) setState(() => _d = d);
+    } catch (_) {
+      // Diagnostics are best effort; the next second tries again.
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _copy() async {
+    final d = _d;
+    if (d == null) return;
+    await Clipboard.setData(ClipboardData(text: d.text));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    _copiedTimer?.cancel();
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _d;
+    final small = TextStyle(fontSize: 12.5, color: MagnupColors.muted);
+    final server = d?.server;
+    final serverLines = <String>[
+      if (d?.serverSupported == false)
+        l10n.voiceDiagServerOld
+      else if (server == null)
+        l10n.voiceDiagServerAsking
+      else if (!server.peer)
+        l10n.voiceDiagServerNoPeer
+      else ...[
+        l10n.voiceDiagServerGot(server.audioFromYou, server.videoFromYou),
+        l10n.voiceDiagServerSent(server.audioToYou, server.videoToYou),
+      ],
+    ];
+    final problem = d?.problem ?? '';
+    final height = MediaQuery.sizeOf(context).height * 0.88;
+    return SizedBox(
+      height: height,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(Icons.troubleshoot_rounded, size: 20, color: MagnupColors.text),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(l10n.voiceDiagTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: MagnupColors.text)),
+            ),
+            IconButton(key: const ValueKey('call-diag-close'), tooltip: l10n.commonClose, icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+          ]),
+          // Large text on a small phone: the summary scrolls, the report keeps its room.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height * 0.36),
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(l10n.voiceDiagHint, style: small),
+                const SizedBox(height: 10),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(problem.isEmpty ? Icons.check_circle_outline : Icons.warning_amber_rounded, size: 18, color: problem.isEmpty ? MagnupColors.online : MagnupColors.warning),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(problem.isEmpty ? l10n.voiceDiagNoProblem : callProblemText(problem), style: TextStyle(fontSize: 13, color: MagnupColors.text, fontWeight: FontWeight.w600))),
+                ]),
+                const SizedBox(height: 6),
+                for (final l in serverLines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.dns_outlined, size: 16, color: MagnupColors.muted),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(l, style: TextStyle(fontSize: 12.5, color: MagnupColors.text))),
+                    ]),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(color: MagnupColors.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: MagnupColors.border)),
+              child: d == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : Scrollbar(
+                      child: SingleChildScrollView(
+                        key: const ValueKey('call-diag-report'),
+                        padding: const EdgeInsets.all(10),
+                        child: SelectableText(d.text, style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11, height: 1.35, color: MagnupColors.text)),
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            key: const ValueKey('call-diag-copy'),
+            onPressed: d == null ? null : _copy,
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+            icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded, size: 18),
+            label: Text(_copied ? l10n.voiceDiagCopied : l10n.voiceDiagCopy),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// "Reconnecting…" over the call while its connection is repaired (karar 0053 §B.2).
 class ReconnectingChip extends StatelessWidget {
   const ReconnectingChip({super.key});
@@ -527,9 +696,10 @@ class ReconnectingChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = AppScope.of(context).voice;
-    // 4.2.2: on hold for a phone call, or our microphone does not reach the others.
-    if (!v.reconnecting && (v.held || v.micProblem.isNotEmpty)) {
-      final text = v.held ? '${l10n.voiceOnHold} · ${l10n.voiceResume}' : (v.micProblem == 'silent' ? l10n.voiceMicSilent : l10n.voiceMicNoSend);
+    // 4.2.2: on hold for a phone call, or our microphone does not reach the others; 4.2.3:
+    // or the sound's path is broken (LinkHealth), with a way to the diagnostics.
+    if (!v.reconnecting && (v.held || v.callProblem.isNotEmpty)) {
+      final text = v.held ? '${l10n.voiceOnHold} · ${l10n.voiceResume}' : callProblemText(v.callProblem);
       final chip = Container(
         constraints: const BoxConstraints(maxWidth: 420),
         margin: const EdgeInsets.symmetric(horizontal: 12),
@@ -539,6 +709,15 @@ class ReconnectingChip extends StatelessWidget {
           Icon(v.held ? Icons.pause_circle_outline : Icons.mic_off_rounded, size: 16, color: MagnupColors.warning),
           const SizedBox(width: 8),
           Flexible(child: Text(text, style: const TextStyle(fontSize: 12.5, color: Colors.white, fontWeight: FontWeight.w600))),
+          if (!v.held) ...[
+            const SizedBox(width: 4),
+            TextButton(
+              key: const ValueKey('call-diag-chip'),
+              style: TextButton.styleFrom(foregroundColor: MagnupColors.warning, minimumSize: const Size(48, 40), padding: const EdgeInsets.symmetric(horizontal: 8)),
+              onPressed: () => showVoiceDiagnostics(context),
+              child: Text(l10n.voiceDiagButton),
+            ),
+          ],
         ]),
       );
       if (!v.held) return chip;
@@ -758,7 +937,18 @@ class _RoomControls extends StatelessWidget {
         onTap: call ? app.hangUp : v.leave,
       ),
     ];
-    if (!phone) return Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: buttons);
+    // 4.2.3: items that live only in the "more" (⋯) menu, on every screen size.
+    final menuOnly = [
+      _RoundButton(icon: Icons.troubleshoot_rounded, tooltip: l10n.voiceDiagTitle, secondary: true, onTap: () => showVoiceDiagnostics(context)),
+    ];
+    if (!phone) {
+      // Before the gap in front of hang up.
+      return Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+        ...buttons.take(buttons.length - 2),
+        _MoreButton(items: menuOnly),
+        ...buttons.skip(buttons.length - 2),
+      ]);
+    }
     // 4.2.1: on a narrow phone all of them did not fit in one row and the last ones, hang
     // up included, were cut off. What does not fit goes into a "more" menu; hang up stays.
     return LayoutBuilder(builder: (context, box) {
@@ -766,10 +956,11 @@ class _RoomControls extends StatelessWidget {
       Widget row(List<Widget> l) => width(l) <= box.maxWidth
           ? Row(mainAxisSize: MainAxisSize.max, mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: l)
           : FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: l));
-      if (!box.maxWidth.isFinite || width(buttons) <= box.maxWidth) return row(buttons);
+      final all = [...buttons]..insert(buttons.length - 1, _MoreButton(items: menuOnly));
+      if (!box.maxWidth.isFinite || width(all) <= box.maxWidth) return row(all);
       final extra = buttons.whereType<_RoundButton>().where((b) => b.secondary).toList();
       final shown = buttons.where((b) => !(b is _RoundButton && b.secondary)).toList();
-      if (extra.isNotEmpty) shown.insert(shown.length - 1, _MoreButton(items: extra));
+      shown.insert(shown.length - 1, _MoreButton(items: [...extra, ...menuOnly]));
       return row(shown);
     });
   }
