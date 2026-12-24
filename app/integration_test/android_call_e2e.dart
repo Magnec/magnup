@@ -28,7 +28,10 @@ final _http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
 Future<dynamic> _send(String method, String path, [Object? body]) async {
   final req = await _http.openUrl(method, Uri.parse('$_ctrl$path'));
   req.headers.contentType = ContentType.json;
-  if (body != null) req.write(jsonEncode(body));
+  // With a length, not chunked: the host's small HTTP server reads by Content-Length.
+  final bytes = body == null ? const <int>[] : utf8.encode(jsonEncode(body));
+  req.contentLength = bytes.length;
+  req.add(bytes);
   final res = await req.close();
   final text = await res.transform(utf8.decoder).join();
   return text.isEmpty ? null : jsonDecode(text);
