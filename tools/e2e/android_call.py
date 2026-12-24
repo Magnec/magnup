@@ -150,10 +150,14 @@ def grow(rows, get):
     return vals[-1] - vals[0]
 
 
-def check_case(app_samples, chrome_rows, droid, web):
-    """The verdict of one case: (passed, details)."""
+def check_case(app_samples, chrome_rows, droid, web, last=None):
+    """The verdict of one case: (passed, details). `last`: judge only the last seconds
+    (after something was done to the call)."""
     d = {}
     s = app_samples[2:] if len(app_samples) > 4 else app_samples  # the first seconds settle
+    if last:
+        s = app_samples[-last:]
+        chrome_rows = chrome_rows[-last:]
 
     def mic(r):
         outs = r.get("out") or {}
@@ -209,7 +213,7 @@ def main():
     ap.add_argument("--apk", required=True)
     ap.add_argument("--magnupd", default=None)
     ap.add_argument("--chrome", default="/usr/bin/google-chrome")
-    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain,inbg:telecom,inbg:plain")
+    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain,inbg:telecom,inbg:plain,in:plain:kill,out:telecom:kill")
     ap.add_argument("--secs", type=int, default=15)
     ap.add_argument("--ctrl-port", type=int, default=8799)
     ap.add_argument("--out", default=None)
@@ -229,6 +233,10 @@ def main():
     server = e2e.Server(magnupd, None, work, extra_env={"E2E_RUST_LOG": "info"}, public_ip=ip)
     port = server.http
     ctrl = Ctrl(args.ctrl_port)
+    # Root (emulator images with Google APIs allow it): needed to kill the audio server.
+    adb("root", check=False)
+    time.sleep(3)
+    adb("wait-for-device", check=False, timeout=60)
     feats = adb("shell", "pm", "list", "features", check=False)
     print("    telecom feature:", "android.software.connectionservice" in feats, "android.software.telecom" in feats, flush=True)
     if not args.no_install:
@@ -242,7 +250,8 @@ def main():
     results = {}
     try:
         for n, case in enumerate(args.cases.split(","), 1):
-            direction, mode = case.split(":")
+            direction, mode, *extra = case.split(":")
+            kill = "kill" in extra
             droid, web = f"droid{n}", f"web{n}"
             toks = server.accounts([droid, web])
             print(f"==> case {case}: {droid} (phone) <-> {web} (Chrome)", flush=True)
@@ -253,7 +262,7 @@ def main():
                 "peer": web,
                 "direction": direction,
                 "telecom": mode == "telecom",
-                "secs": args.secs,
+                "secs": args.secs + (15 if kill else 0),
             })
             adb("shell", "am", "force-stop", PKG)
             adb("shell", "pm", "clear", PKG)
@@ -286,12 +295,22 @@ def main():
                     c.ok("call.accept", {"id": ev["id"]})
                     c.join(ev["room"])
                 c.take_stats()
+                if kill:
+                    # The phone's audio server dies and comes back (what a route or mode
+                    # change does to a low-latency stream on some phones): every AudioTrack
+                    # and AudioRecord of the app is dead. The call must recover by itself.
+                    end = time.time() + 120
+                    while not any("voice connected" in x for x in ctrl.logs) and time.time() < end:
+                        time.sleep(0.5)
+                    time.sleep(5)
+                    print("    killing audioserver", flush=True)
+                    print("    " + adb("shell", "pidof audioserver; kill $(pidof audioserver); sleep 1; pidof audioserver", check=False).strip(), flush=True)
                 if not ctrl.done.wait(args.secs + 120):
                     raise RuntimeError("the app reported no result")
                 rows = c.take_stats()
                 if ctrl.result.get("error"):
                     raise RuntimeError("app: " + ctrl.result["error"])
-                ok, res = check_case(ctrl.result.get("samples") or [], rows, droid, web)
+                ok, res = check_case(ctrl.result.get("samples") or [], rows, droid, web, last=10 if kill else None)
                 res["ok"] = ok
                 (out / f"{case.replace(':', '-')}-chrome.json").write_text(json.dumps(rows, indent=1))
             except Exception as e:  # noqa: BLE001
