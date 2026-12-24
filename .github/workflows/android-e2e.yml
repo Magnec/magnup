@@ -91,16 +91,20 @@ jobs:
 
       - name: Sound for the emulator (a tone as its microphone)
         run: |
-          pulseaudio --start --exit-idle-time=-1
+          pulseaudio -D --exit-idle-time=-1 --disallow-exit
+          sleep 2
+          pactl load-module module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1
           pactl load-module module-null-sink sink_name=speaker
           pactl load-module module-sine-source source_name=tone frequency=440
           pactl set-default-sink speaker
           pactl set-default-source tone
+          pactl info
 
       - name: Calls on the emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           QEMU_AUDIO_DRV: pa
+          PULSE_SERVER: unix:/tmp/pulse.sock
         with:
           api-level: 34
           arch: x86_64

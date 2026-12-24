@@ -173,6 +173,12 @@ class AppState extends ChangeNotifier {
   /// A `call.start` is on its way (a second tap does nothing), and the end of the call
   /// hung up last (a new call waits for it).
   bool _callStarting = false;
+
+  /// Calls that went `active` while their own `call.start` reply was still on its way
+  /// (4.2.3): the reply and the event come in one batch, the event is read first, and a
+  /// callee who answers at once (a headset, an auto-answering device) left the caller on
+  /// "calling…" for ever while the other side talked to nobody.
+  final Set<(String, int)> _earlyActive = {};
   Future<void> _callEnding = Future<void>.value();
 
   /// How long a ringing call waits after `ready` for its server to repeat it (4.0 servers

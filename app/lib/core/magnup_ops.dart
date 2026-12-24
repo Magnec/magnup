@@ -407,6 +407,7 @@ extension MagnupOps on AppState {
           _watchRinging(made);
         }
       case 'active':
+        if ((c == null || c.id != id) && _callStarting && id != null) _earlyActive.add((s.info.id, id));
         if (c == null || c.id != id) break;
         c.seen = DateTime.now();
         if (c.elsewhere) {
@@ -529,6 +530,8 @@ extension MagnupOps on AppState {
       incoming: false,
       room: r.r['room'] as String,
     );
+    if (_earlyActive.remove((accountId, c.id))) c.state = 'active';
+    _earlyActive.clear();
     call = c;
     _watchRinging(c);
     // 4.2: the other person's app is closed and their server cannot wake their phone (its
