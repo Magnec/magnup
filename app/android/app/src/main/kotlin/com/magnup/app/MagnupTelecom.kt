@@ -100,7 +100,12 @@ object MagnupTelecom {
             return false
         }
         return try {
-            val feature = ctx.packageManager.hasSystemFeature("android.software.connectionservice")
+            // Android 13 replaced the old feature name with `android.software.telecom`
+            // (FEATURE_TELECOM); newer phones and the emulator declare only that one, and
+            // asking for the old one alone turned Telecom off on them (4.2.3).
+            val pm = ctx.packageManager
+            val feature = pm.hasSystemFeature("android.software.connectionservice") ||
+                (Build.VERSION.SDK_INT >= 33 && pm.hasSystemFeature(PackageManager.FEATURE_TELECOM))
             val perm = ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
             if (!feature || !perm) Log.i(TAG, "not supported on this phone (connectionservice=$feature, MANAGE_OWN_CALLS=$perm)")
             feature && perm

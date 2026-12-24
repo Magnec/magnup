@@ -205,7 +205,7 @@ def main():
     port = server.http
     ctrl = Ctrl(args.ctrl_port)
     feats = adb("shell", "pm", "list", "features", check=False)
-    print("    telecom feature:", "android.software.connectionservice" in feats, flush=True)
+    print("    telecom feature:", "android.software.connectionservice" in feats, "android.software.telecom" in feats, flush=True)
     if not args.no_install:
         print("==> installing", flush=True)
         adb("install", "-r", "-g", args.apk, timeout=300)

@@ -178,6 +178,25 @@ void main() {
       expect(g.failures, 0);
     });
 
+    test('4.2.3: a step that never finishes does not block the next ones', () async {
+      final applied = <bool>[];
+      var hang = true;
+      final g = MicGate((on) {
+        if (hang) {
+          hang = false;
+          return Completer<void>().future; // the native side never answers
+        }
+        applied.add(on);
+        return Future<void>.value();
+      }, retryDelay: const Duration(milliseconds: 5), stepTimeout: const Duration(milliseconds: 20));
+      unawaited(g.set(true));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(applied, [true], reason: 'retried after the stuck step timed out');
+      expect(g.applied, isTrue);
+      await g.set(false);
+      expect(applied, [true, false]);
+    });
+
     test('retries stop after the limit and when the wish changed', () async {
       var tries = 0;
       final g = MicGate((on) async {

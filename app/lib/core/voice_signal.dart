@@ -105,7 +105,7 @@ String layerFor(String kind, double px) =>
 /// (`replaceTrack(null)`) instead of sending silence. Push to talk and mute change this
 /// quickly, so the steps are chained and only the last wish counts; nothing is sent twice.
 class MicGate {
-  MicGate(this._apply, {this.retryDelay = const Duration(milliseconds: 400), this.retries = 3});
+  MicGate(this._apply, {this.retryDelay = const Duration(milliseconds: 400), this.retries = 3, this.stepTimeout = const Duration(seconds: 4)});
 
   /// Puts the track on the sender (true) or takes it off (false).
   final Future<void> Function(bool on) _apply;
@@ -115,6 +115,12 @@ class MicGate {
   /// sender until the next mute toggle: the other side heard nothing and nothing said so.
   final Duration retryDelay;
   final int retries;
+
+  /// 4.2.3: a step that never finishes (the native side did not answer `replaceTrack`)
+  /// counts as failed after this long. Before, every later step (unmute, MicHealth's
+  /// reattach and reopen) queued behind it for the rest of the call: the microphone stayed
+  /// off the sender and "your microphone's sound is not going out" could not be repaired.
+  final Duration stepTimeout;
 
   Future<void> _chain = Future.value();
   bool _want = false;
@@ -136,7 +142,7 @@ class MicGate {
       final want = _want;
       if (_applied == want) return;
       try {
-        await _apply(want);
+        await _apply(want).timeout(stepTimeout);
         _applied = want;
         _failed = 0;
         _retry?.cancel();

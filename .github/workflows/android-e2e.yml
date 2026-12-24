@@ -105,7 +105,7 @@ jobs:
         env:
           QEMU_AUDIO_DRV: pa
           PULSE_SERVER: unix:/tmp/pulse.sock
-          QEMU_PA_SERVER: /tmp/pulse.sock
+          QEMU_PA_SERVER: unix:/tmp/pulse.sock
           QEMU_PA_SOURCE: tone
           QEMU_PA_SINK: speaker
         with:
