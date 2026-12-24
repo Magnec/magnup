@@ -220,6 +220,7 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--public-ip", default=None, help="the server's media address (default: this host's network address)")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--phone-host", default="10.0.2.2", help="this host as the phone reaches it (emulator: 10.0.2.2; a real phone: this computer's address)")
     args = ap.parse_args()
 
     magnupd = args.magnupd
@@ -257,7 +258,7 @@ def main():
             toks = server.accounts([droid, web])
             print(f"==> case {case}: {droid} (phone) <-> {web} (Chrome)", flush=True)
             ctrl.reset({
-                "server": f"http://10.0.2.2:{port}",
+                "server": f"http://{args.phone_host}:{port}",
                 "user": droid,
                 "password": "parola123",
                 "peer": web,

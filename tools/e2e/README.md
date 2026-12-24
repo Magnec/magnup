@@ -39,6 +39,18 @@ böyle bir sonuç tekrar alınmalı. Ölçerken `nice -n -10` ile çalıştırma
 
 Yeni ve eski sunucuyu karşılaştırmak için aynı senaryolar iki `--magnupd` ile çalıştırılır.
 
+### Üretim topolojisi (`--proxy`)
+
+`--proxy`: `magnupd` resmi sunucudaki gibi `tls.mode = "proxy"` ve `https://` `public_url` ile, önünde
+TLS'i sonlandıran **Caddy** (`tls internal`); medya geri döngü değil makinenin ağ adresinde. Sayfalar
+HTTPS'ten açılır (sertifika hatası yok sayılır). `caddy` gerekir.
+
+### Android (`android_call.py`)
+
+Gerçek Android uygulaması (emülatör ya da `adb` ile bağlı telefon) Chrome'la arar ve aranır, ses iki
+yönde ölçülür. Uygulama `app/integration_test/android_call_e2e.dart` giriş noktasıyla derlenir. CI:
+`.github/workflows/android-e2e.yml`. Ayrıntılar ve durumlar: [docs/SES-SORUNU-4-2-3.md](../../docs/SES-SORUNU-4-2-3.md).
+
 ## Parçalar
 
 | Dosya | Ne yapar |
@@ -48,6 +60,7 @@ Yeni ve eski sunucuyu karşılaştırmak için aynı senaryolar iki `--magnupd` 
 | `client/p2p.js` | Karşılaştırma ölçümü: sunucusuz, iki tarayıcı arasında aynı bozuk ağda (Opus / Opus+RED) |
 | `relay.py` | Bir katılımcının medya yoluna giren UDP aktarıcı: kayıp (rastgele ya da ardışık), gecikme, titreşim, sıra bozma, bant sınırı (200 ms kuyruklu), kesinti; RTP başlıklarından yük türü başına paket sayısı/boyutu |
 | `speech.py` | Sahte mikrofon için konuşmaya benzer sinyal (hece, vurgu, duraklama): DTX ve titreşim tamponu gerçek konuşmadaki gibi çalışır |
+| `android_call.py` | Android uygulamasıyla arama: sunucu, Chrome, `adb`; uygulamanın ayarlarını verir, istatistiklerini toplar, iki yönde sesi denetler (`in`/`out`/`inbg`, `telecom`/`plain`, `kill`) |
 | `webui.py` | Gerçek Flutter web uygulaması: giriş, gelen arama kartı (telefon 390 px ve masaüstü genişliğinde ekran görüntüsü), Yanıtla düğmesine tıklama, ses gerçekten çalıyor mu (uygulamanın kendi RTCPeerConnection'ı izlenir), reddetme, arayanın vazgeçmesi |
 | `webui_notify.py` | Gerçek web uygulaması arka plan sekmesinde (sekme gizli/odaksız gösterilir): yüklemede izin sorulmaz, izin şeridi, arama bildirimi Cevapla/Reddet ile, sekmenin çalması, başlığın ve simgenin yanıp sönmesi, aramayla birlikte kalkması, mesaj bildirimi ve başlıktaki sayı, tıklamanın konuşmayı açması, Cevapla; servis çalışanına DevTools ile push verilerek Web Push bildirimleri ([docs/BILDIRIMLER-4-2-3.md](../../docs/BILDIRIMLER-4-2-3.md)) |
 

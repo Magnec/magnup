@@ -41,7 +41,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config pulseaudio python3-numpy python3-scipy
+          sudo apt-get install -y libssl-dev pkg-config python3-numpy python3-scipy
           python3 -m pip install --user --break-system-packages playwright websocket-client
 
       - uses: dtolnay/rust-toolchain@stable
@@ -89,31 +89,14 @@ jobs:
             -t integration_test/android_call_e2e.dart \
             --dart-define=E2E_CTRL=http://10.0.2.2:8799
 
-      - name: Sound for the emulator (a tone as its microphone)
-        run: |
-          pulseaudio -D --exit-idle-time=-1 --disallow-exit
-          sleep 2
-          pactl load-module module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1
-          pactl load-module module-null-sink sink_name=speaker
-          pactl load-module module-sine-source source_name=tone frequency=440
-          pactl set-default-sink speaker
-          pactl set-default-source tone
-          pactl info
-
       - name: Calls on the emulator
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          QEMU_AUDIO_DRV: pa
-          PULSE_SERVER: unix:/tmp/pulse.sock
-          QEMU_PA_SERVER: unix:/tmp/pulse.sock
-          QEMU_PA_SOURCE: tone
-          QEMU_PA_SINK: speaker
         with:
           api-level: 36
           arch: x86_64
           target: google_apis
           force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -allow-host-audio
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
           script: python3 tools/e2e/android_call.py --apk app/build/app/outputs/flutter-apk/app-debug.apk --magnupd target/debug/magnupd --out e2e-out --secs 15
 
