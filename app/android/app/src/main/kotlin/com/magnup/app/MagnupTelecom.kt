@@ -100,10 +100,10 @@ object MagnupTelecom {
             return false
         }
         return try {
-            val ok = ctx.packageManager.hasSystemFeature("android.software.connectionservice") &&
-                ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
-            if (!ok) Log.i(TAG, "not supported on this phone")
-            ok
+            val feature = ctx.packageManager.hasSystemFeature("android.software.connectionservice")
+            val perm = ctx.checkSelfPermission(android.Manifest.permission.MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
+            if (!feature || !perm) Log.i(TAG, "not supported on this phone (connectionservice=$feature, MANAGE_OWN_CALLS=$perm)")
+            feature && perm
         } catch (_: Exception) {
             false
         }

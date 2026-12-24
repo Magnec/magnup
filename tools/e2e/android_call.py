@@ -138,6 +138,7 @@ def check_case(app_samples, chrome_rows, droid, web):
 
     d["phone_mic_packets"] = grow(s, lambda r: (mic(r) or {}).get("packetsSent"))
     d["phone_mic_energy"] = grow(s, lambda r: (mic(r) or {}).get("energy"))
+    d["phone_mic_captured_s"] = grow(s, lambda r: (mic(r) or {}).get("captured"))
     d["phone_mic_codec"] = (mic(s[-1]) or {}).get("codec") if s else None
 
     def inbound(r, k):
@@ -155,8 +156,14 @@ def check_case(app_samples, chrome_rows, droid, web):
     d["chrome_in_energy"] = grow(rows, lambda r: (r["in"].get(key) or {}).get("totalAudioEnergy"))
     d["chrome_out_packets"] = grow(rows, lambda r: sum((v.get("packetsSent") or 0) for k, v in r["out"].items() if k.startswith("audio:")))
     problems = []
-    if not d["phone_mic_packets"] or d["phone_mic_packets"] < 100:
+    # A silent microphone (an emulator without sound) sends only DTX packets (every
+    # 400 ms): packets must leave, and the audio device must deliver frames all along.
+    span = (s[-1]["t"] - s[0]["t"]) if len(s) > 1 else 0
+    if not d["phone_mic_packets"] or d["phone_mic_packets"] < max(5, span * 1.5):
         problems.append("the phone's microphone sends no packets")
+    cap = d["phone_mic_captured_s"]
+    if cap is not None and span and cap < span * 0.8:
+        problems.append(f"the phone's audio device delivered {cap:.1f} s of microphone audio in {span:.1f} s")
     ci = d["chrome_in"]
     if "error" in ci or not ci.get("playing"):
         problems.append("Chrome receives/plays nothing from the phone")
@@ -197,9 +204,13 @@ def main():
     server = e2e.Server(magnupd, None, work, extra_env={"E2E_RUST_LOG": "info"}, public_ip=ip)
     port = server.http
     ctrl = Ctrl(args.ctrl_port)
+    feats = adb("shell", "pm", "list", "features", check=False)
+    print("    telecom feature:", "android.software.connectionservice" in feats, flush=True)
     if not args.no_install:
         print("==> installing", flush=True)
         adb("install", "-r", "-g", args.apk, timeout=300)
+        perms = adb("shell", "dumpsys", "package", PKG, check=False)
+        print("    MANAGE_OWN_CALLS granted:", "android.permission.MANAGE_OWN_CALLS: granted=true" in perms, flush=True)
     speech = work / "speech.wav"
     subprocess.run([sys.executable, str(HERE / "speech.py"), str(speech), "60"], check=True)
     browser = e2e.Browser(args.chrome, str(speech))

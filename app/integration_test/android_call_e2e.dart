@@ -172,6 +172,8 @@ Future<Map<String, dynamic>> _sample(AppState app) async {
           'codec': codec(),
           'energy': src?['totalAudioEnergy'],
           'level': src?['audioLevel'],
+          // Grows only while the audio device delivers microphone frames (DTX or not).
+          'captured': src?['totalSamplesDuration'],
           'active': x['active'],
         };
       case 'inbound-rtp':
