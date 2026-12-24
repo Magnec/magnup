@@ -55,7 +55,31 @@ class VoiceController {
   bool get ptt => app.voiceMode == 'ptt';
 
   /// Am I sending my voice right now?
-  bool get transmitting => active && !muted && (!ptt || _pttHeld);
+  bool get transmitting => active && !muted && !held && (!ptt || _pttHeld);
+
+  /// 4.2.2: the call is on hold (Android put it on hold for a phone call, see
+  /// docs/ANDROID-ARAMA.md, Telecom): nothing is sent, nothing is heard, until it is taken
+  /// off hold. Not the person's own mute: that stays as it was.
+  bool held = false;
+
+  void setHeld(bool on) {
+    if (held == on) return;
+    held = on;
+    for (final t in _remoteAudio) {
+      t.enabled = !deafened && !on;
+    }
+    applyVolumes();
+    _applyMic();
+  }
+
+  /// 4.2.2: what the statistics say about our microphone ([MicHealth]): '' (fine or not
+  /// known), 'nosend' (no sound leaves) or 'silent' (only silence leaves). The call screen
+  /// says so instead of the other side just hearing nothing.
+  String get micProblem => _micHealth.problem;
+  final MicHealth _micHealth = MicHealth();
+
+  /// The mid of our microphone line (from the last offer).
+  String _micMid = '';
 
   LogicalKeyboardKey? get _pttLogical {
     final id = int.tryParse(app.pttKey);
@@ -113,11 +137,30 @@ class VoiceController {
 
   /// Muting and push to talk stop sending (karar 0053 §B.1): the track is taken off the
   /// sender, so no packets go out at all, instead of 50 silent packets a second.
+  ///
+  /// Since 4.2.1 the track first sends [micSilenceBeforeOff] of silence: when the packets
+  /// stopped in the middle of a word, the listener's jitter buffer stretched the last
+  /// syllable into a buzz for up to a quarter of a second (measured with real Chrome,
+  /// docs/MEDYA-TESTLERI.md: 6.6 % of the audio heard was invented, 0.9 % with this).
   late final MicGate _micGate = MicGate((on) async {
     final sender = _micSender;
     if (sender == null) throw StateError('no sender');
-    await sender.replaceTrack(on ? _micTrack : null);
+    final t = _micTrack;
+    if (on) {
+      t?.enabled = true;
+      await sender.replaceTrack(t);
+      return;
+    }
+    if (t != null && micSilenceBeforeOff > Duration.zero) {
+      t.enabled = false;
+      await Future<void>.delayed(micSilenceBeforeOff);
+    }
+    await sender.replaceTrack(null);
+    t?.enabled = true;
   });
+
+  /// See [_micGate]. The server keeps forwarding a muted microphone for 300 ms.
+  static Duration micSilenceBeforeOff = const Duration(milliseconds: 120);
 
   /// Turns the microphone on or off for others. While the phone's sound is shared on
   /// Android it is mixed into the microphone's audio (karar 0050 §H), so the track stays
@@ -156,10 +199,41 @@ class VoiceController {
   /// Incoming audio by lower-case user ("audio" and "screenaudio" lines).
   final Map<String, List<MediaStreamTrack>> _audioBy = {};
 
+  /// Web: a browser plays a remote audio track only through a media element; without one
+  /// the packets arrived and nothing was heard (4.2.0 web app: silent calls and rooms,
+  /// found with real Chrome, docs/MEDYA-TESTLERI.md). One hidden player per sender (its
+  /// stream carries its microphone and screen sound), keyed like [_audioBy].
+  ///
+  /// Kept as futures, put in place before the player is ready: two tracks of one sender
+  /// arriving together (microphone and screen sound in one offer) made two players before,
+  /// the first one left playing the same stream a second time, at full volume, until the
+  /// page closed.
+  final Map<String, Future<RTCVideoRenderer>> _webAudio = {};
+
+  Future<void> _playOnWeb(String user, RTCTrackEvent e) async {
+    if (e.streams.isEmpty) return;
+    final key = user.isNotEmpty ? user : e.streams.first.id.toLowerCase();
+    final gen = _gen;
+    final f = _webAudio[key] ??= () async {
+      final r = RTCVideoRenderer();
+      await r.initialize();
+      return r;
+    }();
+    final r = await f;
+    if (gen != _gen || !identical(_webAudio[key], f)) return; // left meanwhile (teardown disposes it)
+    // Set again for every new track: the player takes the stream's audio tracks as they
+    // are now (a screen's sound comes after the microphone).
+    r.srcObject = e.streams.first;
+  }
+
   void applyVolumes() {
     final acc = accountId ?? '';
-    _audioBy.forEach((user, tracks) {
+    _webAudio.forEach((user, f) {
       final mute = deafened || app.userMutedLocally(acc, user);
+      unawaited(f.then((r) => r.setVolume(mute ? 0 : app.userVolume(acc, user).clamp(0.0, 1.0))));
+    });
+    _audioBy.forEach((user, tracks) {
+      final mute = deafened || held || app.userMutedLocally(acc, user);
       final vol = app.userVolume(acc, user);
       for (final t in tracks) {
         t.enabled = !mute;
@@ -439,7 +513,12 @@ class VoiceController {
       }
       _mic = mic;
       _micGate.forget();
+      _micHealth.reset();
       _setMic();
+      // 4.2.2: Android's microphone mute is the whole phone's and outlives the app that set
+      // it (another calling app, a phone call, our own earlier call). A muted system
+      // microphone records zeros: the other side hears nothing and nothing says why.
+      if (plat.isAndroid) unawaited(app.mobile.audioUnmute());
       await applyMode();
       unawaited(_startRoute());
       final cam = await camF;
@@ -559,6 +638,7 @@ class VoiceController {
       final mid = all[i].mid;
       if (mid.isEmpty) continue;
       labels[mid] = byOrder[i];
+      if (i == 0) _micMid = mid;
     }
     final a = await app.mreq(acc, 'voice.offer', {'room': r, 'sdp': offer.sdp, 'tracks': labels});
     if (!a.ok) {
@@ -760,8 +840,17 @@ class VoiceController {
       final info = _lines[e.transceiver?.mid ?? ''];
       final user = ((info?['user'] as String?) ?? (e.streams.isNotEmpty ? e.streams.first.id : '')).toLowerCase();
       if (user.isNotEmpty) (_audioBy[user] ??= []).add(track);
-      track.enabled = !deafened;
+      track.enabled = !deafened && !held;
+      if (plat.isWeb) await _playOnWeb(user, e);
       applyVolumes();
+      // flutter_webrtc (re)activates its audio routing when the first sound arrives and then
+      // picks its own default output (the loudspeaker); the output chosen for this call wins.
+      if (plat.isAndroid && audioRoute.isNotEmpty) {
+        final r = audioRoute;
+        Timer(const Duration(milliseconds: 300), () {
+          if (active && audioRoute == r) unawaited(_applyRoute(r));
+        });
+      }
       return;
     }
     // Video: whose, and camera or screen? From the server's map, or from the msid
@@ -1043,7 +1132,7 @@ class VoiceController {
     notifyListeners();
   }
 
-  Future<void> _applyRoute(String r) async {
+  Future<void> _applyRoute(String r, {bool fromSystem = false}) async {
     audioRoute = r;
     try {
       if (r == routeSpeaker) {
@@ -1055,7 +1144,18 @@ class VoiceController {
         await Helper.selectAudioOutput(r);
       }
     } catch (_) {}
+    // 4.2.2: a call known to Android's call system (Telecom) is routed there too, so the
+    // system and the app agree on where the sound goes (docs/ANDROID-ARAMA.md).
+    if (inCall && !fromSystem) unawaited(app.mobile.telecomRoute(r));
     _updateProximity();
+  }
+
+  /// Android's call system moved the call's sound (a Bluetooth headset or car connected,
+  /// the person picked an output in the system's own call controls).
+  void systemRouteChanged(String r) {
+    if (!plat.isAndroid || !active || r.isEmpty || r == audioRoute) return;
+    if (audioRoutes.isNotEmpty && !audioRoutes.contains(r)) return;
+    unawaited(_applyRoute(r, fromSystem: true).then((_) => notifyListeners()));
   }
 
   /// The person picked an output in the call screen.
@@ -1396,6 +1496,8 @@ class VoiceController {
       final reports = await pc.getStats();
       final byId = {for (final r in reports) r.id: r};
       var bytesIn = 0, bytesOut = 0, lost = 0, recv = 0;
+      int? micPackets;
+      double? micEnergy;
       final frames = <String, int>{};
       for (final r in reports) {
         final v = r.values;
@@ -1411,6 +1513,15 @@ class VoiceController {
             }
           case 'outbound-rtp':
             bytesOut += n('bytesSent').toInt();
+            // Our microphone line: by its mid, or the only audio line when the stack
+            // leaves the mid out.
+            final kind = v['kind'] ?? v['mediaType'];
+            if (kind == 'audio' && (_micMid.isEmpty || '${v['mid'] ?? _micMid}' == _micMid)) {
+              micPackets = (micPackets ?? 0) + n('packetsSent').toInt();
+              final src = byId['${v['mediaSourceId']}']?.values;
+              final e = src?['totalAudioEnergy'];
+              if (e is num) micEnergy = (micEnergy ?? 0) + e.toDouble();
+            }
           case 'candidate-pair':
             final selected = v['nominated'] == true && v['state'] == 'succeeded';
             if (!selected) break;
@@ -1447,10 +1558,48 @@ class VoiceController {
       _lastFrames
         ..clear()
         ..addAll(frames);
+      _checkMic(micPackets, micEnergy);
       notifyListeners();
     } catch (_) {
       // Stats are best effort.
     }
+  }
+
+  /// 4.2.2: acts on what [MicHealth] makes of the microphone line's statistics.
+  void _checkMic(int? packets, double? energy) {
+    // The phone's sound mixed into the microphone (Android screen share) keeps the line
+    // busy whatever the microphone does: not judged then.
+    // Android only for now (where the report came from; its words speak of the phone).
+    final expected = plat.isAndroid && status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk;
+    final before = _micHealth.problem;
+    switch (_micHealth.sample(expected: expected, packetsSent: packets, energy: energy)) {
+      case 'reattach':
+        _micGate.forget();
+        unawaited(_micGate.set(transmitting));
+      case 'reopen':
+        unawaited(_reopenMic());
+    }
+    if (_micHealth.problem != before) notifyListeners();
+  }
+
+  /// Opens the microphone again and puts the new track on the sender.
+  Future<void> _reopenMic() async {
+    final sender = _micSender;
+    if (sender == null || _mic == null) return;
+    if (plat.isAndroid) await app.mobile.audioUnmute();
+    try {
+      final s = await _openMic();
+      if (!identical(sender, _micSender)) {
+        await _stopStream(s);
+        return;
+      }
+      final old = _mic;
+      _mic = s;
+      _micGate.forget();
+      _setMic();
+      await _micGate.set(_micGate.wanted);
+      await _stopStream(old);
+    } catch (_) {}
   }
 
   Future<void> _teardown({required bool sendLeave}) async {
@@ -1513,10 +1662,32 @@ class VoiceController {
       await f.renderer.dispose();
     }
     feeds.clear();
+    final players = _webAudio.values.toList();
+    _webAudio.clear();
+    for (final f in players) {
+      try {
+        final r = await f;
+        r.srcObject = null;
+        await r.dispose();
+      } catch (_) {}
+    }
     _lines.clear();
     _remoteAudio.clear();
-    await _pc?.close();
+    _micHealth.reset();
+    _micMid = '';
+    held = false;
+    final pc = _pc;
     _pc = null;
+    await pc?.close();
+    // 4.2.2: on Android disposed too, not only closed. flutter_webrtc keeps the phone in
+    // "call" audio mode (and holds the audio focus) until its last peer connection is
+    // disposed; with only close() that never happened: after the first call music played
+    // through the call stream, and the next call started with whatever the audio state was.
+    if (pc != null && plat.isAndroid) {
+      try {
+        await pc.dispose();
+      } catch (_) {}
+    }
   }
 
   /// Participants of a room as the server reported them ({user, muted, speaking, camera, screen}).

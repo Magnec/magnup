@@ -10,6 +10,7 @@
     <string name="call_decline">Decline</string>
     <string name="call_channel_silent_name">Incoming calls (silenced)</string>
     <string name="call_channel_silent_desc">An incoming call whose ringing was silenced on the call screen</string>
+    <string name="telecom_label">Magnup calls</string>
     <string name="service_channel_name">Connection</string>
     <string name="service_channel_desc">Silent notification shown while Magnup stays connected in the background</string>
     <string name="ptt_stop">Stop</string>

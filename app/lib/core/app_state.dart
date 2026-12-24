@@ -660,9 +660,11 @@ class AppState extends ChangeNotifier {
           onPttStop: ptt.stopListening,
           onFocusLost: ptt.focusLost,
           onFocusGained: ptt.focusGained,
-          onNetChanged: voice.networkChanged,
+          onNetChanged: () => unawaited(checkConnections(network: true)),
           onCallAction: (p, action, shownFor) => handleCallPush(p, action, shownFor: shownFor),
           onPip: pipChanged,
+          onTelecom: onTelecomAction,
+          onKeepAlive: () => unawaited(checkConnections()),
         );
         mobile.onCallPush = (p) => handleCallPush(p, 'ring');
         _callKeysFrom(await loadCreds());
@@ -808,6 +810,17 @@ class AppState extends ChangeNotifier {
     if (mode == 'off') _pushAddressChanged();
   }
 
+  /// Android: hand calls to the phone's call system (Telecom: Bluetooth/car buttons, hold
+  /// during a phone call). On by default; a switch in case a phone misbehaves with it.
+  bool useTelecom = true;
+
+  void setUseTelecom(bool on) {
+    useTelecom = on;
+    _savePrefs();
+    if (isPhone) unawaited(mobile.telecomEnable(on));
+    notifyListeners();
+  }
+
   void setAlwaysConnected(bool on) {
     alwaysConnected = on;
     _savePrefs();
@@ -832,14 +845,14 @@ class AppState extends ChangeNotifier {
     if (key == _serviceKey) return;
     _serviceKey = key;
     if (inVoice) {
-      await mobile.service(true, title: screen ? l10n.svcSharingScreen : l10n.svcInVoice, text: voice.room!, voice: true, screen: screen, nearby: near);
+      await mobile.service(true, title: screen ? l10n.svcSharingScreen : l10n.svcInVoice, text: voice.room!, voice: true, screen: screen, nearby: near, keep: alwaysConnected);
     } else if (telsiz != null) {
       final server = sessions[ptt.listenAccount]?.info.name ?? '';
-      await mobile.service(true, title: l10n.svcPtt(telsiz), text: server.isEmpty ? l10n.pttAutoplayOn : l10n.svcPttServer(server), ptt: true, nearby: near);
+      await mobile.service(true, title: l10n.svcPtt(telsiz), text: server.isEmpty ? l10n.pttAutoplayOn : l10n.svcPttServer(server), ptt: true, nearby: near, keep: alwaysConnected);
     } else if (alwaysConnected) {
-      unawaited(mobile.service(true, title: l10n.svcConnected, text: l10n.railServerCount(n), nearby: near));
+      unawaited(mobile.service(true, title: l10n.svcConnected, text: l10n.railServerCount(n), nearby: near, keep: true));
     } else if (near) {
-      unawaited(mobile.service(true, title: l10n.svcNearby, text: l10n.svcNearbySub, nearby: true));
+      unawaited(mobile.service(true, title: l10n.svcNearby, text: l10n.svcNearbySub, nearby: true, keep: false));
     } else {
       unawaited(mobile.service(false));
     }
@@ -891,8 +904,25 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (alwaysConnected) return;
-    _backgroundTimer = Timer(const Duration(seconds: 45), () {
-      if (appActive || alwaysConnected || voice.status != 'idle' || ptt.listening) return;
+    _armSleep();
+  }
+
+  /// Puts the Magnup connections to sleep 45 s from now, unless something needs them then.
+  /// 4.2.2: never while a call rings or runs. Before, a call that came in shortly before the
+  /// 45 s were up rang with the notification, the connection then closed under it, and the
+  /// caller's hang-up never arrived: the notification kept ringing and vibrating as if the
+  /// call went on (until its 45 s were over). The wait starts again after the call.
+  @visibleForTesting
+  static Duration backgroundSleep = const Duration(seconds: 45);
+
+  void _armSleep() {
+    _backgroundTimer?.cancel();
+    _backgroundTimer = Timer(backgroundSleep, () {
+      if (appActive || alwaysConnected || ptt.listening) return;
+      if (call != null || voice.status != 'idle') {
+        _armSleep();
+        return;
+      }
       for (final s in sessions.values) {
         if (s.isMagnup && s.state == ConnState.connected) {
           _sleeping.add(s.info.id);
@@ -900,6 +930,125 @@ class AppState extends ChangeNotifier {
         }
       }
     });
+  }
+
+  /// 4.2.2: the connection of an account whose call rings here dropped (network change, a
+  /// dead link after the phone slept). Without it the end of the call (the caller hung up,
+  /// answered elsewhere) cannot arrive, so it reconnects at once instead of after the core's
+  /// growing wait; after `ready` the server repeats the ringing, or the call is dropped
+  /// ([_callAfterReady]).
+  DateTime _ringReconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
+  void _callLinkChanged(AccountSession s) {
+    final c = call;
+    if (c == null || c.accountId != s.info.id || s.state != ConnState.reconnecting) return;
+    // An answered call repairs its own link (voice.dart `_kick`).
+    if (!(c.incoming && c.state == 'ringing')) return;
+    final now = DateTime.now();
+    if (now.difference(_ringReconnectAt) < const Duration(seconds: 3)) return;
+    _ringReconnectAt = now;
+    reconnectNow(s.info.id);
+  }
+
+  /// 4.2.2: the phone's network changed or the keep-alive alarm went off (Android, in the
+  /// background): every Magnup connection that should be open is checked with a `ping` and
+  /// reopened at once when it does not answer, instead of waiting up to 75 s for the dead
+  /// link to be noticed (calls would not ring meanwhile).
+  Future<void> checkConnections({bool network = false}) async {
+    if (network) voice.networkChanged();
+    if (appActive && !network) return;
+    for (final s in sessions.values.toList()) {
+      if (!s.isMagnup || _sleeping.contains(s.info.id)) continue;
+      final id = s.info.id;
+      if (s.state == ConnState.connected) {
+        final r = await mreq(id, 'ping', const {}, const Duration(seconds: 8));
+        if (!r.ok && sessions[id]?.state == ConnState.connected) reconnectNow(id);
+      } else if (s.state == ConnState.reconnecting && (alwaysConnected || call != null)) {
+        reconnectNow(id);
+      }
+    }
+  }
+
+  // ---- Android's call system (Telecom; 4.2.2, docs/ANDROID-ARAMA.md)
+
+  /// What the Android side was last told about [call]: (account, id, 'ringing-in' |
+  /// 'dialing' | 'active').
+  (String, int, String)? _telecomSent;
+
+  /// Why the call that is going away ended (for Android's call log and the car/headset):
+  /// local, remote, missed, rejected, elsewhere, error.
+  String _telecomReason = '';
+
+  @override
+  void notifyListeners() {
+    _syncTelecom();
+    super.notifyListeners();
+  }
+
+  void _syncTelecom() {
+    if (!isPhone) return;
+    final c = call;
+    final sent = _telecomSent;
+    if (sent != null && (c == null || c.accountId != sent.$1 || c.id != sent.$2)) {
+      _telecomSent = null;
+      final why = _telecomReason.isEmpty ? (sent.$3 == 'ringing-in' ? 'missed' : 'local') : _telecomReason;
+      _telecomReason = '';
+      unawaited(mobile.telecomEnd(sent.$1, sent.$2, why));
+    }
+    if (c == null || c.elsewhere) return;
+    final want = c.state == 'active' ? 'active' : (c.incoming ? 'ringing-in' : 'dialing');
+    if (_telecomSent?.$3 == want) return;
+    if (_telecomSent == null) _telecomReason = '';
+    _telecomSent = (c.accountId, c.id, want);
+    switch (want) {
+      case 'dialing':
+        unawaited(mobile.telecomOutgoing(c.accountId, c.id, c.peer, c.video));
+      case 'active':
+        unawaited(mobile.telecomActive(c.accountId, c.id, c.peer, c.incoming ? c.answerVideo : c.video, c.incoming));
+      // An incoming call that rings is registered by the Android side itself, when it shows
+      // the call notification (also without Dart): nothing to send.
+    }
+  }
+
+  /// The person takes the call off hold themselves (Android does not always do it when the
+  /// phone call that put it on hold ends).
+  void resumeFromHold() {
+    final c = call;
+    if (c == null || !voice.held) return;
+    voice.setHeld(false);
+    if (isPhone && c.state == 'active') unawaited(mobile.telecomActive(c.accountId, c.id, c.peer, c.incoming ? c.answerVideo : c.video, c.incoming));
+    notifyListeners();
+  }
+
+  /// Sets why the current call ends; read by [_syncTelecom] when it goes.
+  void telecomReason(String reason) => _telecomReason = reason;
+
+  /// Android's call system asked for something (a Bluetooth headset or car button, a phone
+  /// call coming in, the system's own call controls).
+  void onTelecomAction(String action, String account, int id, Map<dynamic, dynamic> args) {
+    final c = call;
+    final ours = c != null && c.accountId == account && c.id == id;
+    switch (action) {
+      // A headset or car answered while the app rang with its own card (4.2.2 review).
+      case 'answer':
+        if (ours && c.incoming && c.state == 'ringing' && !c.answering) unawaited(acceptCall());
+      case 'hangup':
+        if (!ours) return;
+        if (c.incoming && c.state == 'ringing') {
+          unawaited(declineCall());
+        } else {
+          unawaited(hangUp());
+        }
+      case 'hold':
+      case 'unhold':
+        if (ours && voice.inRoom(c.accountId, c.room)) {
+          voice.setHeld(action == 'hold');
+          notifyListeners();
+        }
+      case 'mute':
+        if (ours && voice.inRoom(c.accountId, c.room) && voice.muted != (args['muted'] == true)) unawaited(voice.toggleMute());
+      case 'route':
+        if (ours) voice.systemRouteChanged('${args['route'] ?? ''}');
+    }
   }
 
   /// Back in the app: the connection brings everything, so the queue is not needed.
@@ -957,6 +1106,9 @@ class AppState extends ChangeNotifier {
         pushMode = ph['push'] as String? ?? 'auto';
         pushDistributor = ph['distributor'] as String?;
         alwaysConnected = ph['always'] as bool? ?? false;
+        useTelecom = ph['telecom'] as bool? ?? true;
+        // The native side keeps its own copy; tell it again in case it was reset (reinstall).
+        if (isPhone) unawaited(mobile.telecomEnable(useTelecom));
         final win = j['windows'] as Map<String, dynamic>? ?? const {};
         closeToTray = win['close_to_tray'] as bool? ?? true;
         ((j['open_buffers'] as Map<String, dynamic>?) ?? {}).forEach((k, v) {
@@ -1032,7 +1184,7 @@ class AppState extends ChangeNotifier {
         'updates': {'auto': updatesAuto, 'last': _updatesLast, 'skip': _updatesSkip},
         'font': fontName,
         'dnd': dnd,
-        'phone': {'push': pushMode, 'distributor': pushDistributor, 'always': alwaysConnected},
+        'phone': {'push': pushMode, 'distributor': pushDistributor, 'always': alwaysConnected, 'telecom': useTelecom},
         'windows': {'close_to_tray': closeToTray},
         'open_buffers': _openBuffersJson(),
         'markdown': markdownEnabled,
@@ -2284,6 +2436,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  @visibleForTesting
+  void debugStatus(AccountSession s, String status) => _applyStatus(s, {'status': status});
+
   void _applyStatus(AccountSession s, Map<String, dynamic> k) {
     final server = s.buffers['']!;
     switch (k['status']) {
@@ -2313,7 +2468,10 @@ class AppState extends ChangeNotifier {
         }
       }
     }
-    if (s.isMagnup) voice.linkChanged(s.info.id, s.state);
+    if (s.isMagnup) {
+      voice.linkChanged(s.info.id, s.state);
+      _callLinkChanged(s);
+    }
   }
 
   DateTime _time(Map<String, dynamic> k) {

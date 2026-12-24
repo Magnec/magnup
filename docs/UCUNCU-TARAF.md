@@ -468,7 +468,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | spki | 0.7.3 | Apache-2.0 OR MIT |
 | spki | 0.8.1 | Apache-2.0 OR MIT |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
-| str0m | 0.11.1 | MIT OR Apache-2.0 |
+| str0m | 0.11.1 (depoda değiştirilmiş kopya: `third_party/str0m`, RED ses biçimi; değişiklikler `MAGNUP:` ile işaretli) | MIT OR Apache-2.0 |
 | strsim | 0.11.1 | MIT |
 | subtle | 2.6.1 | BSD-3-Clause |
 | syn | 2.0.119 | MIT OR Apache-2.0 |

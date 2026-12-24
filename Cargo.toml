@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "4.2.1"
+version = "4.2.2"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/magnup/magnup"
@@ -47,3 +47,9 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# str0m with the RED audio format (RFC 2198) known as a codec: the SFU sends redundant
+# audio, so a lost packet on the way to a listener is filled from the next one
+# (docs/MEDYA-TESTLERI.md). Only that change; see third_party/str0m/Cargo.toml.
+[patch.crates-io]
+str0m = { path = "third_party/str0m" }

@@ -117,6 +117,8 @@ class MagnupService : Service() {
             }
         }
         if (restarted) AppEngine.startDart(applicationContext)
+        // 4.2.2: "always connected" checks its connections now and then while the phone sleeps.
+        if (AppEngine.keepConnected(this)) KeepAlive.schedule(this)
         if (!voice && !ptt) {
             wake?.let { if (it.isHeld) it.release() }
             wake = null

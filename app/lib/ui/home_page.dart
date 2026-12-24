@@ -46,6 +46,11 @@ class _HomePageState extends State<HomePage> {
     _seenListSerial = app.channelListSerial;
     final id = app.channelListAccount;
     if (_listOpen || app.channelListDialogOpen || id == null) return;
+    if (_busyWithCall(app)) {
+      // Asked during a call: open it once the call is over.
+      _seenListSerial = -1;
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || _listOpen || app.channelListDialogOpen) return;
       _listOpen = true;
@@ -56,10 +61,15 @@ class _HomePageState extends State<HomePage> {
 
   bool _tourOpen = false;
 
+  /// Ringing or talking: nothing opens on its own over the call.
+  bool _busyWithCall(AppState app) => app.call != null || app.voice.inCall;
+
   /// The first visit to a Magnup server shows its tour (karar 0041).
   void _maybeOpenTour(AppState app) {
     final id = app.tourFor;
     if (id == null || _tourOpen || app.sessions[id]?.state != ConnState.connected) return;
+    // A call comes first: the tour waits until it is over (it would cover the call).
+    if (_busyWithCall(app)) return;
     _tourOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -73,7 +83,7 @@ class _HomePageState extends State<HomePage> {
 
   /// After an update, once: "What's new" (4.2).
   void _maybeWhatsNew(AppState app) {
-    if (_whatsNewChecked || app.version.isEmpty || app.showOnboarding || _tourOpen) return;
+    if (_whatsNewChecked || app.version.isEmpty || app.showOnboarding || _tourOpen || _busyWithCall(app)) return;
     _whatsNewChecked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) maybeShowWhatsNew(context, app);

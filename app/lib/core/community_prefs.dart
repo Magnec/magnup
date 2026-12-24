@@ -5,6 +5,8 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'plat/plat.dart' as plat;
 
 class CommunityPrefs {
@@ -49,30 +51,33 @@ class CommunityPrefs {
   /// keys above it were ignored there before 4.2, so the settings did nothing on phones (the
   /// engine's defaults applied whatever was chosen). The desktop reads the flat keys, the
   /// browser the standard ones.
-  Map<String, dynamic> get micConstraints {
+  ///
+  /// 4.2.2: on Android only the four names libwebrtc still maps to audio options are sent
+  /// (`CopyConstraintsIntoAudioOptions`). 4.2.0 also sent names libwebrtc dropped years ago
+  /// (`googEchoCancellation2`, `googDAEchoCancellation`, `googTypingNoiseDetection`, …): they
+  /// were ignored, but they made the list look as if it did more than it does.
+  Map<String, dynamic> get micConstraints => micConstraintsFor(android: plat.isAndroid, web: plat.isWeb);
+
+  @visibleForTesting
+  Map<String, dynamic> micConstraintsFor({required bool android, required bool web}) {
     String b(bool v) => v ? 'true' : 'false';
     return {
       'echoCancellation': echoCancellation,
       'noiseSuppression': noiseSuppression,
       'autoGainControl': autoGain,
       // libwebrtc's older names, read by flutter_webrtc on the desktop.
-      if (!plat.isWeb) ...{
+      if (!web) ...{
         'googEchoCancellation': echoCancellation,
         'googNoiseSuppression': noiseSuppression,
         'googAutoGainControl': autoGain,
         'googHighpassFilter': noiseSuppression,
       },
-      if (plat.isAndroid)
+      if (android)
         'optional': [
           {'googEchoCancellation': b(echoCancellation)},
-          {'googEchoCancellation2': b(echoCancellation)},
-          {'googDAEchoCancellation': b(echoCancellation)},
           {'googNoiseSuppression': b(noiseSuppression)},
-          {'googNoiseSuppression2': b(noiseSuppression)},
           {'googAutoGainControl': b(autoGain)},
-          {'googAutoGainControl2': b(autoGain)},
           {'googHighpassFilter': b(noiseSuppression)},
-          {'googTypingNoiseDetection': b(noiseSuppression)},
         ],
     };
   }

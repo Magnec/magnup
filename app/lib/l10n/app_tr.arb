@@ -2776,6 +2776,14 @@
   "voiceRouteRelayTcp": "Aktarım sunucusu (TURN, TCP)",
   "voiceRouteUnknown": "Bilinmiyor",
   "voiceReconnecting": "Yeniden bağlanıyor…",
+  "voiceOnHold": "Beklemede: telefon görüşmesi sürüyor",
+  "voiceResume": "Sürdürmek için dokunun",
+  "voiceMicNoSend": "Mikrofonunuzun sesi karşıya gitmiyor. Mikrofonu kapatıp açın; düzelmezse görüşmeden çıkıp yeniden girin.",
+  "voiceMicSilent": "Mikrofonunuz yalnız sessizlik veriyor: başka bir uygulama mikrofonu kullanıyor olabilir ya da telefonun ayarlarında mikrofon erişimi kapalı.",
+  "setNoWakeTitle": "Aramalar bu telefonu uyandıramıyor",
+  "setNoWakeSub": "Bu telefon için bir bildirim servisi kurulu değil (Google servisleri yok, UnifiedPush uygulaması yok). Uygulama arka plandayken ya da telefon kilitliyken aramalar yalnız \"Hep bağlı kal\" açıkken gelir.",
+  "setBatteryTitle": "Magnup için pil iyileştirmesi açık",
+  "setBatterySub": "Telefon uyurken \"Hep bağlı kal\" kesilebilir ve aramalar gelmeyebilir. Magnup için kapatmak üzere dokunun.",
   "voiceRinging": "Çalıyor…",
   "voiceConnected": "Sesli bağlı",
   "voiceConnecting": "Bağlanıyor…",
@@ -2989,5 +2997,7 @@
   "e2eeChMemberVerified": "doğrulandı",
   "repShareText": "Çözülmüş metni moderatörlerle paylaş (aksi halde göremezler)",
   "e2eeChServerDowngrade": "Sunucu bu kanalı artık şifreli olarak bildirmiyor; mesajlar gönderilmiyor. Bu, sunucuda bir sorun olduğunu gösterebilir.",
-  "e2eeChPlainMark": "⚠ Şifresiz:"
+  "e2eeChPlainMark": "⚠ Şifresiz:",
+  "setTelecom": "Android'in arama sistemini kullan",
+  "setTelecomSub": "Bluetooth kulaklık ve araç düğmeleriyle yanıtlama, telefon görüşmesi sırasında Magnup görüşmesini bekletme. Bu telefonda sesiniz gitmiyorsa kapatın."
 }

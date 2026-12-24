@@ -73,6 +73,23 @@ object AppEngine {
         }
     }
 
+    /** A Telecom event for Dart (4.2.2, [MagnupTelecom]); dropped when Dart does not run. */
+    fun telecomEvent(ctx: Context, args: HashMap<String, Any?>) {
+        val e = engine ?: return
+        if (!running()) return
+        main.post { channel(e).invokeMethod("telecom.action", args) }
+    }
+
+    /** The keep-alive alarm went off (4.2.2, [KeepAlive]): Dart checks its connections. */
+    fun keepAlive(ctx: Context) {
+        val e = engine
+        if (e != null && running()) {
+            main.post { channel(e).invokeMethod("keepalive", null) }
+        } else {
+            main.post { startDart(ctx) }
+        }
+    }
+
     /** Keeps `call` for the Flutter side that is about to start (MainActivity opened). */
     fun keep(call: HashMap<String, String>) {
         pending = call
@@ -209,6 +226,54 @@ object AppEngine {
                 call.argument<Any>("id")?.let { IncomingCall.cancel(ctx, call.argument<String>("account"), it.toString()) }
                 result.success(true)
             }
+            // 4.2.2: Android's call system (MagnupTelecom).
+            "telecom.outgoing" -> {
+                val id = call.argument<String>("call_id")
+                if (id != null) MagnupTelecom.outgoing(ctx, call.argument<String>("account"), id, call.argument<String>("peer") ?: "", call.argument<Boolean>("video") == true)
+                result.success(true)
+            }
+            "telecom.active" -> {
+                val id = call.argument<String>("call_id")
+                if (id != null) {
+                    MagnupTelecom.active(ctx, call.argument<String>("account"), id, call.argument<String>("peer") ?: "", call.argument<Boolean>("video") == true, call.argument<Boolean>("incoming") == true)
+                }
+                result.success(true)
+            }
+            "telecom.end" -> {
+                val id = call.argument<String>("call_id")
+                if (id != null) MagnupTelecom.end(ctx, call.argument<String>("account"), id, call.argument<String>("reason") ?: "local")
+                result.success(true)
+            }
+            "telecom.enable" -> {
+                MagnupTelecom.setWanted(ctx, call.argument<Boolean>("on") ?: true)
+                result.success(true)
+            }
+            "telecom.route" -> {
+                MagnupTelecom.route(call.argument<String>("route") ?: "")
+                result.success(true)
+            }
+            // 4.2.2: the phone's microphone mute is system-wide and outlives the app that
+            // set it; a muted microphone records zeros. Returns whether it was muted.
+            "audio.unmute" -> {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                val was = try {
+                    am.isMicrophoneMute
+                } catch (_: Exception) {
+                    false
+                }
+                if (was) {
+                    try {
+                        am.isMicrophoneMute = false
+                    } catch (_: Exception) {
+                    }
+                }
+                result.success(was)
+            }
+            "wake.hold" -> {
+                val secs = (call.argument<Number>("seconds") ?: 10).toLong().coerceIn(1, 60)
+                KeepAlive.hold(ctx, secs * 1000)
+                result.success(true)
+            }
             // Can an incoming call notification be shown at all (4.2)? The Flutter side
             // warns in Settings when it cannot.
             "notif.state" -> result.success(IncomingCall.state(ctx))
@@ -240,7 +305,15 @@ object AppEngine {
                     .putExtra("ptt", call.argument<Boolean>("ptt") ?: false)
                 // Only the plain connection service ("always connected", no call, telsiz,
                 // screen or Yakındakiler) is brought back after a reboot or an update.
-                if (i.getBooleanExtra("voice", false).not() && !i.getBooleanExtra("ptt", false) && !i.getBooleanExtra("nearby", false)) {
+                // Since 4.2.2 the app says whether "always connected" is on (`keep`): before,
+                // a start for Yakındakiler or a call left the last value standing, so the
+                // keep-alive alarm and the restart after a reboot went on after the person
+                // turned "always connected" off while Yakındakiler ran.
+                val keep = call.argument<Boolean>("keep")
+                if (keep != null) {
+                    setKeepConnected(ctx, keep)
+                    if (!keep) KeepAlive.cancel(ctx)
+                } else if (i.getBooleanExtra("voice", false).not() && !i.getBooleanExtra("ptt", false) && !i.getBooleanExtra("nearby", false)) {
                     setKeepConnected(ctx, true)
                 }
                 try {
@@ -252,6 +325,7 @@ object AppEngine {
             }
             "service.stop" -> {
                 setKeepConnected(ctx, false)
+                KeepAlive.cancel(ctx)
                 ctx.stopService(Intent(ctx, MagnupService::class.java))
                 result.success(true)
             }

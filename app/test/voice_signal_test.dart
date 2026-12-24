@@ -158,6 +158,96 @@ void main() {
       await g.set(false);
       expect(applied, [false]);
     });
+
+    test('a failed step is tried again by itself (4.2.2)', () async {
+      var fails = 2;
+      final applied = <bool>[];
+      final g = MicGate((on) async {
+        if (fails > 0) {
+          fails--;
+          throw 'native refused';
+        }
+        applied.add(on);
+      }, retryDelay: const Duration(milliseconds: 5));
+      await g.set(true);
+      expect(g.applied, isNull);
+      expect(g.failures, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(applied, [true]);
+      expect(g.applied, isTrue);
+      expect(g.failures, 0);
+    });
+
+    test('retries stop after the limit and when the wish changed', () async {
+      var tries = 0;
+      final g = MicGate((on) async {
+        tries++;
+        throw 'gone';
+      }, retryDelay: const Duration(milliseconds: 2), retries: 2);
+      await g.set(true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(tries, 3, reason: 'the first try and two retries');
+    });
+  });
+
+  group('MicHealth', () {
+    test('packets that grow with energy: all well', () {
+      final h = MicHealth();
+      var p = 0;
+      var e = 0.0;
+      for (var i = 0; i < 10; i++) {
+        p += 100;
+        e += 0.01;
+        expect(h.sample(expected: true, packetsSent: p, energy: e), '');
+      }
+      expect(h.problem, '');
+    });
+
+    test('no outbound audio at all: reattach, then reopen, then say so', () {
+      final h = MicHealth();
+      final got = [for (var i = 0; i < 7; i++) h.sample(expected: true)];
+      expect(got, ['', 'reattach', '', 'reopen', '', 'nosend', '']);
+      expect(h.problem, 'nosend');
+    });
+
+    test('a stuck packet counter counts like no packets', () {
+      final h = MicHealth();
+      expect(h.sample(expected: true, packetsSent: 10, energy: 0), '');
+      expect(h.sample(expected: true, packetsSent: 10, energy: 0), '');
+      expect(h.sample(expected: true, packetsSent: 10, energy: 0), 'reattach');
+    });
+
+    test('packets of digital silence: reopen once, then warn; real sound clears it', () {
+      final h = MicHealth();
+      var p = 0;
+      final got = <String>[];
+      for (var i = 0; i < 10; i++) {
+        p += 50;
+        got.add(h.sample(expected: true, packetsSent: p, energy: 0));
+      }
+      expect(got.where((x) => x.isNotEmpty), ['reopen', 'silent']);
+      expect(h.problem, 'silent');
+      p += 50;
+      h.sample(expected: true, packetsSent: p, energy: 0.5);
+      expect(h.problem, '');
+    });
+
+    test('muted or push-to-talk released: nothing is expected, nothing is reported', () {
+      final h = MicHealth();
+      for (var i = 0; i < 10; i++) {
+        expect(h.sample(expected: false), '');
+      }
+      expect(h.problem, '');
+    });
+
+    test('a stack without the energy field is only judged by its packets', () {
+      final h = MicHealth();
+      var p = 0;
+      for (var i = 0; i < 12; i++) {
+        p += 50;
+        expect(h.sample(expected: true, packetsSent: p), '');
+      }
+    });
   });
 
   group('pickRoute', () {

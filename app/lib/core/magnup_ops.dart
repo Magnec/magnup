@@ -257,6 +257,7 @@ extension MagnupOps on AppState {
   /// Takes a call off the line without telling its server (it is over there already).
   void _dropCall(CallInfo c) {
     if (!identical(call, c)) return;
+    telecomReason(c.incoming && c.state == 'ringing' ? 'missed' : 'remote');
     call = null;
     if (identical(c, _pushCall)) _pushCall = null;
     _stopRing();
@@ -374,6 +375,8 @@ extension MagnupOps on AppState {
   /// any more.
   void _callGone(String? account, int id) {
     if (!isPhone) return;
+    // Android's call system hears of the end at once, not at the next repaint.
+    _syncTelecom();
     unawaited(mobile.callCancel(id, account: account));
     if (call == null) unawaited(mobile.lockScreen(false));
   }
@@ -421,12 +424,18 @@ extension MagnupOps on AppState {
         }
       case 'answered_elsewhere':
         if (c != null && c.id == id) {
+          telecomReason('elsewhere');
           call = null;
           _stopRing();
           _callGone(c.accountId, c.id);
         }
       case 'ended':
         if (c != null && c.id == id) {
+          telecomReason(switch (d['reason']) {
+            'declined' => c.incoming ? 'rejected' : 'remote',
+            'missed' || 'cancelled' => c.incoming && c.state == 'ringing' ? 'missed' : 'local',
+            _ => 'remote',
+          });
           call = null;
           _stopRing();
           _callGone(c.accountId, c.id);
@@ -464,6 +473,7 @@ extension MagnupOps on AppState {
   void callLost() {
     final c = call;
     if (c == null) return;
+    telecomReason('error');
     call = null;
     _stopRing();
     _callGone(c.accountId, c.id);
@@ -597,6 +607,7 @@ extension MagnupOps on AppState {
   Future<void> declineCall() async {
     final c = call;
     if (c == null) return;
+    telecomReason(c.incoming && c.state == 'ringing' ? 'rejected' : 'local');
     call = null;
     if (identical(c, _pushCall)) _pushCall = null;
     if (_pushAction?.$1 == c.id) _pushAction = null;
@@ -629,6 +640,7 @@ extension MagnupOps on AppState {
   Future<void> hangUp() async {
     final c = call;
     if (c == null) return;
+    telecomReason('local');
     call = null;
     _stopRing();
     _callGone(c.accountId, c.id);
@@ -688,6 +700,7 @@ extension MagnupOps on AppState {
       final c = call;
       if (c != null && c.id == p.callId && c.accountId == acc) {
         if (c.state == 'ringing') {
+          telecomReason('missed');
           call = null;
           if (identical(c, _pushCall)) _pushCall = null;
           _stopRing();

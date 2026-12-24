@@ -691,6 +691,81 @@ async fn calls_reach_closed_apps_and_the_caller_joins_early() {
     assert_eq!(a.code("call.start", json!({"user": "cem"})).await, "not_found");
 }
 
+/// 4.2.2: the callee's app rang over its connection (online, so no push), then the
+/// connection dropped (put to sleep, network lost) and the caller hung up: the phone still
+/// gets the `call_end` push, or its notification rings on as if the call went on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_reaches_the_callee_phone_that_went_offline_while_ringing() {
+    let s = start_voice(|_| {}).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, btoken) = login_token(&s, "burak").await;
+    b.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak"})).await;
+
+    let r = a.ok("call.start", json!({"user": "burak"})).await;
+    assert_eq!(r["online"], true);
+    let id = r["id"].as_u64().unwrap();
+    assert_eq!(wait_event(&mut b, "call.ringing").await["id"], id);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(hits.lock().unwrap().is_empty(), "online: rung over the connection, no push");
+    // The phone's connection goes while it rings.
+    drop(b);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.ok("call.end", json!({"id": id})).await;
+    let end = wait_hit(&hits, "call_end").await;
+    assert_eq!(end["token"], "fcm-burak");
+    assert_eq!(end["call"]["call_id"], id.to_string());
+    assert_eq!(end["call"]["reason"], "cancelled");
+
+    // Still online when it is cancelled: the event reaches it, no push needed.
+    let mut b = resume(&s, &btoken).await;
+    wait_event(&mut b, "ready").await;
+    hits.lock().unwrap().clear();
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut b, "call.ringing").await;
+    a.ok("call.end", json!({"id": id})).await;
+    let st = wait_event(&mut b, "call.state").await;
+    assert_eq!((st["state"].as_str(), st["reason"].as_str()), (Some("ended"), Some("cancelled")));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(hits.lock().unwrap().iter().all(|h| h["call"]["type"] != "call_end"), "{:?}", hits.lock().unwrap());
+}
+
+/// The same gap when the call is answered: the callee's phone rang over its connection,
+/// the connection dropped while it rang, and the call was answered on the callee's
+/// computer. The phone gets `call_end` (answered_elsewhere) by push, or it rings on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_elsewhere_reaches_the_callee_phone_that_went_offline_while_ringing() {
+    let s = start_voice(|_| {}).await;
+    let (gw, hits) = fake_gateway().await;
+    let mut st = s.app.settings();
+    st.push_gateway = gw;
+    s.app.save_settings(st).unwrap();
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut phone, _) = login_token(&s, "burak").await;
+    phone.ok("push.register", json!({"kind": "fcm", "target": "fcm-burak"})).await;
+    // Burak's computer: a second login session.
+    let (ws, _) = tokio_tungstenite::connect_async(s.base.replace("http://", "ws://") + "/ws").await.unwrap();
+    let mut pc = Peer { ws, next: 0, events: vec![] };
+    pc.ok("hello", json!({"protocol": "magnup/1"})).await;
+    pc.ok("auth.login", json!({"login": "burak", "password": "parola123", "device": "PC"})).await;
+
+    let id = a.ok("call.start", json!({"user": "burak"})).await["id"].as_u64().unwrap();
+    wait_event(&mut phone, "call.ringing").await;
+    wait_event(&mut pc, "call.ringing").await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(hits.lock().unwrap().is_empty(), "online: rung over the connection, no push");
+    drop(phone);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    pc.ok("call.accept", json!({"id": id})).await;
+    let end = wait_hit(&hits, "call_end").await;
+    assert_eq!(end["token"], "fcm-burak");
+    assert_eq!(end["call"]["call_id"], id.to_string());
+    assert_eq!(end["call"]["reason"], "answered_elsewhere");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calling_too_often_is_limited() {
     let s = start_voice(|_| {}).await;
@@ -1595,4 +1670,260 @@ async fn s_answer_again_after_a_lost_reply() {
     wait_event(&mut tab, "ready").await;
     assert_eq!(tab.code("call.accept", json!({"id": id})).await, "conflict");
     assert!(states_of(&mut a, id).await.iter().all(|s| s != "ended"));
+}
+
+// ------------------------------------------------------------------ Android-shaped senders
+
+/// How a test sender's offer and media look (4.2.1: "audio from the Android app never
+/// reaches the other side" had to be ruled out on the server's side).
+#[derive(Clone, Copy)]
+struct Shape {
+    opus_pt: u8,
+    /// RED offered (libwebrtc on Android and in browsers offers `red/48000/2` with
+    /// `111/111`).
+    red_pt: Option<u8>,
+    /// Sends RED payloads (once the server's answer puts RED first, libwebrtc does).
+    send_red: bool,
+    /// Extension ids: Chrome/Android standard (1 audio level, 2 abs-send-time, 3 TWCC, 4
+    /// mid…), shuffled ids, or only mid + TWCC (no audio level, no abs-send-time).
+    exts: u8,
+    /// Four lines in the app's order (mic, camera, screen, screen sound) with their
+    /// labels, or the microphone alone without `tracks`.
+    four_lines: bool,
+}
+
+/// A str0m peer shaped as `shape`. Sends a numbered Opus frame (or RED around it) every
+/// 20 ms on its first audio line; counts the audio it receives and checks that what
+/// arrives carries the sender's frames (`ok`: the primary frame read back correctly).
+struct ShapedPeer {
+    offers: mpsc::Sender<String>,
+    answers: mpsc::Receiver<String>,
+    received: Arc<AtomicUsize>,
+    red_in: Arc<AtomicUsize>,
+    bad: Arc<AtomicUsize>,
+}
+
+fn red_primary(p: &[u8]) -> Option<&[u8]> {
+    let mut i = 0;
+    let mut lens = 0usize;
+    loop {
+        let b = *p.get(i)?;
+        if b & 0x80 == 0 {
+            i += 1;
+            break;
+        }
+        let h = p.get(i..i + 4)?;
+        lens += (((h[2] & 3) as usize) << 8) | h[3] as usize;
+        i += 4;
+    }
+    p.get(i + lens..)
+}
+
+fn spawn_shaped(shape: Shape, send: bool) -> (ShapedPeer, String, Value) {
+    use str0m::format::{Codec, FormatParams};
+    use str0m::rtp::{Extension, ExtensionMap};
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let local: SocketAddr = socket.local_addr().unwrap();
+    let mut exts = ExtensionMap::empty();
+    match shape.exts {
+        0 => exts = ExtensionMap::standard(),
+        1 => {
+            exts.set(5, Extension::AudioLevel);
+            exts.set(12, Extension::AbsoluteSendTime);
+            exts.set(7, Extension::TransportSequenceNumber);
+            exts.set(9, Extension::RtpMid);
+            exts.set(10, Extension::RtpStreamId);
+            exts.set(13, Extension::VideoOrientation);
+        }
+        _ => {
+            exts.set(3, Extension::TransportSequenceNumber);
+            exts.set(4, Extension::RtpMid);
+        }
+    }
+    let mut b = Rtc::builder().clear_codecs().set_extension_map(exts);
+    b.codec_config().add_config(shape.opus_pt.into(), None, Codec::Opus, Frequency::FORTY_EIGHT_KHZ, Some(2), FormatParams { min_p_time: Some(10), use_inband_fec: Some(true), ..Default::default() });
+    if let Some(red) = shape.red_pt {
+        b.codec_config().add_config(red.into(), None, Codec::Red, Frequency::FORTY_EIGHT_KHZ, Some(2), FormatParams::default());
+    }
+    let mut rtc = b.enable_vp8(true).build();
+    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut change = rtc.sdp_api();
+    let mic = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let labels = if shape.four_lines {
+        let cam = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        let screen = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        let sa = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        json!({mic.to_string(): "audio", cam.to_string(): "camera", screen.to_string(): "screen", sa.to_string(): "screenaudio"})
+    } else {
+        json!({})
+    };
+    let (offer, pending) = change.apply().unwrap();
+    let mut offer_sdp = offer.to_sdp_string();
+    if let Some(red) = shape.red_pt {
+        // As libwebrtc writes it.
+        offer_sdp = offer_sdp.replace(&format!("a=rtpmap:{red} red/48000/2\r\n"), &format!("a=rtpmap:{red} red/48000/2\r\na=fmtp:{red} {0}/{0}\r\n", shape.opus_pt));
+    }
+    let (offer_tx, offer_rx) = mpsc::channel::<String>();
+    let (ans_tx, ans_rx) = mpsc::channel::<String>();
+    let (received, red_in, bad) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (got, got_red, got_bad) = (received.clone(), red_in.clone(), bad.clone());
+    std::thread::spawn(move || {
+        let first = offer_rx.recv().unwrap();
+        rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&first).unwrap()).unwrap();
+        let started = Instant::now();
+        let mut buf = vec![0u8; 2000];
+        let mut connected = false;
+        let mut next_audio = Instant::now();
+        let (mut ts, mut n) = (0u64, 0u16);
+        let mut last: Option<Vec<u8>> = None;
+        while started.elapsed() < Duration::from_secs(20) {
+            while let Ok(sdp) = offer_rx.try_recv() {
+                let ans = rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(&sdp).unwrap()).unwrap();
+                ans_tx.send(ans.to_sdp_string()).unwrap();
+            }
+            let now = Instant::now();
+            if send && connected && now >= next_audio {
+                if let Some(w) = rtc.writer(mic) {
+                    let frame = vec![0xF8, (n >> 8) as u8, n as u8];
+                    let red_pt = w.payload_params().find(|p| p.spec().codec == Codec::Red).map(|p| p.pt());
+                    let opus_pt = w.payload_params().find(|p| p.spec().codec == Codec::Opus).map(|p| p.pt()).unwrap();
+                    let (pt, data) = match (shape.send_red, red_pt) {
+                        (true, Some(red)) => {
+                            // RED with the previous frame, as libwebrtc sends it.
+                            let mut d = Vec::new();
+                            if let Some(prev) = &last {
+                                d.extend_from_slice(&[0x80 | *opus_pt, (960u16 >> 6) as u8, ((960u16 & 0x3f) << 2) as u8, prev.len() as u8]);
+                            }
+                            d.push(*opus_pt);
+                            if let Some(prev) = &last {
+                                d.extend_from_slice(prev);
+                            }
+                            d.extend_from_slice(&frame);
+                            (red, d)
+                        }
+                        _ => (opus_pt, frame.clone()),
+                    };
+                    let w = if shape.exts == 2 { w } else { w.audio_level(-20, true) };
+                    let _ = w.write(pt, now, MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ), data);
+                    last = Some(frame);
+                }
+                ts += 960;
+                n = n.wrapping_add(1);
+                next_audio += Duration::from_millis(20);
+            }
+            let timeout = loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Transmit(t) => {
+                        socket.send_to(&t.contents, t.destination).unwrap();
+                    }
+                    Output::Timeout(t) => break t,
+                    Output::Event(Event::Connected) => connected = true,
+                    Output::Event(Event::MediaData(d)) => {
+                        let frame = match d.params.spec().codec {
+                            Codec::Opus => Some(&d.data[..]),
+                            Codec::Red => {
+                                got_red.fetch_add(1, Ordering::SeqCst);
+                                red_primary(&d.data)
+                            }
+                            _ => None,
+                        };
+                        match frame {
+                            Some(f) if f.len() == 3 && f[0] == 0xF8 => {
+                                got.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Some(_) => {
+                                got_bad.fetch_add(1, Ordering::SeqCst);
+                            }
+                            None => {}
+                        }
+                    }
+                    Output::Event(_) => {}
+                }
+            };
+            let wait = timeout.min(next_audio).saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+            socket.set_read_timeout(Some(wait.min(Duration::from_millis(10)))).unwrap();
+            if let Ok((n, source)) = socket.recv_from(&mut buf) {
+                if let Ok(contents) = buf[..n].try_into() {
+                    let _ = rtc.handle_input(Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: local, contents }));
+                }
+            }
+            let _ = rtc.handle_input(Input::Timeout(Instant::now()));
+        }
+    });
+    (ShapedPeer { offers: offer_tx, answers: ans_rx, received, red_in, bad }, offer_sdp, labels)
+}
+
+/// 4.2.1: audio from senders shaped like the Android app (flutter_webrtc/libwebrtc offers)
+/// reaches every listener, whatever the payload types, RED, the extension ids and the
+/// lines: listeners with RED get RED (carrying the sender's frames), listeners without it
+/// plain Opus. Also checks the server's answer asks for RED where it was offered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn android_shaped_senders_are_heard() {
+    let s = start_voice(|_| {}).await;
+    let shapes = [
+        ("android 111/63, plain Opus, standard ids, four lines", Shape { opus_pt: 111, red_pt: Some(63), send_red: false, exts: 0, four_lines: true }),
+        ("android 111/63, sends RED", Shape { opus_pt: 111, red_pt: Some(63), send_red: true, exts: 0, four_lines: true }),
+        ("other payload types 109/100, sends RED, shuffled ids", Shape { opus_pt: 109, red_pt: Some(100), send_red: true, exts: 1, four_lines: true }),
+        ("no RED, no audio level / abs-send-time, mic line only, no labels", Shape { opus_pt: 111, red_pt: None, send_red: false, exts: 2, four_lines: false }),
+    ];
+    let mut i = 0;
+    for (what, shape) in shapes {
+        i += 1;
+        let room = format!("#and{i}");
+        let (mut a, _) = login_token(&s, &format!("tel{i}")).await;
+        let (mut b, _) = login_token(&s, &format!("web{i}")).await;
+        let (mut c, _) = login_token(&s, &format!("eski{i}")).await;
+        a.ok("channel.join", json!({"name": room, "kind": "voice"})).await;
+        b.ok("channel.join", json!({"name": room})).await;
+        c.ok("channel.join", json!({"name": room})).await;
+        // The listener with RED (a browser), the listener without (an Opus-only peer).
+        let mut peers = Vec::new();
+        for (p, sh, send) in [
+            (&mut a, shape, true),
+            (&mut b, Shape { opus_pt: 111, red_pt: Some(63), send_red: false, exts: 0, four_lines: true }, false),
+            (&mut c, Shape { opus_pt: 111, red_pt: None, send_red: false, exts: 0, four_lines: true }, false),
+        ] {
+            p.ok("voice.join", json!({"room": room, "caps": ["queue"]})).await;
+            let (peer, offer, labels) = spawn_shaped(sh, send);
+            let mut params = json!({"room": room, "sdp": offer});
+            if labels.as_object().is_some_and(|m| !m.is_empty()) {
+                params["tracks"] = labels;
+            }
+            let ans = p.ok("voice.offer", params).await;
+            let sdp = ans["sdp"].as_str().unwrap().to_string();
+            if let Some(red) = sh.red_pt {
+                // The server answers RED first, with libwebrtc's fmtp, on the mic line.
+                let mline = sdp.split("\r\n").find(|l| l.starts_with("m=audio")).unwrap().to_string();
+                assert!(mline.split(' ').nth(3) == Some(&red.to_string()) || red != 63, "{what}: RED first in {mline}");
+                if red == 63 {
+                    assert!(sdp.contains(&format!("a=fmtp:63 {0}/{0}", sh.opus_pt)), "{what}: RED fmtp in the answer");
+                }
+            }
+            peer.offers.send(sdp).unwrap();
+            peers.push(peer);
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < deadline && (peers[1].received.load(Ordering::SeqCst) < 50 || peers[2].received.load(Ordering::SeqCst) < 50) {
+            for (p, peer) in [(&mut a, &peers[0]), (&mut b, &peers[1]), (&mut c, &peers[2])] {
+                for off in p.take_events("voice.offer").await {
+                    peer.offers.send(off["sdp"].as_str().unwrap().to_string()).unwrap();
+                }
+                while let Ok(ans) = peer.answers.try_recv() {
+                    p.ok("voice.answer", json!({"room": room, "sdp": ans})).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let (rb, rc) = (peers[1].received.load(Ordering::SeqCst), peers[2].received.load(Ordering::SeqCst));
+        assert!(rb >= 50, "{what}: the RED listener heard {rb} frames");
+        assert!(rc >= 50, "{what}: the Opus-only listener heard {rc} frames");
+        assert!(peers[1].red_in.load(Ordering::SeqCst) >= 50, "{what}: the RED listener gets RED");
+        assert_eq!(peers[2].red_in.load(Ordering::SeqCst), 0, "{what}: no RED to a listener without it");
+        for p in &peers {
+            assert_eq!(p.bad.load(Ordering::SeqCst), 0, "{what}: a frame came out changed");
+        }
+        for p in [&mut a, &mut b, &mut c] {
+            p.ok("voice.leave", json!({"room": room})).await;
+        }
+    }
 }

@@ -224,11 +224,13 @@ class Mobile {
   /// `screen`: the screen is being shared (a "mediaProjection" service, karar 0050 §H).
   /// `ptt`: listening to a telsiz channel (karar 0051 §B): a "mediaPlayback" service whose
   /// notification has a stop button (see [listen]). `nearby`: Yakındakiler (§A).
-  Future<void> service(bool on, {String title = 'Magnup', String text = '', bool voice = false, bool screen = false, bool nearby = false, bool ptt = false}) async {
+  /// `keep`: "always connected" is on (the Android side keeps the connection through
+  /// reboots and checks it while the phone sleeps only then).
+  Future<void> service(bool on, {String title = 'Magnup', String text = '', bool voice = false, bool screen = false, bool nearby = false, bool ptt = false, bool keep = false}) async {
     if (!isAndroid) return;
     try {
       if (on) {
-        await _ch.invokeMethod('service.start', {'title': title, 'text': text, 'voice': voice, 'screen': screen, 'nearby': nearby, 'ptt': ptt});
+        await _ch.invokeMethod('service.start', {'title': title, 'text': text, 'voice': voice, 'screen': screen, 'nearby': nearby, 'ptt': ptt, 'keep': keep});
       } else {
         await _ch.invokeMethod('service.stop');
       }
@@ -245,6 +247,8 @@ class Mobile {
     void Function()? onNetChanged,
     void Function(CallPush p, String action, String? shownFor)? onCallAction,
     void Function(bool on)? onPip,
+    void Function(String action, String account, int id, Map<dynamic, dynamic> args)? onTelecom,
+    void Function()? onKeepAlive,
   }) {
     if (!isAndroid) return;
     _ch.setMethodCallHandler((call) async {
@@ -265,6 +269,16 @@ class Mobile {
         case 'pip.changed':
           final a = call.arguments;
           onPip?.call(a is Map && a['on'] == true);
+        // 4.2.2: Android's call system: hang up / hold / mute from a Bluetooth headset, a
+        // car or a phone call coming in, and where the sound went.
+        case 'telecom.action':
+          final a = call.arguments;
+          if (a is Map) {
+            final id = int.tryParse('${a['call_id'] ?? ''}');
+            onTelecom?.call('${a['action'] ?? ''}', '${a['account'] ?? ''}', id ?? 0, a);
+          }
+        case 'keepalive':
+          onKeepAlive?.call();
       }
       return null;
     });
@@ -391,6 +405,36 @@ class Mobile {
       await _ch.invokeMethod('battery.ask');
     } catch (_) {}
   }
+
+  /// 4.2.2: makes sure the phone's microphone is not muted system-wide (Android keeps that
+  /// setting after the app that set it is gone). Returns whether it had been muted.
+  Future<bool> audioUnmute() async => await _invoke<bool>('audio.unmute') ?? false;
+
+  // ---- Android's call system (Telecom, self-managed; 4.2.2, docs/ANDROID-ARAMA.md)
+
+  /// Our outgoing call rings at the other end: Android learns we are in a call (a phone
+  /// call coming in then puts ours on hold instead of fighting for the microphone).
+  Future<void> telecomOutgoing(String account, int id, String peer, bool video) =>
+      _invoke<void>('telecom.outgoing', {'account': account, 'call_id': '$id', 'peer': peer, 'video': video});
+
+  /// The call is answered and talking (either direction).
+  Future<void> telecomActive(String account, int id, String peer, bool video, bool incoming) =>
+      _invoke<void>('telecom.active', {'account': account, 'call_id': '$id', 'peer': peer, 'video': video, 'incoming': incoming});
+
+  /// The call is over: `reason` is local, remote, missed, rejected, elsewhere or error.
+  Future<void> telecomEnd(String account, int id, String reason) =>
+      _invoke<void>('telecom.end', {'account': account, 'call_id': '$id', 'reason': reason});
+
+  /// The output the call's sound should use (earpiece, speaker, bluetooth, wired-headset).
+  /// Settings → Phone: use Android's call system (Telecom) or not (4.2.2).
+  Future<void> telecomEnable(bool on) => _invoke<void>('telecom.enable', {'on': on});
+
+  Future<void> telecomRoute(String route) => _invoke<void>('telecom.route', {'route': route});
+
+  /// 4.2.2: a short keep-alive while the phone sleeps with "always connected" on: the
+  /// Android side wakes Dart every few minutes ([listen]'s `onKeepAlive`) and keeps the CPU
+  /// awake for the given time while Dart checks its connections.
+  Future<void> keepAwake(int seconds) => _invoke<void>('wake.hold', {'seconds': seconds});
 }
 
 // ---------------------------------------------------------------- saved keys

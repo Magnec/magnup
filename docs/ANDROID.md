@@ -222,6 +222,7 @@ Google servisli telefonlara bildirim için. Yapılmazsa uygulama yalnızca Unifi
    - Hedef kitle: 13 yaş ve üzeri.
    - Uygulama erişimi: incelemeciler için chat.magnup.com'da bir deneme hesabı.
    - İzin açıklamaları: mikrofon/kamera (sesli ve görüntülü odalar), ön plan hizmeti türleri "mikrofon" (sesli oda) ve "uzaktan mesajlaşma" (kullanıcı açarsa sürekli bağlantı).
+   - **Kendi aramalarını yönetme** (`MANAGE_OWN_CALLS`, 4.2.2): Magnup aramaları Android'in arama sistemine (Telecom) "self-managed" olarak kaydolur (Bluetooth/araçtan yanıtlama, telefon görüşmesinde bekletme); normal izin, kullanıcıya sorulmaz. Ayrıntı: [ANDROID-ARAMA.md](ANDROID-ARAMA.md) §4.
    - **Tam ekran bildirim** (`USE_FULL_SCREEN_INTENT`, 4.0): Play Console'da "Tam ekran amaç" beyanı → kullanım: **arama** (gelen sesli/görüntülü aramalar). Android 14+ bu izni yalnızca arama ve alarm uygulamalarına kendiliğinden verir; verilmezse arama yine üst bildirim olarak çalar, Ayarlar → Bildirimler → Telefon'daki satır kullanıcıyı sistem sayfasına götürür.
 4. **Test → Dahili test** ile başla: `dist/magnup-<sürüm>.aab` dosyasını yükle, kendini test kullanıcısı ekle.
 5. Sorun yoksa **Üretim**'e yükselt.

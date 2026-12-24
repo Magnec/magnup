@@ -175,7 +175,13 @@ class VoiceBar extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color)),
             Text(
-              v.active ? (v.inCall ? l10n.voiceCallWith(v.callPeer ?? '', server) : '${v.room} · $server') : (v.error ?? ''),
+              v.active
+                  ? (v.held
+                      ? l10n.voiceOnHold
+                      : v.micProblem.isNotEmpty
+                          ? (v.micProblem == 'silent' ? l10n.voiceMicSilent : l10n.voiceMicNoSend)
+                          : (v.inCall ? l10n.voiceCallWith(v.callPeer ?? '', server) : '${v.room} · $server'))
+                  : (v.error ?? ''),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11.5, color: MagnupColors.muted),
@@ -521,6 +527,23 @@ class ReconnectingChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = AppScope.of(context).voice;
+    // 4.2.2: on hold for a phone call, or our microphone does not reach the others.
+    if (!v.reconnecting && (v.held || v.micProblem.isNotEmpty)) {
+      final text = v.held ? '${l10n.voiceOnHold} · ${l10n.voiceResume}' : (v.micProblem == 'silent' ? l10n.voiceMicSilent : l10n.voiceMicNoSend);
+      final chip = Container(
+        constraints: const BoxConstraints(maxWidth: 420),
+        margin: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(16)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(v.held ? Icons.pause_circle_outline : Icons.mic_off_rounded, size: 16, color: MagnupColors.warning),
+          const SizedBox(width: 8),
+          Flexible(child: Text(text, style: const TextStyle(fontSize: 12.5, color: Colors.white, fontWeight: FontWeight.w600))),
+        ]),
+      );
+      if (!v.held) return chip;
+      return Semantics(button: true, child: GestureDetector(onTap: AppScope.of(context).resumeFromHold, child: chip));
+    }
     if (!v.reconnecting) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

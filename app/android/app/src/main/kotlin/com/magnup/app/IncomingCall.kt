@@ -128,19 +128,52 @@ object IncomingCall {
             "call" -> {
                 val acc = accountFor(ctx, data)
                 // In front the app rings itself (its ringing card), so no second ring.
-                if (acc != null && !MainActivity.inFront) show(ctx, data, acc)
+                // 4.2.2: nor a call whose end arrived first (pushes may overtake each other).
+                val over = acc != null && isEnded(ctx, acc, data["call_id"] ?: "")
+                if (acc != null && !MainActivity.inFront && !over) show(ctx, data, acc)
                 true
             }
             "call_end" -> {
                 val acc = accountFor(ctx, data)
                 val id = data["call_id"]
-                // Only the notification shown for the same account goes.
-                if (acc != null && id != null) cancel(ctx, acc, id)
+                // Only the notification shown for the same account goes. 4.2.2: also the
+                // call in Android's call system, and the call is remembered as over, so its
+                // own ring push arriving late (pushes can overtake each other) stays quiet.
+                if (acc != null && id != null) {
+                    cancel(ctx, acc, id)
+                    MagnupTelecom.end(ctx, acc, id, "missed")
+                }
                 true
             }
             else -> false
         }
     }
+
+    // ---- calls that are over (4.2.2)
+
+    private const val ENDED = "magnup_calls_ended"
+
+    /**
+     * `account`'s call `callId` is over: a ring push for it is ignored for a while. Short:
+     * pushes overtake each other by seconds, and a server that restarts numbers its calls
+     * from 1 again (a new call may reuse the number later).
+     */
+    fun markEnded(ctx: Context, account: String?, callId: String) {
+        val prefs = ctx.getSharedPreferences(ENDED, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val ed = prefs.edit()
+        for ((k, v) in prefs.all) if (((v as? Long) ?: 0L) < now) ed.remove(k)
+        ed.putLong(callKey(account ?: "", callId), now + 90_000L)
+        ed.apply()
+    }
+
+    fun isEnded(ctx: Context, account: String?, callId: String): Boolean {
+        val until = ctx.getSharedPreferences(ENDED, Context.MODE_PRIVATE).getLong(callKey(account ?: "", callId), 0L)
+        return until >= System.currentTimeMillis()
+    }
+
+    /** The fields [show] was given for `account`'s call `callId`, while it rings. */
+    fun shownData(account: String?, callId: String): Map<String, String?>? = synchronized(shown) { shown[callKey(account ?: "", callId)] }
 
     private fun ensureChannel(nm: NotificationManager, res: Context) {
         val name = res.getString(R.string.call_channel_name)
@@ -277,6 +310,7 @@ object IncomingCall {
             }
         }
         cancel(ctx, account, callId)
+        MagnupTelecom.end(ctx, account, callId, "rejected")
         val m = HashMap(call)
         m["action"] = "decline"
         AppEngine.deliver(ctx, m)
@@ -309,10 +343,16 @@ object IncomingCall {
         return "ok"
     }
 
-    /** Shows the incoming call notification; false when Android does not let it ring. */
-    fun show(ctx: Context, data: Map<String, String?>, account: String? = null, silent: Boolean = false): Boolean {
+    /**
+     * Shows the incoming call notification; false when Android does not let it ring.
+     * `telecom`: also hand the call to Android's call system (4.2.2, [MagnupTelecom]).
+     */
+    fun show(ctx: Context, data: Map<String, String?>, account: String? = null, silent: Boolean = false, telecom: Boolean = true): Boolean {
         // Call ids are numbers; anything else is not a call this app can take.
         val id = data["call_id"]?.takeIf { it.isNotEmpty() && it.length <= 18 && it.all(Char::isDigit) } ?: return false
+        // The phone may be asleep: keep the CPU up long enough for the ring to start and for
+        // the Flutter side to follow up (a few seconds, released by itself).
+        wakeBriefly(ctx)
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
@@ -369,6 +409,7 @@ object IncomingCall {
         }
         // The ringtone repeats until answered, declined or timed out.
         if (!silent) n.flags = n.flags or Notification.FLAG_INSISTENT
+        if (telecom && !silent) MagnupTelecom.incoming(ctx, acc, id, name, data["from"] ?: "", video)
         try {
             nm.notify(nid, n)
         } catch (e: Exception) {
@@ -393,7 +434,18 @@ object IncomingCall {
         val acc = account ?: ""
         val data = synchronized(shown) { shown[callKey(acc, callId)] } ?: return
         if (!ringing(ctx, acc, callId)) return
-        show(ctx, data, acc, silent = true)
+        show(ctx, data, acc, silent = true, telecom = false)
+    }
+
+    private fun wakeBriefly(ctx: Context) {
+        try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "magnup:ring").apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun ensureSilentChannel(nm: NotificationManager, res: Context) {

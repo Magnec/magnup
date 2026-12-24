@@ -34,6 +34,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- 4.2.1: "always connected" comes back after a reboot or an update (BootReceiver). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 4.2.2: Magnup calls in Android's call system as a self-managed calling app
+         (MagnupTelecom): headset/car buttons, hold for phone calls, shared audio route. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
@@ -89,6 +92,19 @@
         <receiver
             android:name=".CallActionReceiver"
             android:exported="false" />
+        <!-- 4.2.2: the keep-alive alarm of "always connected" (KeepAlive). -->
+        <receiver
+            android:name=".KeepAliveReceiver"
+            android:exported="false" />
+        <!-- 4.2.2: Telecom binds here for Magnup's self-managed calls (MagnupTelecom). -->
+        <service
+            android:name=".MagnupConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".BootReceiver"
             android:exported="false">

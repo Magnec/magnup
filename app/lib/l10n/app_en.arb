@@ -6836,6 +6836,14 @@
   "voiceRouteRelayTcp": "Relay server (TURN, TCP)",
   "voiceRouteUnknown": "Unknown",
   "voiceReconnecting": "Reconnecting…",
+  "voiceOnHold": "On hold: a phone call is on",
+  "voiceResume": "Tap to resume",
+  "voiceMicNoSend": "Your microphone isn't reaching the others. Turn it off and on again; if that doesn't help, leave the call and join again.",
+  "voiceMicSilent": "Your microphone only gives silence: another app may be using it, or microphone access is off in the phone's settings.",
+  "setNoWakeTitle": "Calls can't wake this phone",
+  "setNoWakeSub": "No push service is set up for this phone (no Google services, no UnifiedPush app). With the app in the background or the phone locked, calls only arrive while \"Always connected\" is on.",
+  "setBatteryTitle": "Battery optimisation is on for Magnup",
+  "setBatterySub": "\"Always connected\" may be cut off while the phone sleeps, and calls may not arrive. Tap to turn it off for Magnup.",
   "voiceRinging": "Ringing…",
   "voiceConnected": "Voice connected",
   "voiceConnecting": "Connecting…",
@@ -7425,5 +7433,7 @@
   "e2eeChMemberVerified": "verified",
   "repShareText": "Share the decrypted text with the moderators (they can't see it otherwise)",
   "e2eeChServerDowngrade": "The server no longer reports this channel as encrypted; messages are not sent. This may indicate a problem with the server.",
-  "e2eeChPlainMark": "⚠ Not encrypted:"
+  "e2eeChPlainMark": "⚠ Not encrypted:",
+  "setTelecom": "Use Android's call system",
+  "setTelecomSub": "Answer with Bluetooth headsets and car buttons, and hold Magnup calls during phone calls. Turn off if your voice doesn't get through on this phone."
 }

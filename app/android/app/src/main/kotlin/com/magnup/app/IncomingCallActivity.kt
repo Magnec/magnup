@@ -144,6 +144,19 @@ class IncomingCallActivity : Activity() {
     companion object {
         private var current: WeakReference<IncomingCallActivity>? = null
 
+        /**
+         * Answers from this screen when it shows `account`'s call `callId` (4.2.2: Telecom's
+         * answer from a headset or car while it is up; an activity on screen may open
+         * MainActivity). Returns whether it did.
+         */
+        fun answerShown(account: String, callId: String): Boolean {
+            val a = current?.get() ?: return false
+            val c = a.call ?: return false
+            if ((c["account"] ?: "") != account || c["call_id"] != callId || a.isFinishing) return false
+            Handler(Looper.getMainLooper()).post { a.answer() }
+            return true
+        }
+
         /** Closes the screen when it shows `account`'s call `callId`. */
         fun close(account: String, callId: String) {
             Handler(Looper.getMainLooper()).post {

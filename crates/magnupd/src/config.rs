@@ -157,6 +157,10 @@ pub struct VoiceConfig {
     pub turn_tls_cert: String,
     #[serde(default)]
     pub turn_tls_key: String,
+    /// Redundant audio (RED, RFC 2198; 4.2.1): every audio packet also carries the one
+    /// before it, so a single lost packet is not heard. On by default.
+    #[serde(default = "yes")]
+    pub red: bool,
 }
 
 fn resume_seconds() -> u64 {
@@ -236,6 +240,7 @@ impl Default for VoiceConfig {
             turn_tls_port: 0,
             turn_tls_cert: String::new(),
             turn_tls_key: String::new(),
+            red: true,
         }
     }
 }

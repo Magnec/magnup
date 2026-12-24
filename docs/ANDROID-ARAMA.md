@@ -1,4 +1,256 @@
-# Android'de gelen arama: her durumda çalması ve yanıtlanması (4.2.1)
+# Android'de gelen arama: her durumda çalması ve yanıtlanması (4.2.1, 4.2.2)
+
+> 4.2.2 bölümü en üstte; 4.2.1'in incelemesi aşağıda olduğu gibi duruyor.
+
+## 4.2.2: tek yönlü ses, kilitli telefon, susmayan zil, Android'in arama sistemi
+
+Proje sahibinin 4.2.1 raporu (2026-12-24, gerçek telefonlar):
+
+1. Android uygulamasından ses karşıya hiç gitmiyor (sesli ve görüntülü, uygulama açıkken
+   de); Android karşıyı duyuyor.
+2. Telefon kilitliyken arama hiç gelmiyor.
+3. Web'den arandı, uygulama arkadaydı, üst bildirim geldi ve titredi; arayan açılmadan
+   kapattı; bildirim titremeye ve ekranda durmaya devam etti.
+4. Onay: Android'in arama sistemine (Telecom) bağlanmak (WhatsApp/Telegram gibi).
+
+Ortam 4.2.1'deki gibi: KVM yok, emülatör yok; kod incelemesi (flutter_webrtc 1.8.0 ve
+içindeki `io.github.webrtc-sdk:android:150.7871.10` dahil, Java/Kotlin kaynak ve bayt kodu),
+Kotlin derlemesi, Dart testleri (`magnup/android` kanalı taklit edilerek), sunucu testi.
+
+### 1. Android'den ses gitmiyor
+
+**İncelenen ve elenen olası nedenler** (kanıtıyla):
+
+- *4.2'nin mikrofon kısıtları* (`community_prefs.dart`, `optional` listesi). flutter_webrtc
+  Android `getUserMedia(audio)` → `MediaConstraintsUtils.parseMediaConstraints`: yalnız
+  `mandatory` (harita) ve `optional` (tek anahtarlı haritaların listesi) okunur, değerler
+  metne çevrilir; düz anahtarlar (`echoCancellation: true`) yok sayılır. Liste libwebrtc'de
+  `CopyConstraintsIntoAudioOptions` ile ses seçeneklerine çevrilir; tanımadığı adları
+  (`googEchoCancellation2`, `googDAEchoCancellation`, `googTypingNoiseDetection`,
+  `googNoiseSuppression2`, `googAutoGainControl2`) yok sayar. Bozuk biçim yok, iz `ended`
+  ya da `muted` olmaz, `getUserMedia` sessizce başka bir şeye dönmez. **Neden değil**; yine
+  de liste libwebrtc'nin okuduğu dört ada indirildi (testli).
+- *İzin*: izin yoksa `getUserMedia` hata verir ve 4.2.1'den beri arama "mikrofon yok" diye
+  biter; proje sahibi görüşmede karşıyı duyuyor, yani katılım başarılı. **Neden değil.**
+- *Sessize alma / bas-konuş / arka plan*: `voice.setBackground` yalnız görüntüyü ve kamerayı
+  etkiler, mikrofona dokunmaz; `muted` her katılımda `false` başlar (sunucu sahnede ya da
+  SPEAK hakkı yoksa `true` döndürür, bu da arayüzde görünür); `voiceMode` varsayılanı
+  `activity`. **Neden değil.**
+- *İz göndericiye takılmıyor mu*: teklif mikrofon açılmadan gider, iz sonra `replaceTrack`
+  ile takılır (4.0'dan beri, karar 0053). Android'de `rtpSenderReplaceTrack` →
+  `RtpSender.setTrack(track, false)`; libwebrtc'de `AudioRtpSender::SetSend` →
+  `SetAudioSend(ssrc, …)` → gönderim akışı başlar, ADM kaydı `AudioState::AddSendingStream`
+  ile açılır. Masaüstü uygulaması aynı yolu (aynı libwebrtc) kullanıyor ve sesi gidiyor.
+  Akış doğru; **ama** `MicGate` `replaceTrack` hata verirse hatayı yutuyor ve bir sonraki
+  sessize al/aç'a kadar yeniden denemiyordu: iz göndericiye hiç takılmazsa karşı hiçbir şey
+  duymaz ve hiçbir yerde görünmezdi. Düzeltildi (aşağıda).
+- *Ön plan hizmeti türü (Android 14)*: uygulama açıkken etkinlik görünür, mikrofon izinli;
+  görüşme bağlanınca hizmet `microphone` türüyle başlar. Uygulama açıkken **neden değil**;
+  arka planda yanıtlama (Bluetooth düğmesi, kilit ekranı) için aşağıda.
+- *Sunucu*: Android'in görüntüsü masaüstüne ulaşıyor, yani aynı taşıma üzerinden giden
+  paketler sunucuya varıyor. Ortam/SFU incelemesi (ayrı çalışma) Android biçimli teklifleri
+  dört çeşitle denedi: sunucu sesi doğru iletiyor.
+- **Asıl neden büyük olasılıkla karşı taraf**: aynı incelemede **web uygulamasının uzak sesi
+  hiç çalmadığı** bulundu (`voice.dart` web'de uzak ses izini bir oynatıcıya bağlamıyordu,
+  `totalSamplesReceived` 0 kalıyordu). Proje sahibinin denemesinde karşı taraf web'di:
+  "Android'in sesi gitmiyor" aslında "web Android'in sesini çalmıyor". Bu, o çalışmada
+  düzeltildi.
+
+**Bulunan istemci hataları (Android'e özgü ya da Android'de görünür):**
+
+1. **Telefonun mikrofonu sistem çapında sessizde kalabiliyor.** `AudioManager.setMicrophoneMute`
+   bütün telefonun ayarıdır ve onu koyan uygulama gittikten sonra da kalır (başka bir arama
+   uygulaması, bir telefon görüşmesi, kendi önceki aramamız). flutter_webrtc'nin ses yönetimi
+   (`AudioSwitch`) etkinleşirken `mute(false)` der ve kapanırken eski hâli **geri yükler**.
+   Sessizdeki mikrofon sıfır kaydeder: paketler gider, içi sessizlik; karşı taraf hiçbir şey
+   duymaz, hiçbir şey hata vermez. Artık her katılımda ve sessizlik algılanınca Android
+   tarafı `audio.unmute` ile denetleyip açar.
+2. **Eş bağlantı hiç `dispose` edilmiyordu**, yalnız `close`. flutter_webrtc Android'de ses
+   yönetimini (çağrı ses kipi `MODE_IN_COMMUNICATION`, ses odağı) son eş bağlantı
+   `dispose` edilince bırakır. Bu yüzden ilk aramadan sonra telefon süreç boyunca "çağrı"
+   kipinde kalıyordu (müzik çağrı akışından çalıyor, sonraki aramalar ses yönetimini yeniden
+   başlatmıyor, `mute(false)` bir daha çağrılmıyordu). Artık `close` + `dispose`.
+3. **`MicGate` başarısız `replaceTrack`'i yeniden denemiyordu** (yukarıda). Artık kendiliğinden
+   3 kez yeniden dener.
+4. **Hiçbir şey "sesiniz gitmiyor" demiyordu.** Yeni `MicHealth` (`voice_signal.dart`):
+   görüşme istatistiklerinden (her 2 s) mikrofon hattının `outbound-rtp.packetsSent` ve
+   `media-source.totalAudioEnergy` değerlerine bakar. Mikrofon açıkken:
+   - paket çıkmıyorsa: 4 s sonra iz yeniden takılır, 8 s sonra mikrofon yeniden açılır,
+     12 s sonra görüşme ekranında "Mikrofonunuzun sesi karşıya gitmiyor" yazar;
+   - paketler çıkıyor ama enerji tam sıfırsa (dijital sessizlik: sistem susturmuş, başka bir
+     uygulama mikrofonu tutuyor, uygulama izinsiz arka plandan kaydediyor, telefonun
+     mikrofon erişimi anahtarı kapalı): 8 s sonra sistem mikrofonu açılır ve mikrofon
+     yeniden açılır, 24 s sonra "Mikrofonunuz yalnız sessizlik veriyor: …" yazar. Gerçek bir
+     mikrofon sessiz odada da biraz gürültü duyar, gürültü bastırma açıkken bile enerji
+     tam sıfır kalmaz.
+   Bu, gerçek telefonda kök nedeni de söyler: uyarı hiç çıkmıyorsa ses telefondan çıkıyor
+   demektir (sorun sunucuda/karşı tarafta), "gitmiyor" çıkıyorsa iz/gönderim, "sessizlik"
+   çıkıyorsa Android'in kaydı.
+5. Ses yolu: ses yönetimi her aramada yeniden etkinleştiği için (2.) flutter_webrtc ilk uzak
+   ses geldiğinde kendi varsayılanına (hoparlör) dönebilir; seçilen yol (sesli aramada
+   ahize) uzak ses gelince yeniden uygulanır.
+
+**Sonuç**: Android tarafında sesi her aramada, uygulama açıkken de "hiç" göndermeyen kesin
+bir hata **bulunamadı**; mikrofon akışı ve kısıtlar libwebrtc düzeyinde doğru. Bulunan
+1–3 belirli durumlarda (sistem mikrofonu sessizde kalmış, `replaceTrack` reddi, ikinci
+arama) sesi kesebilen gerçek ama koşullu hatalar ve düzeltildi. Asıl şikâyetin en olası
+nedeni web'in uzak sesi çalmamasıdır (yukarıda). `MicHealth` uyarısı telefonda hangisi
+olduğunu gösterir: uyarı yoksa ses telefondan çıkıyor demektir.
+
+### 2. Telefon kilitliyken arama gelmiyor
+
+İki yol var:
+
+- **Push (uygulama kapalı/uyuyor)**: resmi sunucunun ağ geçidinde Firebase anahtarı yok
+  (GORUSMELER-4-2 §5.4), UnifiedPush uygulaması da yoksa push yok. "Hep bağlı kal" kapalıyken
+  bağlantılar arka planda 45 s sonra uyutulur: o andan sonra arama gelmez.
+  - **Hata**: Ayarlar'daki uyarı yalnız sunucunun "bu telefonu çaldıramam" yanıtına
+    (`no_fcm`, `no_gateway`, `unreachable`) bakıyordu. Telefonun hiç uyandırma adresi
+    yoksa (yapıda Firebase yok ya da Google servisleri yok, UnifiedPush uygulaması yok)
+    sunucuya kayıt olunmaz, sunucu `none` der ve **hiçbir uyarı çıkmıyordu**. Artık bu durumda
+    "Aramalar bu telefonu uyandıramıyor … yalnız 'Hep bağlı kal' açıkken gelir" yazar.
+  - "Hep bağlı kal" açık ama Magnup pil iyileştirmesinden muaf değilse ayrı bir uyarı ve
+    sistem sayfasına giden düğme.
+- **Açık bağlantı ("Hep bağlı kal")**: ön plan hizmeti süreci tutar, Android ön plan
+  hizmetine Doze'da da ağ verir (`FOREGROUND_SERVICE` süreç durumu), ama CPU uyur. Bağlantı bu
+  sırada ölürse (ağ değişti, modem boştaki bağlantıyı kesti) çekirdek bunu ancak 75 s
+  sessizlikten sonra anlar ve CPU uyurken zamanlayıcılar ilerlemez: ölü bağlantıyla arama
+  çalmaz.
+  - **KeepAlive**: "hep bağlı" hizmeti çalışırken ~10 dakikada bir Doze'da izinli bir alarm
+    (`setAndAllowWhileIdle`) telefonu birkaç saniye uyandırır, Dart her Magnup bağlantısına
+    `ping` atar, yanıt yoksa hemen yeniden bağlanır; Dart çalışmıyorsa başlatılır.
+  - **Ağ değişince** (Wi-Fi ↔ mobil) yalnız görüşme değil, arka plandaki bütün bağlantılar da
+    `ping` ile denetlenir, ölü olan hemen yeniden açılır.
+  - Gelen aramanın bildirimi gösterilirken CPU 10 s uyanık tutulur (bildirim ve Dart'ın
+    devamı uykuya takılmasın).
+
+### 3. Arayan kapattı, bildirim çalmaya devam etti
+
+Bildirimin anahtarı tutarlı (Dart `s.info.id` ↔ yerel `account|call_id`; test eklendi).
+Asıl neden:
+
+- **Bağlantı çalma sırasında uyutuluyordu.** "Hep bağlı kal" kapalıyken uygulama arkaya
+  geçince 45 s'lik zamanlayıcı kurulur ve süresi dolunca bağlantıları **arama çalarken bile**
+  kapatırdı (yalnız sesli oda denetleniyordu, çalan arama değil). Arama zamanlayıcının
+  sonuna yakın geldiyse bildirim çaldı, bağlantı altından kapandı, arayanın kapatması
+  (`call.state ended`) gelemedi; sunucu arayanın telefonuna push da atmadı, çünkü çalmaya
+  başladığında telefon çevrimiçiydi (`pushed` boş). Bildirim 45 s dolana kadar titredi.
+  Ağ kopması ya da Doze'da ölen bağlantı aynı sonucu verir.
+
+Düzeltmeler:
+
+- Uygulama: çalan ya da süren arama varken bağlantılar uyutulmaz; zamanlayıcı aramadan sonra
+  yeniden başlar.
+- Uygulama: çalan aramanın bağlantısı koparsa hemen yeniden bağlanılır (çekirdeğin artan
+  bekleme süresi beklenmez); `ready` sonrası sunucu çalmayı yineler ya da arama 6 s içinde
+  düşer (`_callAfterReady`) ve bildirim kalkar.
+- **Sunucu (öneri, bu dalda yok)**: çalarken biten aramada `call_end` push'u yalnız
+  çalınan (`pushed`) telefonlara gidiyor; çalmaya bağlantıdan başlayıp sonra bağlantısı
+  kopan telefona gitmiyor. `end_call`'da aranan kişinin o an çevrimdışı telefonlarını da
+  (`call_targets`) eklemek bunu kapatır; yama ve testi hazır, `voice.rs` başka bir çalışmada
+  değiştiği için birleştirmeye bırakıldı. Push'u olmayan resmi sunucuda (Firebase anahtarı
+  yok) zaten etkisiz; uygulama tarafındaki düzeltmeler bu durumda yeterli.
+- Yerel: `call_end` push'u bildirimi, tam ekran arama ekranını ve Telecom aramasını
+  kaldırır ve aramayı 90 s "bitti" olarak hatırlar: push'lar birbirini geçip `call_end`
+  önce gelirse geç gelen çalma push'u çalmaz.
+
+Öteki "zil susmuyor / eski ekran kalıyor" yolları:
+
+| Durum | Ne olur (4.2.2) | Durum |
+|---|---|---|
+| Arayan çalarken kapattı, bağlantı açık | `call.state ended` → Dart → `call.cancel` (bildirim + yerel ekran) + `telecom.end missed` | kod + Dart testi |
+| Arayan kapattı, bağlantı çalarken koptu/uyutuldu | Uyutulmaz; koparsa hemen yeniden bağlanır, `ready` sonrası arama 6 s içinde düşer | kod + Dart testi |
+| Başka cihazda yanıtlandı | `answered_elsewhere` → kalkar, Telecom "başka yerde yanıtlandı" | kod + Dart testi |
+| Başka cihazda reddedildi | `ended declined` (aynı yol) | kod |
+| Cevapsız (sunucunun çalma süresi) | `ended missed`; yerelde `setTimeoutAfter` 45 s, yerel ekran 45 s, Telecom 50 s | kod |
+| Uygulama çalarken öldürüldü | Bildirim 45 s sonra kendi kalkar; sunucunun `call_end` push'u (push varsa) hemen kaldırır | kod |
+| Dart hiç çalışmıyor (push ile çaldı) | `call_end` push'u yerelde işlenir (Dart gerekmez) | kod |
+| `call_end` push'u çalma push'undan önce geldi | Çalma push'u yok sayılır (90 s) | kod |
+
+### 4. Android'in arama sistemi (Telecom, self-managed)
+
+Proje sahibi onayladı (Bluetooth/araçtan yanıtlama, telefon görüşmesinde bekletme, Rahatsız
+Etmeyin uyumu, ses yönlendirmesi). `androidx.core:core-telecom` Gradle önbelleğinde yok
+(çevrimdışı derleme), platformun `ConnectionService` API'si doğrudan kullanıldı
+(`MagnupTelecom.kt`).
+
+Tasarım:
+
+- `MANAGE_OWN_CALLS` izni (normal izin, kendiliğinden verilir), `MagnupConnectionService`
+  (`BIND_TELECOM_CONNECTION_SERVICE`), `CAPABILITY_SELF_MANAGED` + görüntülü arama yetenekli
+  bir `PhoneAccount` ("Magnup aramaları"), ilk aramada kaydedilir.
+- **Gelen arama**: `IncomingCall.show` bildirimi eskisi gibi hemen gösterir (Dart'sız da) ve
+  aramayı `addNewIncomingCall` ile Telecom'a verir. Telecom bağlantıyı oluşturur (çalıyor);
+  `onShowIncomingCallUi` bizim bildirimimizi/yerel ekranı kullanır (bildirim yoksa yeniden
+  gösterir). Bluetooth kulaklık / araç / saat:
+  - **Yanıtla** (`onAnswer`): yerel arama ekranı açıksa onun Yanıtla'sı (ekrandaki etkinlik
+    MainActivity'yi açabilir); değilse MainActivity yanıt anahtarıyla açılmaya çalışılır ve
+    arama ayrıca Dart'a verilir (Android arka plandan etkinlik açtırmazsa da yanıtlansın).
+  - **Reddet** (`onReject`): bildirimdeki Reddet ile aynı (`IncomingCall.decline`).
+- **Giden arama**: Dart arama başlayınca `telecom.outgoing` → `placeCall` → bağlantı
+  "aranıyor"; yanıtlanınca `telecom.active` → `setActive`.
+- Uygulama öndeyken yanıtlanan gelen arama (bildirim gösterilmemişti): `telecom.active`
+  Telecom'a hemen etkin olarak eklenir.
+- **Bitiş**: Dart her bitişte `telecom.end {reason}` (local, remote, missed, rejected,
+  elsewhere, error) → `setDisconnected(DisconnectCause)` + `destroy`. Dart, aramanın durumunu
+  her yeniden çizimde ve her bitişte (`_callGone`) Telecom'la eşitler (`_syncTelecom`).
+- **Bekletme**: `CAPABILITY_HOLD | SUPPORT_HOLD`. Görüşme sırasında telefon görüşmesi
+  yanıtlanınca Android `onHold` der: Dart mikrofonu göndericiden alır ve gelen sesi kapatır
+  (kişinin kendi sessize almasına dokunmadan), ekranda "Beklemede"; `onUnhold` ya da
+  "Sürdürmek için dokunun" geri alır. Telefon görüşmesi Magnup görüşmesi sürerken "bekleyen
+  arama" olarak çalar.
+- **Ses yolu**: uygulama yol seçince (`_applyRoute`) Telecom'a da söylenir
+  (API 34+ `requestCallEndpointChange`, öncesi `setAudioRoute`); Telecom yolu değiştirince
+  (kulaklık bağlandı, sistemin kendi denetimi) Dart'a `route` gelir ve flutter_webrtc aynı
+  yola geçer. Kulaklığın sessize alma düğmesi `mute` olarak gelir. `setAudioModeIsVoip(true)`.
+- **Desteklenmeyen telefon**: `android.software.connectionservice` yoksa, izin yoksa ya da
+  kayıt bir kez hata verirse Telecom süreç boyunca kapanır; aramalar 4.2.1'deki gibi çalışır
+  (bildirim, yerel ekran, flutter_webrtc ses yolu). Telecom bağlantıyı reddederse
+  (`onCreate…ConnectionFailed`: acil arama, bekletilemeyen başka arama) yalnız bizim
+  bildirimimiz kalır.
+- Rahatsız Etmeyin: bildirim `CATEGORY_CALL` ve kişi bilgisiyle; Telecom'daki self-managed
+  arama sistemin "görüşmede" durumunu doğru gösterir. "Aramalar: herkes" dışında DND
+  Magnup aramasını yine susturabilir (sınır).
+
+Sınırlar / cihazda denenecek: arka planda (ekran açık, kilit açık, uygulama arkada) Bluetooth
+ile yanıtlamada Android 14+ mikrofonu arka plandan açmaya izin vermeyebilir; `MicHealth`
+o zaman "yalnız sessizlik" uyarısını gösterir ve uygulamayı öne getirmek sesi açar.
+
+### 4.2.2 senaryo matrisi (eklenenler)
+
+| Durum | Ne olur | Durum |
+|---|---|---|
+| Uygulama açık, sesli/görüntülü, mikrofon sistemde sessizde kalmış | Katılımda `audio.unmute` açar | kod |
+| `replaceTrack` bir an reddedildi | `MicGate` 3 kez yeniden dener | kod + test |
+| Mikrofon hattından paket çıkmıyor | 4 s iz yeniden, 8 s mikrofon yeniden, 12 s uyarı | kod + test |
+| Paketler sessizlik taşıyor | 8 s sistem mikrofonu + mikrofon yeniden, 24 s uyarı | kod + test |
+| İkinci arama (aynı süreç) | Ses yönetimi yeniden başlar (`dispose`), seçilen yol korunur | cihaz |
+| Kilitli, "hep bağlı" kapalı, push yok | Arama gelmez; Ayarlar'da "Aramalar bu telefonu uyandıramıyor" | kod |
+| Kilitli, "hep bağlı" açık, Doze | Alarm ~10 dk'da bir bağlantıyı denetler; ağ değişince hemen | cihaz |
+| "Hep bağlı" açık, pil iyileştirmesi açık | Ayarlar'da uyarı + sistem sayfası | kod |
+| Bluetooth kulaklıktan yanıtla/reddet/kapat | Telecom `onAnswer`/`onReject`/`onDisconnect` | cihaz |
+| Görüşmede telefon görüşmesi yanıtlandı | Magnup "Beklemede", bitince sürdür | cihaz |
+| Araç/kulaklık bağlandı | Ses yolu Telecom'dan Dart'a, flutter_webrtc izler | cihaz |
+| Telecom yok / reddetti | 4.2.1 davranışı | kod |
+
+### Gerçek telefonda denenecekler (4.2.2)
+
+1. Uygulama açıkken web'den sesli ve görüntülü arama: Android'in sesi karşıya gidiyor mu?
+   Gitmiyorsa görüşme ekranında hangi uyarı çıkıyor ("gitmiyor" / "yalnız sessizlik" / hiç)?
+2. Aynı aramayı ikinci kez (uygulamayı kapatmadan) ve bir müzik uygulaması çaldıktan sonra.
+3. "Hep bağlı kal" kapalı, Ayarlar → Telefon'da "Aramalar bu telefonu uyandıramıyor" görünüyor mu?
+4. "Hep bağlı kal" açık, pil iyileştirmesi kapalı: telefon kilitli 15–30 dk bekledikten sonra
+   arama geliyor mu? Wi-Fi'yi kapatıp mobil veriyle de.
+5. Uygulama arkada, web'den ara, çalarken web'den kapat: bildirim hemen kalkıyor mu? Aynısını
+   uygulamayı arkaya aldıktan ~40 s sonra arayarak.
+6. Bluetooth kulaklıkla gelen aramayı yanıtla / reddet; görüşmede kulaklıktan kapat.
+7. Magnup görüşmesi sürerken telefonla aranıp hücresel aramayı yanıtla: Magnup "Beklemede"
+   olmalı; hücresel bitince "Sürdürmek için dokunun".
+8. Görüşmede kulaklık/araç bağla-çıkar: ses doğru yere geçiyor mu?
+
+---
+
+## 4.2.1 incelemesi
 
 4.2.0'dan sonra proje sahibi: "gelen sesli/görüntülü aramada Yanıtla düğmesi yok, arama
 yanıtlanamıyor". Bu belge Android'in yerel tarafını (Kotlin: `IncomingCall`, `MainActivity`,
@@ -175,3 +427,8 @@ geri gelince eskisi gibi bildirim kalkar, kart çalar. Test: `android_call_test.
   hücresel aramayı beklemeye alma, DND'de arama uygulaması gibi davranma, sistemin arama
   ekranıyla uyum. Büyük bir iş ve `MANAGE_OWN_CALLS` izni; ayrı bir karar konusu.
 - Resmi sunucuya Firebase anahtarı (GORUSMELER-4-2 §5.4): uygulama kapalıyken push'la çalma.
+
+
+## Telecom'u kapatma anahtarı (4.2.2)
+
+Ayarlar → Telefon → **Android'in arama sistemini kullan** (varsayılan açık). Telecom ile flutter_webrtc telefonun ses kipini ve ses odağını ayrı ayrı yönetiyor; bazı telefonlarda bu çakışabilir (bağımsız inceleme, TUR-25). Böyle bir telefonda anahtar kapatılınca Telecom hiç kullanılmaz ve uygulama 4.2.1'deki gibi çalışır. Tercih hem uygulamanın ayarlarında hem yerel tarafta (`magnup_telecom` SharedPreferences) tutulur.

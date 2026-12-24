@@ -15,7 +15,11 @@ import 'plat/plat.dart' as plat;
 import '../l10n/l10n.dart';
 import 'web_input.dart';
 
-const _version = '4.1.0';
+/// The app's version as the web build reports it (Settings → About, `hello.client`).
+/// package-server.sh passes the real one (`--dart-define=MAGNUP_VERSION=…` from Cargo.toml);
+/// the default must equal pubspec.yaml's version — test/version_test.dart checks it, so a
+/// release can no longer ship with a stale number (4.2.x web builds said 4.1.0).
+const _version = String.fromEnvironment('MAGNUP_VERSION', defaultValue: '4.2.2');
 
 class _Account {
   _Account(this.id, this.name, this.server, this.username, this.autoconnect, this.ignore);

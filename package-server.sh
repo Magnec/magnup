@@ -20,7 +20,7 @@ if [[ -z "$FL" && -d /tmp/flutter-sdk/bin && -O /tmp/flutter-sdk && -O /tmp/flut
    && [[ -z "$(find /tmp/flutter-sdk /tmp/flutter-sdk/bin -maxdepth 0 -perm /022)" ]]; then
   FL=/tmp/flutter-sdk/bin
 fi
-( cd app && PATH="${FL:+$FL:}$PATH" flutter build web --release --no-wasm-dry-run >/dev/null )
+( cd app && PATH="${FL:+$FL:}$PATH" flutter build web --release --no-wasm-dry-run --dart-define=MAGNUP_VERSION="$VER" >/dev/null )
 cp -r app/build/web "target/$OUT/web"
 tar -C app/build -czf "target/magnupd-web-$VER.tar.gz" web
 cp packaging/server/install.sh "target/$OUT/install.sh"

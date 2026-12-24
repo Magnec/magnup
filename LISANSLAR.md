@@ -12,6 +12,7 @@ Telif hakkı / Copyright (C) 2026 Magnec ve Ümit Altun / Magnec and Ümit Altun
 | Protokol ve belgeler · Protocol and documentation: `protokol/`, `docs/` | **CC BY 4.0** | [`protokol/LICENSE`](protokol/LICENSE), [`docs/LICENSE`](docs/LICENSE) |
 | Yazı tipleri · Fonts (Manrope, Inter, JetBrains Mono; MagnupGlyphs) | SIL OFL 1.1; Bitstream Vera | `app/assets/fonts/*-OFL.txt`, `site/fonts/*-OFL.txt`, `app/assets/fonts/MagnupGlyphs-LICENSE.txt` |
 | Satranç taşları · Chess pieces (cburnett) | BSD | [`app/assets/chess/LICENSE.txt`](app/assets/chess/LICENSE.txt) |
+| `third_party/str0m`: str0m 0.11.1'in değiştirilmiş kopyası (RED ses biçimi) · a modified copy of str0m 0.11.1 (RED audio) | **MIT OR Apache-2.0** | [`third_party/str0m/LICENSE-MIT.txt`](third_party/str0m/LICENSE-MIT.txt) |
 | Bağımlılıklar · Dependencies | kendi lisansları · their own licenses | [`docs/UCUNCU-TARAF.md`](docs/UCUNCU-TARAF.md) |
 
 ## Ne anlama geliyor

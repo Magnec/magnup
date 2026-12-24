@@ -48,6 +48,13 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::oneshot;
 
+/// Redundant audio (RED) is offered (`voice.red`, on by default); set once at start.
+static RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// How long a muted microphone's audio is still forwarded (its closing silence).
+const MUTE_GRACE: Duration = Duration::from_millis(300);
+/// The payload type the SFU gives RED (Chrome uses 63 too).
+const RED_PT: u8 = 63;
+
 /// One-to-one calls one person may start per minute (no ringing or push spam).
 const CALLS_PER_MINUTE: usize = 5;
 
@@ -401,6 +408,7 @@ pub async fn start(app: &Arc<App>) {
     if !v.enabled {
         return;
     }
+    RED.store(v.cfg.red, Ordering::Relaxed);
     let ip = detect_ip(&v.cfg);
     let bind_ip: IpAddr = if ip.is_loopback() { ip } else { IpAddr::from([0, 0, 0, 0]) };
     let socket = match UdpSocket::bind(SocketAddr::new(bind_ip, v.cfg.udp_port)) {
@@ -603,6 +611,161 @@ fn tcp_send(out: &TcpOut, dest: SocketAddr, data: &[u8]) -> bool {
             map.remove(&dest);
             false
         }
+    }
+}
+
+/// The SDP the server sends: TCP candidates fixed, RED made usable.
+fn outgoing_sdp(sdp: String) -> String {
+    with_red(fix_tcp_candidates(sdp))
+}
+
+/// RED (RFC 2198) on audio lines, as libwebrtc wants it: `a=fmtp:63 111/111` (str0m does
+/// not write it; without it Chrome receives RED but never sends it) and RED first among
+/// the formats, so the client's encoder sends redundant audio on its microphone line.
+/// Lines without RED (the client did not offer it) are left alone.
+fn with_red(sdp: String) -> String {
+    let red_map = format!("a=rtpmap:{RED_PT} red/48000/2");
+    if !sdp.contains(&red_map) {
+        return sdp;
+    }
+    let mut out: Vec<String> = Vec::new();
+    // Per audio section: the index of its m= line, whether it has RED, its Opus PT and
+    // whether a RED fmtp is there already.
+    struct Sec {
+        m: usize,
+        red: bool,
+        opus: Option<String>,
+        fmtp: bool,
+        after_red_map: usize,
+    }
+    let mut secs: Vec<Sec> = Vec::new();
+    for l in sdp.split("\r\n") {
+        if l.starts_with("m=") {
+            secs.push(Sec { m: out.len(), red: false, opus: None, fmtp: !l.starts_with("m=audio"), after_red_map: 0 });
+        } else if let Some(sec) = secs.last_mut() {
+            if l == red_map {
+                sec.red = true;
+                sec.after_red_map = out.len() + 1;
+            } else if let Some(rest) = l.strip_prefix("a=rtpmap:") {
+                if let Some((pt, name)) = rest.split_once(' ') {
+                    if name.to_ascii_lowercase().starts_with("opus/48000") {
+                        sec.opus = Some(pt.to_string());
+                    }
+                }
+            } else if l.starts_with(&format!("a=fmtp:{RED_PT} ")) {
+                sec.fmtp = true;
+            }
+        }
+        out.push(l.to_string());
+    }
+    // Back to front, so the indexes stay right while lines are inserted.
+    for sec in secs.iter().rev() {
+        if !sec.red || !out[sec.m].starts_with("m=audio") {
+            continue;
+        }
+        let Some(opus) = &sec.opus else { continue };
+        if !sec.fmtp {
+            out.insert(sec.after_red_map, format!("a=fmtp:{RED_PT} {opus}/{opus}"));
+        }
+        // m=audio PORT PROTO PT PT …: RED first.
+        let parts: Vec<&str> = out[sec.m].split(' ').collect();
+        if parts.len() > 3 {
+            let red = RED_PT.to_string();
+            let mut pts: Vec<&str> = parts[3..].iter().copied().filter(|p| *p != red).collect();
+            pts.insert(0, &red);
+            out[sec.m] = format!("{} {}", parts[..3].join(" "), pts.join(" "));
+        }
+    }
+    out.join("\r\n")
+}
+
+/// A RED payload: its redundant blocks (offset back from the packet's timestamp, data)
+/// and the primary frame. None when it does not parse.
+type RedParts<'a> = (Vec<(u16, &'a [u8])>, &'a [u8]);
+
+fn red_parse(p: &[u8]) -> Option<RedParts<'_>> {
+    let mut i = 0;
+    let mut heads: Vec<(u16, usize)> = Vec::new();
+    loop {
+        let b0 = *p.get(i)?;
+        if b0 & 0x80 == 0 {
+            i += 1;
+            break;
+        }
+        let h = p.get(i..i + 4)?;
+        let off = ((h[1] as u16) << 6) | ((h[2] as u16) >> 2);
+        let len = (((h[2] & 0x03) as usize) << 8) | h[3] as usize;
+        heads.push((off, len));
+        i += 4;
+    }
+    let mut blocks = Vec::with_capacity(heads.len());
+    for (off, len) in heads {
+        blocks.push((off, p.get(i..i + len)?));
+        i += len;
+    }
+    Some((blocks, p.get(i..)?))
+}
+
+/// Builds a RED payload with Opus payload type `pt` for every block.
+fn red_build(pt: u8, redundant: &[(u16, &[u8])], primary: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + primary.len() + redundant.iter().map(|r| 4 + r.1.len()).sum::<usize>());
+    for (off, data) in redundant {
+        let len = data.len();
+        out.extend_from_slice(&[0x80 | (pt & 0x7f), (off >> 6) as u8, (((off & 0x3f) as u8) << 2) | ((len >> 8) as u8 & 0x03), (len & 0xff) as u8]);
+    }
+    out.push(pt & 0x7f);
+    for (_, data) in redundant {
+        out.extend_from_slice(data);
+    }
+    out.extend_from_slice(primary);
+    out
+}
+
+/// How many earlier frames each RED packet carries: two, so a loss of two packets in a
+/// row (common on mobile links) is still not heard. Chrome's own RED carries one.
+const RED_DEPTH: usize = 2;
+/// Earlier frames further back than this (RTP time at 48 kHz, 60 ms) are not sent again:
+/// across a DTX pause they would be useless.
+const RED_MAX_BACK: u64 = 2880;
+
+/// A RED payload for `primary` at RTP time `ts`: the sender's own redundant blocks
+/// (`given`, offsets back from `ts`) and this viewer's history of forwarded frames merged,
+/// the newest [`RED_DEPTH`] distinct earlier frames, oldest first.
+fn red_with_history(pt: u8, ts: u64, given: &[(u16, &[u8])], primary: &[u8], history: &std::collections::VecDeque<(u64, Vec<u8>)>) -> Vec<u8> {
+    let mut pick: Vec<(u16, &[u8])> = Vec::with_capacity(RED_DEPTH);
+    let mut cands: Vec<(u64, &[u8])> = given.iter().map(|(o, d)| (*o as u64, *d)).collect();
+    for (t, data) in history.iter() {
+        if ts > *t {
+            cands.push((ts - *t, data.as_slice()));
+        }
+    }
+    cands.retain(|(off, data)| *off > 0 && *off <= RED_MAX_BACK && data.len() < 1024);
+    cands.sort_by_key(|c| c.0);
+    cands.dedup_by_key(|c| c.0);
+    // The packet stays within one datagram: the oldest blocks give way first (only large
+    // frames, a high-bitrate sender's, reach this; plain voice is ~100 bytes a frame).
+    let mut size = primary.len() + 1;
+    for (off, data) in cands.into_iter().take(RED_DEPTH) {
+        if size + 4 + data.len() > RED_MAX_PAYLOAD {
+            break;
+        }
+        size += 4 + data.len();
+        pick.push((off as u16, data));
+    }
+    pick.reverse();
+    red_build(pt, &pick, primary)
+}
+
+/// The largest RED payload built (bytes): with SRTP and RTP headers and extensions it still
+/// fits a 1280-byte datagram, so it is never split into IP fragments (a lost fragment loses
+/// the whole packet, the opposite of what RED is for).
+const RED_MAX_PAYLOAD: usize = 1100;
+
+/// Keeps the last [`RED_DEPTH`] forwarded frames of an audio line.
+fn remember_audio(history: &mut std::collections::VecDeque<(u64, Vec<u8>)>, ts: u64, data: &[u8]) {
+    history.push_back((ts, data.to_vec()));
+    while history.len() > RED_DEPTH {
+        history.pop_front();
     }
 }
 
@@ -1513,8 +1676,19 @@ fn end_call(app: &App, id: u64, reason: &str) {
     }
     let frame = event("call.state", json!({"id": id, "room": room, "state": "ended", "reason": reason}));
     app.hub.send_users(&[call.caller, call.callee], &frame, None);
-    if call.answered.is_none() && !call.pushed.is_empty() {
-        crate::api::push::call_end(app, id, reason, &call.pushed);
+    if call.answered.is_none() {
+        // 4.2.2: also the callee's phones that were online when it started ringing (they
+        // rang over their connection, so no push went to them) and are not online now: the
+        // connection dropped or was put to sleep while it rang, and this `call.state` above
+        // cannot reach them. Without the push their notification kept ringing until it
+        // timed out, as if the call went on. A phone that never rang drops it quietly.
+        let mut phones = call.pushed.clone();
+        for ph in crate::api::push::call_targets(app, call.callee, call.caller) {
+            if !phones.iter().any(|x| x.id == ph.id) {
+                phones.push(ph);
+            }
+        }
+        crate::api::push::call_end(app, id, reason, &phones);
     }
     // Rendered in each reader's language (crate::i18n); every translation starts with 📞
     // (db::has_written_to skips these lines by that prefix).
@@ -1687,7 +1861,15 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
                     watch_answered(app, id, at);
                     // The callee's other devices stop ringing, phones included.
                     app.hub.send_user(me.id, &event("call.state", json!({"id": id, "room": format!("call:{id}"), "state": "answered_elsewhere"})), Some(conn.id));
-                    let others: Vec<_> = call.pushed.iter().filter(|ph| ph.session != conn.session).cloned().collect();
+                    let mut others: Vec<_> = call.pushed.iter().filter(|ph| ph.session != conn.session).cloned().collect();
+                    // Also the phones that rang over a connection which has dropped since
+                    // (as in `end_call`): `answered_elsewhere` above cannot reach them, and
+                    // without the push their notification rang on after the answer.
+                    for ph in crate::api::push::call_targets(app, me.id, call.caller) {
+                        if ph.session != conn.session && !others.iter().any(|x| x.id == ph.id) {
+                            others.push(ph);
+                        }
+                    }
                     if !others.is_empty() {
                         crate::api::push::call_end(app, id, "answered_elsewhere", &others);
                     }
@@ -1784,8 +1966,15 @@ fn layer_bps(label: &str, level: usize, of: usize) -> u64 {
     }
 }
 
-/// Opus at the apps' settings with headers, per audio line, for the budget.
-const AUDIO_BPS: u64 = 40_000;
+/// Opus at the apps' settings with headers, per audio line, for the budget: 40 kbit/s,
+/// 64 with RED (a talking line then carries about 85, a silent one almost nothing).
+fn audio_bps() -> u64 {
+    if RED.load(Ordering::Relaxed) {
+        64_000
+    } else {
+        40_000
+    }
+}
 
 /// l < m < h; others after, by name.
 fn rid_rank(r: &Rid) -> (u8, String) {
@@ -1826,6 +2015,13 @@ struct TrackOut {
     /// carry it next to the audio (since when).
     off: bool,
     paused: Option<Instant>,
+    /// Audio: the last frames forwarded (RTP time, payload), newest last, sent again inside
+    /// the next packets for a viewer that gets RED ([`RED_DEPTH`]).
+    prev_audio: std::collections::VecDeque<(u64, Vec<u8>)>,
+    /// Video: when the layer choice first saw it, and whether it was ever paused (the
+    /// first seconds' grace, [`PICTURE_GRACE`], is once).
+    started: Option<Instant>,
+    ever_paused: bool,
 }
 
 impl TrackOut {
@@ -1844,6 +2040,9 @@ impl TrackOut {
             last_ts: None,
             off: false,
             paused: None,
+            prev_audio: std::collections::VecDeque::new(),
+            started: None,
+            ever_paused: false,
         }
     }
 
@@ -1872,6 +2071,8 @@ struct Client {
     connected: bool,
     pending: Option<SdpPendingOffer>,
     muted: bool,
+    /// When the microphone was muted (its audio still goes out for [`MUTE_GRACE`]).
+    muted_at: Option<Instant>,
     tracks_in: Vec<Rc<TrackIn>>,
     tracks_out: Vec<TrackOut>,
     last_voice: Option<Instant>,
@@ -1946,10 +2147,12 @@ impl Client {
         let rid = if t.rids.is_empty() { None } else { rid.filter(|r| t.rids.contains(r)).or_else(|| t.rids.last().copied()) };
         let gap = Duration::from_millis(if screen { 1500 } else { 800 });
         if self.keyframe_asked.get(&(mid, rid)).is_some_and(|t| t.elapsed() < gap) {
+            tracing::debug!("ses: {} anahtar kare isteği atlandı ({rid:?}, az önce istendi)", self.username);
             return;
         }
         if let Some(mut w) = self.rtc.writer(mid) {
             if w.request_keyframe(rid, kind).is_ok() {
+                tracing::debug!("ses: {} kişisinden anahtar kare istendi ({rid:?})", self.username);
                 self.keyframe_asked.insert((mid, rid), Instant::now());
             }
         }
@@ -2018,9 +2221,13 @@ impl Client {
             picks.push(Pick { out: i, t, avail, cap, at: Some(0) });
         }
         if picks.is_empty() {
+            // Sound only: nothing to probe for. str0m pads up to the desired rate with
+            // filler packets; at the audio budget that was ~70 kbit/s of padding to every
+            // listener of a voice call (more than the voice itself, and all of it in DTX
+            // silence), extra load on exactly the weak links where calls break up.
             let mut bwe = self.rtc.bwe();
-            bwe.set_current_bitrate(Bitrate::bps(audio * AUDIO_BPS));
-            bwe.set_desired_bitrate(Bitrate::bps(audio * AUDIO_BPS));
+            bwe.set_current_bitrate(Bitrate::bps(audio * audio_bps()));
+            bwe.set_desired_bitrate(Bitrate::ZERO);
             return vec![];
         }
         picks.sort_by_key(|p| if p.t.label == "screen" { 0 } else { 1 });
@@ -2036,15 +2243,17 @@ impl Client {
                 }
             }
             Some(est) => {
-                let mut budget = (est as f64 * 0.9) as i64 - (audio * AUDIO_BPS) as i64;
+                let mut budget = (est as f64 * 0.9) as i64 - (audio * audio_bps()) as i64;
                 // Lowest layers first, while they fit. A paused picture comes back with
                 // 15 % headroom and not sooner than 3 s after it was paused.
                 for p in picks.iter_mut() {
                     let need = bps(p, 0) as i64;
-                    let paused = self.tracks_out[p.out].paused;
+                    let o = &mut self.tracks_out[p.out];
+                    let paused = o.paused;
+                    let fresh = !o.ever_paused && now.duration_since(*o.started.get_or_insert(now)) < PICTURE_GRACE;
                     let fits = match paused {
                         Some(t) => budget >= need + need * 15 / 100 && now.duration_since(t) > Duration::from_secs(3),
-                        None => budget >= need,
+                        None => fresh || budget >= need,
                     };
                     if fits {
                         budget -= need;
@@ -2085,19 +2294,27 @@ impl Client {
             }
         }
         let mut asks = Vec::new();
-        let (mut current_bps, mut desired_bps) = (audio * AUDIO_BPS, audio * AUDIO_BPS);
+        let (mut current_bps, mut desired_bps) = (audio * audio_bps(), audio * audio_bps());
         for p in &picks {
             desired_bps += bps(p, p.cap);
             let o = &mut self.tracks_out[p.out];
             let Some(at) = p.at else {
                 if o.paused.is_none() {
+                    tracing::debug!("ses: {} için {}|{} duraklatıldı (tahmin {:?})", self.username, p.t.origin_name, p.t.label, self.estimate);
+                    o.ever_paused = true;
                     o.paused = Some(now);
                     o.layer = None;
                 }
                 continue;
             };
+            if o.paused.is_some() {
+                tracing::debug!("ses: {} için {}|{} sürüyor (tahmin {:?})", self.username, p.t.origin_name, p.t.label, self.estimate);
+            }
             o.paused = None;
             let want = p.avail[at];
+            if o.target != want {
+                tracing::debug!("ses: {} için {}|{} katman {} → {} (tahmin {:?})", self.username, p.t.origin_name, p.t.label, o.target, want, self.estimate);
+            }
             current_bps += p.t.bps(o.layer.unwrap_or(want));
             let waiting = o.layer != Some(want);
             let ask_again = o.target_asked.is_none_or(|a| now.duration_since(a) > Duration::from_millis(1200));
@@ -2109,7 +2326,14 @@ impl Client {
         }
         let mut bwe = self.rtc.bwe();
         bwe.set_current_bitrate(Bitrate::bps(current_bps));
-        bwe.set_desired_bitrate(Bitrate::bps(desired_bps + desired_bps / 10));
+        // str0m pads (probes) up to min(estimate, desired). Padding up to the whole estimate
+        // kept a link full to its limit: on a 1 Mbit/s link the padding (~400 kbit/s) and the
+        // picture together overflowed the router's queue at every keyframe (freezes of 3–4 s,
+        // docs/MEDYA-TESTLERI.md). Probing stays below 85 % of the estimate; the estimate still
+        // grows from there and the picture still steps up.
+        let wanted = desired_bps + desired_bps / 10;
+        let probe_cap = self.estimate.map_or(wanted, |e| (e * 85 / 100).max(current_bps));
+        bwe.set_desired_bitrate(Bitrate::bps(wanted.min(probe_cap)));
         asks
     }
 
@@ -2144,6 +2368,13 @@ const REORDER_AUDIO: usize = 0;
 /// Video waits longer: a lost packet is retransmitted (NACK/RTX), and giving up early
 /// breaks the picture until the next keyframe, which costs far more.
 const REORDER_VIDEO: usize = 30;
+/// A simulcast layer that delivered nothing for this long counts as stopped.
+const LAYER_STALE: Duration = Duration::from_millis(400);
+/// A picture that just opened for a viewer gets its lowest layer for this long whatever the
+/// bandwidth estimate says (the estimate starts near the audio rate: pictures came 3 s late).
+const PICTURE_GRACE: Duration = Duration::from_secs(5);
+/// How old a forwarded video packet may be and still be sent again on a NACK.
+const RTX_MAX_AGE: Duration = Duration::from_millis(1000);
 /// How often str0m reports a peer connection's round trip and loss (connection quality).
 const STATS_EVERY: Duration = Duration::from_secs(2);
 
@@ -2169,6 +2400,11 @@ fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
         Some(2),
         FormatParams { min_p_time: Some(10), use_inband_fec: Some(true), use_dtx: Some(true), ..Default::default() },
     );
+    // 4.2.1: redundant audio (RFC 2198). Browsers and libwebrtc send and play it; the SDP
+    // text gets its `fmtp` and the first place on audio lines in `with_red`.
+    if RED.load(Ordering::Relaxed) {
+        b.codec_config().add_config(RED_PT.into(), None, Codec::Red, Frequency::FORTY_EIGHT_KHZ, Some(2), FormatParams::default());
+    }
     let mut rtc = b.build();
     // For testing the TCP path: announce no UDP candidate.
     let tcp_only = tcp && std::env::var_os("MAGNUPD_ICE_TCP_ONLY").is_some();
@@ -2535,7 +2771,7 @@ impl Sfu {
                             c.early = early;
                             c.ice_lost = None;
                             c.allow = allow;
-                            let _ = reply.send(Ok(fix_tcp_candidates(answer.to_sdp_string())));
+                            let _ = reply.send(Ok(outgoing_sdp(answer.to_sdp_string())));
                             self.index_ufrag(gen);
                             self.mark(gen);
                         }
@@ -2572,6 +2808,7 @@ impl Sfu {
                     connected: false,
                     pending: None,
                     muted,
+                    muted_at: None,
                     tracks_in: vec![],
                     tracks_out: vec![],
                     last_voice: None,
@@ -2605,7 +2842,7 @@ impl Sfu {
                 members.push(gen);
                 self.clients.insert(gen, client);
                 self.by_user.insert(user, gen);
-                let _ = reply.send(Ok(fix_tcp_candidates(answer.to_sdp_string())));
+                let _ = reply.send(Ok(outgoing_sdp(answer.to_sdp_string())));
                 self.index_ufrag(gen);
                 self.mark(gen);
             }
@@ -2628,6 +2865,16 @@ impl Sfu {
                             if let OutState::Negotiating(m) = t.state {
                                 t.state = OutState::Open(m);
                                 t.need_keyframe = t.video;
+                                // Resends only while they can still be shown: a packet more
+                                // than a second old is past its frame (after a dropout the
+                                // viewer asked for whole seconds of stale video, which queued
+                                // ahead of the fresh keyframe; docs/MEDYA-TESTLERI.md).
+                                if t.video {
+                                    let mut api = c.rtc.direct_api();
+                                    if let Some(tx) = api.stream_tx_by_mid(m, None) {
+                                        tx.set_rtx_cache(1024, RTX_MAX_AGE, Some(0.15));
+                                    }
+                                }
                             }
                         }
                         self.mark(key);
@@ -2646,6 +2893,9 @@ impl Sfu {
             }
             Cmd::Mute { user, muted } => {
                 if let Some(c) = self.user_client(user) {
+                    if muted && !c.muted {
+                        c.muted_at = Some(Instant::now());
+                    }
                     c.muted = muted;
                 }
             }
@@ -2792,7 +3042,11 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                             continue;
                         }
                         if tin.label == "audio" {
-                            if client.muted {
+                            // A muted microphone stops being forwarded after a short grace:
+                            // the app first sends a few frames of silence, so the listener's
+                            // decoder ends the sound cleanly instead of stretching the last
+                            // syllable into a buzz (4.2.1, docs/MEDYA-TESTLERI.md).
+                            if client.muted && client.muted_at.is_none_or(|t| t.elapsed() > MUTE_GRACE) {
                                 continue;
                             }
                             // RFC 6464: level is -dBov (0 loudest, 127 silence). The VAD flag
@@ -2807,6 +3061,9 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                         }
                     } else {
                         let layer = if tin.rids.is_empty() { Some(0) } else { d.rid.and_then(|r| tin.rids.iter().position(|x| *x == r)) };
+                        if is_keyframe(&d) {
+                            tracing::trace!("ses: {} anahtar kare gönderdi ({:?})", client.username, d.rid);
+                        }
                         if let Some(k) = layer {
                             tin.note(k, d.data.len(), Instant::now());
                         }
@@ -2821,6 +3078,7 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                     props.push((key, Prop::Media(Box::new(d))));
                 }
                 Event::KeyframeRequest(req) => {
+                    tracing::debug!("ses: {} anahtar kare istiyor ({:?})", client.username, req.kind);
                     // A viewer lost the picture: pass the request to whoever sends it.
                     if let Some(o) = client.tracks_out.iter().find(|t| t.mid() == Some(req.mid)) {
                         if let Some(tin) = o.track_in.upgrade() {
@@ -2861,7 +3119,7 @@ fn negotiate(app: &App, c: &mut Client) {
     let streams: serde_json::Map<String, Value> = live.iter().map(|(m, t)| (m.clone(), Value::String(t.origin_name.clone()))).collect();
     let tracks: serde_json::Map<String, Value> =
         live.iter().map(|(m, t)| (m.clone(), json!({"user": t.origin_name, "kind": t.label}))).collect();
-    let sdp = fix_tcp_candidates(offer.to_sdp_string());
+    let sdp = outgoing_sdp(offer.to_sdp_string());
     app.hub.send_conn(c.conn, &event("voice.offer", json!({"room": c.room, "sdp": sdp, "streams": streams, "tracks": tracks})));
 }
 
@@ -2895,7 +3153,13 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
             // of the wanted layer; until then the old layer keeps playing.
             let Some(idx) = d.rid.and_then(|r| tin.rids.iter().position(|x| *x == r)) else { return false };
             if o.layer != Some(idx) {
-                if idx != o.target || !is_keyframe(d) {
+                // The layer being forwarded stopped (the sender's encoder dropped it after
+                // a dropout or when its link shrank): a lower layer's keyframe is taken at
+                // once instead of waiting for the wanted one (it kept the picture frozen for
+                // a second or more after every dropout; docs/MEDYA-TESTLERI.md).
+                let stale = o.layer.is_some_and(|cur| tin.layers.borrow().get(cur).and_then(|l| l.seen).is_none_or(|t| t.elapsed() > LAYER_STALE));
+                let wanted = idx == o.target || (stale && idx < o.target);
+                if !wanted || !is_keyframe(d) {
                     return false;
                 }
                 // Continue the timestamps from the last frame sent (one frame later).
@@ -2912,7 +3176,48 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
         }
     }
     let Some(writer) = c.rtc.writer(mid) else { return false };
-    let Some(pt) = writer.match_params(d.params) else { return false };
+    // Audio: RED (4.2.1) where this viewer takes it. A sender's RED is passed on (its
+    // redundancy covers this viewer's link too) or unwrapped for a viewer without RED; a
+    // plain Opus sender's frames get the previous frame added for viewers with RED.
+    let mut payload: Option<Vec<u8>> = None;
+    let pt = if video_line {
+        let Some(pt) = writer.match_params(d.params) else { return false };
+        pt
+    } else {
+        let codec_in = d.params.spec().codec;
+        let (mut red_out, mut opus_out) = (None, None);
+        for p in writer.payload_params() {
+            match p.spec().codec {
+                Codec::Red => red_out = Some(p.pt()),
+                Codec::Opus => opus_out = Some(p.pt()),
+                _ => {}
+            }
+        }
+        match (codec_in, red_out, opus_out) {
+            (Codec::Red, Some(red), Some(opus)) => {
+                let Some((blocks, primary)) = red_parse(&d.data) else { return false };
+                let ts = d.time.numer();
+                payload = Some(red_with_history(*opus, ts, &blocks, primary, &o.prev_audio));
+                remember_audio(&mut o.prev_audio, ts, primary);
+                red
+            }
+            (Codec::Red, None, Some(opus)) => {
+                let Some((_, primary)) = red_parse(&d.data) else { return false };
+                payload = Some(primary.to_vec());
+                opus
+            }
+            (Codec::Opus, Some(red), Some(opus)) => {
+                let ts = d.time.numer();
+                payload = Some(red_with_history(*opus, ts, &[], &d.data, &o.prev_audio));
+                remember_audio(&mut o.prev_audio, ts, &d.data);
+                red
+            }
+            _ => {
+                let Some(pt) = writer.match_params(d.params) else { return false };
+                pt
+            }
+        }
+    };
     let writer = match (d.ext_vals.audio_level, d.ext_vals.voice_activity) {
         (Some(level), va) => writer.audio_level(level, va.unwrap_or(false)),
         _ => writer,
@@ -2925,7 +3230,7 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
         Some(o) if video_line => writer.video_orientation(o),
         _ => writer,
     };
-    if let Err(e) = writer.write(pt, d.network_time, time, d.data.clone()) {
+    if let Err(e) = writer.write(pt, d.network_time, time, payload.unwrap_or_else(|| d.data.clone())) {
         tracing::debug!("ses: iletilemedi: {e:?}");
         return false;
     }
@@ -2959,6 +3264,97 @@ mod tests {
         let a: std::net::IpAddr = "2001:db8:1:2::5".parse().unwrap();
         let b: std::net::IpAddr = "2001:db8:1:2:ffff::".parse().unwrap();
         assert_eq!(crate::util::addr_net(a), crate::util::addr_net(b));
+    }
+
+    /// RED (4.2.1): the server's SDP gets the fmtp libwebrtc needs to send RED and puts RED
+    /// first on audio lines; video lines and lines without RED stay as they were.
+    #[test]
+    fn red_is_made_usable_in_the_sdp() {
+        let sdp = [
+            "v=0",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111 63",
+            "a=mid:0",
+            "a=rtpmap:111 opus/48000/2",
+            "a=fmtp:111 minptime=10;useinbandfec=1",
+            "a=rtpmap:63 red/48000/2",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 97",
+            "a=rtpmap:96 VP8/90000",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+            "a=rtpmap:111 opus/48000/2",
+            "",
+        ]
+        .join("\r\n");
+        let out = super::with_red(sdp);
+        let lines: Vec<&str> = out.split("\r\n").collect();
+        assert_eq!(lines[1], "m=audio 9 UDP/TLS/RTP/SAVPF 63 111");
+        assert!(lines.contains(&"a=fmtp:63 111/111"), "{out}");
+        assert_eq!(lines.iter().position(|l| *l == "a=fmtp:63 111/111"), Some(6), "fmtp right after the rtpmap");
+        assert!(lines.contains(&"m=video 9 UDP/TLS/RTP/SAVPF 96 97"));
+        assert!(lines.contains(&"m=audio 9 UDP/TLS/RTP/SAVPF 111"), "a line without RED is left alone");
+        // Already there: not added twice.
+        let again = super::with_red(out.clone());
+        assert_eq!(again.matches("a=fmtp:63").count(), 1);
+        // No RED anywhere: unchanged.
+        let plain = "v=0\r\nm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n".to_string();
+        assert_eq!(super::with_red(plain.clone()), plain);
+    }
+
+    /// RED from the server carries the two newest earlier frames, from the sender's own
+    /// blocks and the viewer's history together, oldest first, never across a DTX pause.
+    #[test]
+    fn red_keeps_two_earlier_frames() {
+        let mut h = std::collections::VecDeque::new();
+        super::remember_audio(&mut h, 1000, &[1]);
+        super::remember_audio(&mut h, 1960, &[2]);
+        super::remember_audio(&mut h, 2920, &[3]);
+        assert_eq!(h.len(), 2);
+        // Plain Opus in: the two remembered frames.
+        let p = super::red_with_history(111, 3880, &[], &[4], &h);
+        let (blocks, prim) = super::red_parse(&p).unwrap();
+        assert_eq!(prim, &[4]);
+        assert_eq!(blocks, vec![(1920, &[2u8][..]), (960, &[3u8][..])]);
+        // The sender's RED filled a frame the server never got (960 back): used, with the
+        // newest remembered one before it.
+        let mut h2 = std::collections::VecDeque::new();
+        super::remember_audio(&mut h2, 1960, &[2]);
+        let p = super::red_with_history(111, 3880, &[(960, &[9])], &[4], &h2);
+        let (blocks, _) = super::red_parse(&p).unwrap();
+        assert_eq!(blocks, vec![(1920, &[2u8][..]), (960, &[9u8][..])]);
+        // Large frames: the payload stays within one datagram, the newest block kept first.
+        let mut big = std::collections::VecDeque::new();
+        super::remember_audio(&mut big, 1960, &[2u8; 600]);
+        super::remember_audio(&mut big, 2920, &[3u8; 400]);
+        let p = super::red_with_history(111, 3880, &[], &[4u8; 300], &big);
+        assert!(p.len() <= super::RED_MAX_PAYLOAD, "{}", p.len());
+        let (blocks, prim) = super::red_parse(&p).unwrap();
+        assert_eq!(prim.len(), 300);
+        assert_eq!(blocks.iter().map(|b| (b.0, b.1.len())).collect::<Vec<_>>(), vec![(960, 400)]);
+        // After a pause (DTX) nothing old is sent again.
+        let p = super::red_with_history(111, 100_000, &[], &[4], &h);
+        assert_eq!(p, vec![111, 4]);
+    }
+
+    /// RED payloads (RFC 2198) are built and read back: blocks, offsets, primary.
+    #[test]
+    fn red_payloads_round_trip() {
+        let prev = vec![7u8; 300];
+        let older = vec![9u8; 5];
+        let primary = vec![1u8, 2, 3];
+        let p = super::red_build(111, &[(1920, &older), (960, &prev)], &primary);
+        assert_eq!(p[0], 0x80 | 111);
+        let (blocks, prim) = super::red_parse(&p).unwrap();
+        assert_eq!(prim, &primary[..]);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!((blocks[0].0, blocks[0].1), (1920, &older[..]));
+        assert_eq!((blocks[1].0, blocks[1].1), (960, &prev[..]));
+        // No redundancy: one header byte, then the frame.
+        let p = super::red_build(111, &[], &primary);
+        assert_eq!(p, vec![111, 1, 2, 3]);
+        assert_eq!(super::red_parse(&p).unwrap().1, &primary[..]);
+        // Cut short: refused, not read past the end.
+        assert!(super::red_parse(&[0x80 | 111, 0, 0]).is_none());
+        assert!(super::red_parse(&[0x80 | 111, 0x0f, 0x00, 0x10, 1, 2]).is_none());
+        assert!(super::red_parse(&[]).is_none());
     }
 
     #[test]

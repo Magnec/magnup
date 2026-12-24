@@ -378,6 +378,29 @@ class _PhoneGroupState extends State<_PhoneGroup> with WidgetsBindingObserver {
           onTap: app.mobile.openNotificationSettings,
         ),
       ..._pushWarnings(),
+      // 4.2.2: no wake-up address at all (no Firebase in this build or no Google services,
+      // and no UnifiedPush app): servers cannot even be asked, so the server-side warnings
+      // above never appeared, and calls silently did not come with the phone locked.
+      if (app.pushMode != 'off' && app.mobile.status.isNotEmpty && app.mobile.address == null)
+        ListTile(
+          leading: Icon(Icons.phone_disabled_outlined, color: app.alwaysConnected ? MagnupColors.warning : MagnupColors.danger),
+          title: Text(l10n.setNoWakeTitle),
+          subtitle: Text(l10n.setNoWakeSub),
+        ),
+      // "Always connected" on a phone that may put it to sleep.
+      if (app.alwaysConnected)
+        FutureBuilder<bool>(
+          future: app.mobile.batteryIgnored(),
+          builder: (context, snap) => snap.data == false
+              ? ListTile(
+                  leading: Icon(Icons.battery_alert_outlined, color: MagnupColors.warning),
+                  title: Text(l10n.setBatteryTitle),
+                  subtitle: Text(l10n.setBatterySub),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: app.mobile.askBattery,
+                )
+              : const SizedBox.shrink(),
+        ),
       ListTile(
         leading: const Icon(Icons.notifications_active_outlined),
         title: Text(l10n.setPushClosed),
@@ -428,6 +451,13 @@ class _PhoneGroupState extends State<_PhoneGroup> with WidgetsBindingObserver {
           app.setAlwaysConnected(v);
           if (v && !await app.mobile.batteryIgnored()) await app.mobile.askBattery();
         },
+      ),
+      SwitchListTile(
+        secondary: const Icon(Icons.phone_in_talk_outlined),
+        title: Text(l10n.setTelecom),
+        subtitle: Text(l10n.setTelecomSub),
+        value: app.useTelecom,
+        onChanged: app.setUseTelecom,
       ),
     ]);
   }

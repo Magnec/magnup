@@ -105,19 +105,30 @@ String layerFor(String kind, double px) =>
 /// (`replaceTrack(null)`) instead of sending silence. Push to talk and mute change this
 /// quickly, so the steps are chained and only the last wish counts; nothing is sent twice.
 class MicGate {
-  MicGate(this._apply);
+  MicGate(this._apply, {this.retryDelay = const Duration(milliseconds: 400), this.retries = 3});
 
   /// Puts the track on the sender (true) or takes it off (false).
   final Future<void> Function(bool on) _apply;
 
+  /// 4.2.2: a step that failed (the native side refused `replaceTrack` for a moment) is
+  /// tried again by itself, up to [retries] times. Before, the microphone stayed off the
+  /// sender until the next mute toggle: the other side heard nothing and nothing said so.
+  final Duration retryDelay;
+  final int retries;
+
   Future<void> _chain = Future.value();
   bool _want = false;
   bool? _applied;
+  int _failed = 0;
+  Timer? _retry;
 
   bool get wanted => _want;
 
   /// What the sender carries right now (null: not decided yet).
   bool? get applied => _applied;
+
+  /// How many times in a row the last wish failed (0: it was applied).
+  int get failures => _failed;
 
   Future<void> set(bool on) {
     _want = on;
@@ -127,12 +138,112 @@ class MicGate {
       try {
         await _apply(want);
         _applied = want;
-      } catch (_) {}
+        _failed = 0;
+        _retry?.cancel();
+      } catch (_) {
+        _failed++;
+        if (_failed <= retries) {
+          _retry?.cancel();
+          _retry = Timer(retryDelay * _failed, () {
+            if (_applied != _want) unawaited(set(_want));
+          });
+        }
+      }
     });
   }
 
   /// A new track (or sender): the next [set] applies again.
-  void forget() => _applied = null;
+  void forget() {
+    _applied = null;
+    _failed = 0;
+    _retry?.cancel();
+  }
+}
+
+/// What the call statistics say about our own microphone line (4.2.2). Fed every couple
+/// of seconds while connected; tells the voice controller what to do when the other side
+/// cannot be hearing us:
+///
+///  - `reattach`: no audio packets leave although the microphone should be on (the track
+///    is not on the sender): put it on again;
+///  - `reopen`: still nothing, or packets leave but carry digital silence (Android gives
+///    an app zeros when the system muted the microphone, another app holds it, or the app
+///    records from the background without the right): open the microphone again;
+///  - `nosend` / `silent`: it did not help; the call screen says so (once).
+///
+/// Zero energy is digital silence: a real microphone always hears a little noise, so
+/// `totalAudioEnergy` grows even in a quiet room, also with noise suppression.
+class MicHealth {
+  int? _packets;
+  double? _energy;
+  int _noSend = 0;
+  int _silent = 0;
+  bool _reopened = false;
+  String problem = '';
+
+  /// Starts over (a new microphone, a new connection, unmuted again).
+  void reset({bool keepProblem = false}) {
+    _packets = null;
+    _energy = null;
+    _noSend = 0;
+    _silent = 0;
+    if (!keepProblem) {
+      _reopened = false;
+      problem = '';
+    }
+  }
+
+  /// One measurement. `packetsSent`/`energy`: the microphone line's outbound-rtp
+  /// `packetsSent` and its media-source `totalAudioEnergy` (null: not in the report, i.e.
+  /// nothing is sending on that line). Returns '', 'reattach', 'reopen', 'nosend' or
+  /// 'silent'.
+  String sample({required bool expected, int? packetsSent, double? energy}) {
+    if (!expected) {
+      // Muted, push to talk released, not connected yet: counting starts again on return.
+      _packets = packetsSent;
+      _energy = energy;
+      _noSend = 0;
+      _silent = 0;
+      return '';
+    }
+    final prevP = _packets, prevE = _energy;
+    _packets = packetsSent;
+    _energy = energy;
+    final sending = packetsSent != null && prevP != null && packetsSent > prevP;
+    if (!sending) {
+      // The first sample has nothing to compare with.
+      if (prevP != null || packetsSent == null) _noSend++;
+      _silent = 0;
+    } else {
+      _noSend = 0;
+      final heard = energy != null && prevE != null && energy > prevE;
+      // Some stacks leave the energy out altogether: then nothing can be said about it.
+      if (energy == null) {
+        _silent = 0;
+      } else if (heard) {
+        _silent = 0;
+        if (problem == 'silent') problem = '';
+      } else {
+        _silent++;
+      }
+    }
+    if (_noSend == 2) return 'reattach';
+    if (_noSend == 4) return 'reopen';
+    if (_noSend == 6) {
+      problem = 'nosend';
+      return 'nosend';
+    }
+    if (_silent == 4 && !_reopened) {
+      _reopened = true;
+      return 'reopen';
+    }
+    if (_silent == 8) {
+      problem = 'silent';
+      return 'silent';
+    }
+    if (sending && problem == 'nosend') problem = '';
+    return '';
+  }
 }
 
 /// Android audio outputs as flutter_webrtc names them.

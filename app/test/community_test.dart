@@ -19,4 +19,20 @@ void main() {
     expect(p.micConstraints['googNoiseSuppression'], false);
     p.noiseSuppression = true;
   });
+
+  test('Android gets only the audio option names libwebrtc still reads (4.2.2)', () {
+    final p = CommunityPrefs.instance;
+    p.noiseSuppression = false;
+    final c = p.micConstraintsFor(android: true, web: false);
+    final opt = (c['optional'] as List).cast<Map<String, String>>();
+    // MediaConstraintsUtils.parseMediaConstraints reads `optional` as a list of one-key maps
+    // with string values; anything else in the list is skipped.
+    expect(opt.every((m) => m.length == 1), isTrue);
+    final keys = opt.map((m) => m.keys.single).toSet();
+    expect(keys, {'googEchoCancellation', 'googNoiseSuppression', 'googAutoGainControl', 'googHighpassFilter'});
+    expect(opt.firstWhere((m) => m.containsKey('googNoiseSuppression'))['googNoiseSuppression'], 'false');
+    expect(c.containsKey('mandatory'), isFalse);
+    expect(p.micConstraintsFor(android: false, web: true).containsKey('optional'), isFalse);
+    p.noiseSuppression = true;
+  });
 }

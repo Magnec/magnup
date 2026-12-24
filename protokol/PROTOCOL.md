@@ -659,6 +659,12 @@ has no phone that can be rung while the app is closed (none registered, or every
 out of reach: see `call_push`, §13). The call still starts (their open apps ring); apps
 tell the caller it may not reach them.
 
+**Redundant audio (4.2.1).** The server offers RED (RFC 2198, `red/48000/2`, payload type 63)
+on audio lines, with `a=fmtp:63 111/111` and first in the list, so libwebrtc senders send
+redundant audio. Listeners that accept RED get every audio packet with the two frames before
+it; listeners without RED get plain Opus. A muted microphone is still forwarded for 300 ms
+(its closing silence). Nothing changes for clients: RED is negotiated by the SDP alone.
+
 ### 10.5 Calls on several devices (4.2.1)
 
 All additive within `magnup/1`; older apps and servers work with it unchanged.

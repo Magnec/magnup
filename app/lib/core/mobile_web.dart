@@ -20,7 +20,7 @@ class Mobile {
   int androidSdk = 0;
   Future<void> start(String mode, String? distributor, {required void Function(WakeAddress? a) onAddress}) async {}
   Future<List<String>> distributors() async => [];
-  Future<void> service(bool on, {String title = 'Magnup', String text = '', bool voice = false, bool screen = false, bool nearby = false, bool ptt = false}) async {}
+  Future<void> service(bool on, {String title = 'Magnup', String text = '', bool voice = false, bool screen = false, bool nearby = false, bool ptt = false, bool keep = false}) async {}
   void Function(CallPush p)? onCallPush;
   void listen({
     required void Function() onPttStop,
@@ -29,6 +29,8 @@ class Mobile {
     void Function()? onNetChanged,
     void Function(CallPush p, String action, String? shownFor)? onCallAction,
     void Function(bool on)? onPip,
+    void Function(String action, String account, int id, Map<dynamic, dynamic> args)? onTelecom,
+    void Function()? onKeepAlive,
   }) {}
   Future<(CallPush, String, String?)?> callLaunch() async => null;
   Future<bool> headless() async => false;
@@ -52,6 +54,14 @@ class Mobile {
   Future<void> screenAudioMic(bool open) async {}
   Future<bool> batteryIgnored() async => true;
   Future<void> askBattery() async {}
+  Future<bool> audioUnmute() async => false;
+  Future<void> telecomOutgoing(String account, int id, String peer, bool video) async {}
+  Future<void> telecomActive(String account, int id, String peer, bool video, bool incoming) async {}
+  Future<void> telecomEnd(String account, int id, String reason) async {}
+  Future<void> telecomEnable(bool on) async {}
+
+  Future<void> telecomRoute(String route) async {}
+  Future<void> keepAwake(int seconds) async {}
 }
 
 Future<Map<String, dynamic>> loadCreds() async => {};
