@@ -12,6 +12,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:media_kit/media_kit.dart';
@@ -520,6 +521,7 @@ class VoiceController {
       _mic = mic;
       _micGate.forget();
       _micHealth.reset();
+      _audioWatch.reset(newCall: true);
       _setMic();
       // 4.2.2: Android's microphone mute is the whole phone's and outlives the app that set
       // it (another calling app, a phone call, our own earlier call). A muted system
@@ -1503,7 +1505,8 @@ class VoiceController {
       final byId = {for (final r in reports) r.id: r};
       var bytesIn = 0, bytesOut = 0, lost = 0, recv = 0;
       int? micPackets;
-      double? micEnergy;
+      double? micEnergy, micCaptured;
+      int? inAudioPackets, inAudioSamples;
       final frames = <String, int>{};
       for (final r in reports) {
         final v = r.values;
@@ -1513,6 +1516,10 @@ class VoiceController {
             bytesIn += n('bytesReceived').toInt();
             lost += n('packetsLost').toInt();
             recv += n('packetsReceived').toInt();
+            if (v['kind'] == 'audio') {
+              inAudioPackets = (inAudioPackets ?? 0) + n('packetsReceived').toInt();
+              if (v['totalSamplesReceived'] is num) inAudioSamples = (inAudioSamples ?? 0) + n('totalSamplesReceived').toInt();
+            }
             if (v['kind'] == 'video') {
               final who = _lines['${v['mid']}']?['user'] as String? ?? '?';
               frames[who] = (frames[who] ?? 0) + n('framesDecoded').toInt();
@@ -1527,6 +1534,8 @@ class VoiceController {
               final src = byId['${v['mediaSourceId']}']?.values;
               final e = src?['totalAudioEnergy'];
               if (e is num) micEnergy = (micEnergy ?? 0) + e.toDouble();
+              final d = src?['totalSamplesDuration'];
+              if (d is num) micCaptured = (micCaptured ?? 0) + d.toDouble();
             }
           case 'candidate-pair':
             final selected = v['nominated'] == true && v['state'] == 'succeeded';
@@ -1565,6 +1574,7 @@ class VoiceController {
         ..clear()
         ..addAll(frames);
       _checkMic(micPackets, micEnergy);
+      _checkAudioDevice(micCaptured, inAudioPackets, inAudioSamples);
       notifyListeners();
     } catch (_) {
       // Stats are best effort.
@@ -1586,6 +1596,46 @@ class VoiceController {
         unawaited(_reopenMic());
     }
     if (_micHealth.problem != before) notifyListeners();
+  }
+
+  /// 4.2.3: see [AudioDeviceWatch]. Android only (where libwebrtc's Java audio device does
+  /// not recover by itself).
+  final AudioDeviceWatch _audioWatch = AudioDeviceWatch();
+  bool _restartingAudio = false;
+
+  /// How many times this call's audio was started again (tests, diagnostics).
+  int get audioRestarts => _audioWatch.restarts;
+
+  void _checkAudioDevice(double? captured, int? inPackets, int? inSamples) {
+    if (!plat.isAndroid || _restartingAudio) return;
+    final capturing = status == 'connected' && transmitting && !_phoneAudio && _mic != null && _mediaOk && _micGate.applied == true;
+    if (!_audioWatch.sample(capturing: capturing, captured: captured, inPackets: _mediaOk ? inPackets : null, inSamples: inSamples)) return;
+    unawaited(_restartAudio());
+  }
+
+  /// The phone's audio device died under the call: the room is joined again with a new peer
+  /// connection, which starts recording and playout from scratch (about a second of
+  /// silence instead of a silent call). The server keeps our place: the new join replaces
+  /// the old one.
+  Future<void> _restartAudio() async {
+    final acc = accountId, rm = room;
+    if (acc == null || rm == null || _restartingAudio) return;
+    _restartingAudio = true;
+    final cam = cameraOn, peer = callPeer, wasMuted = muted, route = audioRoute;
+    try {
+      debugPrint('voice: audio device stalled (${_audioWatch.reason}), joining $rm again (${_audioWatch.restarts})');
+      final restarts = _audioWatch.restarts;
+      await _teardown(sendLeave: false);
+      room = null;
+      accountId = null;
+      status = 'idle';
+      final ok = await join(acc, rm, callPeer: peer, camera: cam);
+      _audioWatch.restarts = restarts;
+      if (ok && wasMuted && !muted) await toggleMute();
+      if (ok && route.isNotEmpty && audioRoutes.contains(route) && audioRoute != route) await _applyRoute(route);
+    } finally {
+      _restartingAudio = false;
+    }
   }
 
   /// Opens the microphone again and puts the new track on the sender.
@@ -1680,6 +1730,7 @@ class VoiceController {
     _lines.clear();
     _remoteAudio.clear();
     _micHealth.reset();
+    _audioWatch.reset();
     _micMid = '';
     held = false;
     final pc = _pc;

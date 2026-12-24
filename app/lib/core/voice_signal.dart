@@ -252,6 +252,80 @@ class MicHealth {
   }
 }
 
+/// Whether the phone's audio device still works during a call (4.2.3,
+/// docs/SES-SORUNU-4-2-3.md). libwebrtc on Android records and plays through one
+/// AudioRecord and one AudioTrack; when the phone's audio system invalidates them (its audio
+/// server restarted, a route or mode change the low-latency stream does not survive) the
+/// recording thread delivers nothing more and the playout thread stops for good. The call
+/// stays connected, nothing goes out (no frames, so no packets: MicHealth's "nosend") and
+/// nothing is heard, in both directions, until the call ends. Re-attaching or reopening the
+/// microphone does not help: the dead AudioRecord is not replaced while a sending stream
+/// exists. Only a new peer connection (all streams gone, the audio device started again)
+/// brings sound back.
+///
+/// Fed with every statistics sample (every 2 s). `captured`: the microphone's media-source
+/// `totalSamplesDuration` (seconds the audio device delivered; grows in DTX silence too);
+/// `inPackets` / `inSamples`: all incoming audio lines' `packetsReceived` and
+/// `totalSamplesReceived` (the latter grows only while the playout thread pulls audio).
+/// Returns true when the call's audio should be started again.
+class AudioDeviceWatch {
+  AudioDeviceWatch({this.after = 2, this.cooldown = const Duration(seconds: 20), this.maxRestarts = 3});
+
+  /// Samples in a row that must show the stall (2: about 4 s).
+  final int after;
+  final Duration cooldown;
+  final int maxRestarts;
+
+  double? _captured;
+  int? _inPackets, _inSamples;
+  int _capStall = 0, _playStall = 0;
+  int restarts = 0;
+  DateTime? _last;
+
+  /// What stalled when [sample] last said restart: 'capture', 'playout' or both.
+  String reason = '';
+
+  void reset({bool newCall = false}) {
+    _captured = null;
+    _inPackets = null;
+    _inSamples = null;
+    _capStall = 0;
+    _playStall = 0;
+    if (newCall) {
+      restarts = 0;
+      _last = null;
+    }
+  }
+
+  bool sample({required bool capturing, double? captured, int? inPackets, int? inSamples, DateTime? now}) {
+    final t = now ?? DateTime.now();
+    final pc = _captured, pp = _inPackets, ps = _inSamples;
+    _captured = captured;
+    _inPackets = inPackets;
+    _inSamples = inSamples;
+    if (capturing && captured != null && pc != null && captured <= pc) {
+      _capStall++;
+    } else {
+      _capStall = 0;
+    }
+    // Audio keeps arriving (more than a DTX trickle) but none of it is played.
+    if (inPackets != null && pp != null && inPackets - pp >= 10 && inSamples != null && ps != null && inSamples <= ps) {
+      _playStall++;
+    } else {
+      _playStall = 0;
+    }
+    if (_capStall < after && _playStall < after) return false;
+    reason = [if (_capStall >= after) 'capture', if (_playStall >= after) 'playout'].join('+');
+    _capStall = 0;
+    _playStall = 0;
+    if (restarts >= maxRestarts) return false;
+    if (_last != null && t.difference(_last!) < cooldown) return false;
+    _last = t;
+    restarts++;
+    return true;
+  }
+}
+
 /// Android audio outputs as flutter_webrtc names them.
 const routeSpeaker = 'speaker';
 const routeEarpiece = 'earpiece';

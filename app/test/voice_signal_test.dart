@@ -209,6 +209,57 @@ void main() {
     });
   });
 
+  group('AudioDeviceWatch (4.2.3)', () {
+    final t0 = DateTime(2026, 12, 24, 12);
+    DateTime at(int i) => t0.add(Duration(seconds: 2 * i));
+
+    test('a working call: capture and playout grow, nothing to do', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 20; i++) {
+        expect(w.sample(capturing: true, captured: 2.0 * i, inPackets: 100 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('DTX silence still counts as capture; a silent other side as playout', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 20; i++) {
+        // Few packets (DTX) and the samples still grow: not a stall.
+        expect(w.sample(capturing: true, captured: 2.0 * i, inPackets: 5 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('the microphone stops delivering: restart after about 4 s', () {
+      final w = AudioDeviceWatch();
+      final got = [for (var i = 0; i < 6; i++) w.sample(capturing: true, captured: i < 2 ? 2.0 * i : 2.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i))];
+      expect(got, [false, false, false, true, false, false]);
+      expect(w.reason, 'capture');
+    });
+
+    test('audio arrives but is not played: restart', () {
+      final w = AudioDeviceWatch();
+      final got = [for (var i = 0; i < 5; i++) w.sample(capturing: true, captured: 2.0 * i, inPackets: 100 * i, inSamples: i < 2 ? 96000 * i : 96000, now: at(i))];
+      expect(got.where((x) => x).length, 1);
+      expect(w.reason, 'playout');
+    });
+
+    test('muted (not capturing): a still counter is fine', () {
+      final w = AudioDeviceWatch();
+      for (var i = 0; i < 10; i++) {
+        expect(w.sample(capturing: false, captured: 1.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i)), isFalse);
+      }
+    });
+
+    test('restarts are spaced and limited', () {
+      final w = AudioDeviceWatch(cooldown: const Duration(seconds: 20), maxRestarts: 2);
+      var n = 0;
+      for (var i = 0; i < 100; i++) {
+        if (w.sample(capturing: true, captured: 1.0, inPackets: 100 * i, inSamples: 96000 * i, now: at(i))) n++;
+      }
+      expect(n, 2);
+      expect(w.restarts, 2);
+    });
+  });
+
   group('MicHealth', () {
     test('packets that grow with energy: all well', () {
       final h = MicHealth();

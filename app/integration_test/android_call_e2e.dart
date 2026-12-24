@@ -153,6 +153,7 @@ Future<Map<String, dynamic>> _sample(AppState app) async {
     'held': v.held,
     'transmitting': v.transmitting,
     'mic_problem': v.micProblem,
+    'audio_restarts': v.audioRestarts,
     'route': v.audioRoute,
     'call': app.call?.state,
     'mic_track': v.debugMicTrack == null ? null : {'id': v.debugMicTrack!.id, 'enabled': v.debugMicTrack!.enabled, 'muted': v.debugMicTrack!.muted},

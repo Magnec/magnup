@@ -1,4 +1,4 @@
-# A real Android app (emulator, Android 14, x86_64) in a call with a headless Chrome
+# A real Android app (emulator, Android 16 like the phones that reported silent calls, x86_64) in a call with a headless Chrome
 # through a local magnupd: sound must go both ways, with and without Android's call system
 # (Telecom). tools/e2e/android_call.py, app/integration_test/android_call_e2e.dart,
 # docs/SES-SORUNU-4-2-3.md.
@@ -109,7 +109,7 @@ jobs:
           QEMU_PA_SOURCE: tone
           QEMU_PA_SINK: speaker
         with:
-          api-level: 34
+          api-level: 36
           arch: x86_64
           target: google_apis
           force-avd-creation: false

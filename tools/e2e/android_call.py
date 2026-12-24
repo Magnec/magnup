@@ -179,6 +179,7 @@ def check_case(app_samples, chrome_rows, droid, web, last=None):
     d["phone_in_codecs"] = sorted({x.get("codec") for x in (s[-1].get("in") or {}).values()}) if s else []
     d["phone_mic_problem"] = sorted({r.get("mic_problem") for r in app_samples if r.get("mic_problem")})
     d["phone_pair"] = s[-1].get("pair") if s else None
+    d["phone_audio_restarts"] = max([r.get("audio_restarts") or 0 for r in app_samples] or [0])
     key = f"{droid}|audio"
     rows = chrome_rows[2:] if len(chrome_rows) > 4 else chrome_rows
     d["chrome_in"] = e2e.audio_metrics(rows, key)
