@@ -50,7 +50,7 @@ def free_udp_tcp_port():
 
 
 class Server:
-    def __init__(self, magnupd, web, workdir, extra_env=None):
+    def __init__(self, magnupd, web, workdir, extra_env=None, public_ip="127.0.0.1", public_url=None):
         self.magnupd = magnupd
         self.dir = Path(workdir)
         self.http = free_port()
@@ -67,7 +67,7 @@ class Server:
         (webdir / "e2e").symlink_to(HERE / "client")
         cfg = f'''
 name = "E2E"
-public_url = "{self.base}"
+public_url = "{public_url or self.base}"
 data_dir = "{self.dir / 'data'}"
 registration = "open"
 skip_setup = true
@@ -79,7 +79,7 @@ mode = "none"
 [voice]
 enabled = true
 udp_port = {self.udp}
-public_ip = "127.0.0.1"
+public_ip = "{public_ip}"
 tcp = true
 turn_port = {self.turn}
 ring_seconds = 45

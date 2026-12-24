@@ -279,6 +279,12 @@ class VoiceController {
   RTCPeerConnection? _pc;
   MediaStream? _mic;
   RTCRtpSender? _micSender;
+
+  /// The call's connection and microphone sender, for the device tests
+  /// (app/integration_test/android_call_e2e.dart, docs/SES-SORUNU-4-2-3.md).
+  RTCPeerConnection? get debugPc => _pc;
+  RTCRtpSender? get debugMicSender => _micSender;
+  MediaStreamTrack? get debugMicTrack => _micTrack;
   MediaStream? _cam;
   MediaStream? _screen;
   RTCRtpSender? _camSender;

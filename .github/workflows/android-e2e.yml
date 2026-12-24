@@ -1,0 +1,118 @@
+# A real Android app (emulator, Android 14, x86_64) in a call with a headless Chrome
+# through a local magnupd: sound must go both ways, with and without Android's call system
+# (Telecom). tools/e2e/android_call.py, app/integration_test/android_call_e2e.dart,
+# docs/SES-SORUNU-4-2-3.md.
+
+name: Android call E2E
+
+on:
+  push:
+    branches: [main, 'ci/android-e2e']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  NDK_VERSION: '27.0.12077973'
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  call:
+    name: Android ↔ Chrome call (emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config pulseaudio
+          pip install playwright websocket-client numpy
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-e2e
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Server and the app's Rust core (x86_64)
+        run: |
+          cargo build --locked -p magnupd
+          cargo ndk -t x86_64 -P 26 -o app/android/app/src/main/jniLibs build --locked -p magnup-ffi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: App with the test entry point
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --debug --target-platform android-x64 \
+            -t integration_test/android_call_e2e.dart \
+            --dart-define=E2E_CTRL=http://10.0.2.2:8799
+
+      - name: Sound for the emulator (a tone as its microphone)
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=speaker
+          pactl load-module module-sine-source source_name=tone frequency=440
+          pactl set-default-sink speaker
+          pactl set-default-source tone
+
+      - name: Calls on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          QEMU_AUDIO_DRV: pa
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -allow-host-audio
+          disable-animations: true
+          script: python3 tools/e2e/android_call.py --apk app/build/app/outputs/flutter-apk/app-debug.apk --magnupd target/debug/magnupd --out e2e-out --secs 15
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-e2e
+          path: e2e-out
+          retention-days: 14
