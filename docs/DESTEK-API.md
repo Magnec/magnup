@@ -6,6 +6,8 @@ bağlamak içindir. English: [DESTEK-API.en.md](DESTEK-API.en.md)
 - **API:** sisteminiz sunucuyu çağırır; konuşmaları okur, yanıtlar, atar, etiketler.
 - **Webhook:** Destek'te bir şey olunca sunucu sizin adresinizi çağırır.
 
+Mağaza siparişlerini göstermek için hazır yol ve örnek kod: [SIPARIS-ENTEGRASYONU.md](SIPARIS-ENTEGRASYONU.md).
+
 İkisi de uygulamada **Destek → Yönetim → API ve webhook'lar** sayfasından açılır (yönetici gerekir).
 
 ## 1. API

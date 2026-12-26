@@ -239,6 +239,29 @@ extension MagnupSupport on AppState {
     return (null, false);
   }
 
+  /// Asks the team in a chat channel; what is answered there comes back as notes. The error to
+  /// show, or null.
+  Future<String?> supportAskTeam(AccountSession s, int conv, String channel, String text, List<String> files) async {
+    final r = await mreq(s.info.id, 'support.conv.ask', {'ws': s.support.wsId, 'conversation': conv, 'channel': channel, 'text': text, if (files.isNotEmpty) 'files': files});
+    if (!r.ok) return r.message;
+    s.support.askChannel = channel;
+    final j = supportMap(r.r['message']);
+    if (j != null) s.support.apply('support.msg.new', {'ws': s.support.wsId, 'message': j}, s.nick ?? '', viewing: true);
+    changed();
+    return null;
+  }
+
+  /// From a question in a channel to the customer's conversation, whichever workspace it is in.
+  Future<void> supportShowIn(AccountSession s, int ws, int conv) async {
+    select(s.info.id, '~support');
+    if (s.support.wsId != ws) {
+      s.support.pendingOpen = conv;
+      await supportOpenWs(s, ws);
+    } else {
+      supportShow(s, 'c$conv');
+    }
+  }
+
   /// Uploads a file for this workspace's customers: (its id, or the error to show).
   Future<(String?, String?)> supportUpload(AccountSession s, String path) async {
     final r = await _mupload(s.info.id, path, 'support:${s.support.wsId}');
@@ -482,7 +505,7 @@ extension MagnupSupport on AppState {
       if (conv != null && conv == sp.openConv) unawaited(supportMarkRead(s, conv));
     }
     if (alert != null) {
-      _notify(s, '~support', alert.mention ? l10n.supportMentionedTitle(alert.title) : alert.invite ? l10n.supportInvitedTitle(alert.title) : (alert.title.isEmpty ? l10n.supportCustomer : alert.title),
+      _notify(s, '~support', alert.channel != null ? l10n.supportAnsweredInTitle(alert.title, alert.channel!) : alert.mention ? l10n.supportMentionedTitle(alert.title) : alert.invite ? l10n.supportInvitedTitle(alert.title) : (alert.title.isEmpty ? l10n.supportCustomer : alert.title),
           alert.invite ? l10n.supportInvitedBody(alert.body) : (alert.sla ? l10n.supportSlaMissedBody : (alert.handoff ? l10n.supportHandoffBody : (alert.ask ? l10n.supportAskBody : alert.body))),
           msgid: alert.conv == null ? null : 'c${alert.conv}');
     }

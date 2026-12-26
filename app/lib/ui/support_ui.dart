@@ -28,6 +28,7 @@ import 'theme.dart';
 import 'voice_ui.dart' show VoiceRoomPanel;
 import 'widgets.dart' show MinHeightScroll, networkName, WithText;
 
+part 'support_ask_ui.dart';
 part 'bridges_ui.dart';
 part 'support_customers_ui.dart';
 part 'support_keys_ui.dart';
@@ -967,83 +968,99 @@ class _ThreadState extends State<_Thread> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _ThreadHeader(session: s, conv: c, onBack: widget.onBack, details: widget.details),
       Divider(height: 1, color: MagnupColors.border),
-      // The call with this customer, over the conversation.
-      if (app.call case final k? when k.accountId == s.info.id && k.guest?.conversation == c.id && k.state == 'active')
-        Expanded(flex: app.voiceFocus ? 20 : 2, child: VoiceRoomPanel(session: s, buffer: Buffer(k.peer), callRoom: k.room)),
+      // What is under the messages never pushes itself off a small screen (a keyboard, a phone on
+      // its side, large text): it takes what room there is, and scrolls.
       Expanded(
-        child: msgs == null
-            ? const Center(child: CircularProgressIndicator())
-            : ListView.builder(
+        child: LayoutBuilder(
+          builder: (context, room) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            // The call with this customer, over the conversation.
+            if (app.call case final k? when k.accountId == s.info.id && k.guest?.conversation == c.id && k.state == 'active')
+              Expanded(flex: app.voiceFocus ? 20 : 2, child: VoiceRoomPanel(session: s, buffer: Buffer(k.peer), callRoom: k.room)),
+            Expanded(
+              child: msgs == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.builder(
+                      reverse: true,
+                      padding: EdgeInsets.symmetric(horizontal: widget.onBack == null ? 24 : 12, vertical: 14),
+                      itemCount: msgs.length + ((s.support.moreMessages[c.id] ?? false) ? 1 : 0),
+                      itemBuilder: (context, i) {
+                        if (i == msgs.length) {
+                          return Center(child: TextButton(onPressed: () => app.supportOlder(s, c.id), child: Text(l10n.supportOlder)));
+                        }
+                        final m = msgs[msgs.length - 1 - i];
+                        final older = msgs.length - 2 - i >= 0 ? msgs[msgs.length - 2 - i] : null;
+                        // The same person going on within a few minutes: no name again, a smaller gap.
+                        final goesOn = older != null && older.ask == null && m.ask == null && older.kind == m.kind && older.author == m.author && older.auto == m.auto && older.bot == m.bot && m.created - older.created < 5 * 60000 && _sameDay(older.created, m.created);
+                        final bubble = _Bubble(msg: m, onChannel: m.ask?.root == null ? null : () => _toChannel(context, s, m.ask!), server: s.info.magnup?.server ?? '', goesOn: goesOn, translation: _translated[m.id], onTranslate: ws.ai && ws.canWrite && m.kind == 'in' && m.text.isNotEmpty ? () => _translate(m) : null);
+                        // A new day: its date above its first message.
+                        if (older != null && _sameDay(older.created, m.created)) return bubble;
+                        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_DayLine(ms: m.created), bubble]);
+                      },
+                    ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: room.maxHeight),
+              child: SingleChildScrollView(
                 reverse: true,
-                padding: EdgeInsets.symmetric(horizontal: widget.onBack == null ? 24 : 12, vertical: 14),
-                itemCount: msgs.length + ((s.support.moreMessages[c.id] ?? false) ? 1 : 0),
-                itemBuilder: (context, i) {
-                  if (i == msgs.length) {
-                    return Center(child: TextButton(onPressed: () => app.supportOlder(s, c.id), child: Text(l10n.supportOlder)));
-                  }
-                  final m = msgs[msgs.length - 1 - i];
-                  final older = msgs.length - 2 - i >= 0 ? msgs[msgs.length - 2 - i] : null;
-                  // The same person going on within a few minutes: no name again, a smaller gap.
-                  final goesOn = older != null && older.kind == m.kind && older.author == m.author && older.auto == m.auto && older.bot == m.bot && m.created - older.created < 5 * 60000 && _sameDay(older.created, m.created);
-                  final bubble = _Bubble(msg: m, server: s.info.magnup?.server ?? '', goesOn: goesOn, translation: _translated[m.id], onTranslate: ws.ai && ws.canWrite && m.kind == 'in' && m.text.isNotEmpty ? () => _translate(m) : null);
-                  // A new day: its date above its first message.
-                  if (older != null && _sameDay(older.created, m.created)) return bubble;
-                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_DayLine(ms: m.created), bubble]);
-                },
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                  if (s.support.typing[c.id] case final t?)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(widget.onBack == null ? 26 : 16, 0, 16, 6),
+                      child: Text(
+                        t.user == null ? l10n.supportTyping(c.who) : (t.note ? l10n.supportTypingNote('@${t.user}') : l10n.supportTypingReply('@${t.user}')),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: t.user == null || t.note ? MagnupColors.muted : MagnupColors.warning),
+                      ),
+                    ),
+                  // "@" in a note: colleagues to call.
+                  if (named.isNotEmpty)
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      decoration: BoxDecoration(border: Border(top: BorderSide(color: MagnupColors.border))),
+                      child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+                        for (final m in named) ListTile(dense: true, leading: _Initial(name: m.shown, size: 28), title: Text(m.shown, style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text('@${m.user}'), onTap: () => _call(m.user)),
+                      ]),
+                    ),
+                  if (suggestions.isNotEmpty)
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      decoration: BoxDecoration(border: Border(top: BorderSide(color: MagnupColors.border))),
+                      child: ListView(shrinkWrap: true, children: [
+                        for (final q in suggestions)
+                          ListTile(
+                            dense: true,
+                            title: Text('/${q.short}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text(q.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            onTap: () => _useCanned(q),
+                          ),
+                      ]),
+                    ),
+                  // WhatsApp after 24 hours: only an approved template (a note is still fine).
+                  if (ws.canWrite && s.support.windowClosed(c))
+                    Container(
+                      color: MagnupColors.accent.withValues(alpha: 0.08),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                      child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.schedule, size: 18, color: MagnupColors.accent),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text(l10n.supportWindowBanner, style: const TextStyle(fontSize: 13))),
+                        ]),
+                        FilledButton.tonalIcon(
+                          icon: const Icon(Icons.description_outlined, size: 18),
+                          label: Text(l10n.supportChooseTemplate),
+                          onPressed: () => _pickTemplate(context),
+                        ),
+                      ]),
+                    ),
+                  if (ws.canWrite) _composer(context),
+                ]),
               ),
-      ),
-      if (s.support.typing[c.id] case final t?)
-        Padding(
-          padding: EdgeInsets.fromLTRB(widget.onBack == null ? 26 : 16, 0, 16, 6),
-          child: Text(
-            t.user == null ? l10n.supportTyping(c.who) : (t.note ? l10n.supportTypingNote('@${t.user}') : l10n.supportTypingReply('@${t.user}')),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: t.user == null || t.note ? MagnupColors.muted : MagnupColors.warning),
-          ),
-        ),
-      // "@" in a note: colleagues to call.
-      if (named.isNotEmpty)
-        Container(
-          constraints: const BoxConstraints(maxHeight: 200),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: MagnupColors.border))),
-          child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
-            for (final m in named) ListTile(dense: true, leading: _Initial(name: m.shown, size: 28), title: Text(m.shown, style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text('@${m.user}'), onTap: () => _call(m.user)),
-          ]),
-        ),
-      if (suggestions.isNotEmpty)
-        Container(
-          constraints: const BoxConstraints(maxHeight: 200),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: MagnupColors.border))),
-          child: ListView(shrinkWrap: true, children: [
-            for (final q in suggestions)
-              ListTile(
-                dense: true,
-                title: Text('/${q.short}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(q.text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                onTap: () => _useCanned(q),
-              ),
-          ]),
-        ),
-      // WhatsApp after 24 hours: only an approved template (a note is still fine).
-      if (ws.canWrite && s.support.windowClosed(c))
-        Container(
-          color: MagnupColors.accent.withValues(alpha: 0.08),
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.schedule, size: 18, color: MagnupColors.accent),
-              const SizedBox(width: 8),
-              Flexible(child: Text(l10n.supportWindowBanner, style: const TextStyle(fontSize: 13))),
-            ]),
-            FilledButton.tonalIcon(
-              icon: const Icon(Icons.description_outlined, size: 18),
-              label: Text(l10n.supportChooseTemplate),
-              onPressed: () => _pickTemplate(context),
             ),
           ]),
         ),
-      if (ws.canWrite) _composer(context),
+      ),
     ]);
   }
 
@@ -1217,6 +1234,12 @@ class _ThreadState extends State<_Thread> {
                 if (assist != null) assist,
                 if (canned != null) canned,
                 if (macros != null) macros,
+                IconButton(
+                  tooltip: l10n.supportAskTeam,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.forum_outlined, size: 20, color: MagnupColors.muted),
+                  onPressed: () => _askTeam(context, widget.session, widget.conv),
+                ),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1372,6 +1395,7 @@ class _ThreadHeader extends StatelessWidget {
               if (canCall && !videoShown(room.maxWidth)) _mi(Icons.videocam_outlined, l10n.supportCallVideo, () => _callVisitor(context, session, guest, video: true)),
               if (details) ...[_mi(Icons.person_outline, l10n.supportDetails, () => _details(context)), const PopupMenuDivider()],
               if (c.assignee != session.nick) _mi(Icons.how_to_reg_outlined, l10n.supportAssignMe, take),
+              _mi(Icons.forum_outlined, l10n.supportAskTeam, () => _askTeam(context, session, c)),
               _mi(Icons.person_add_alt, l10n.supportAssign, () => _pickAssignee(context, session, c)),
               if (c.assignee != null) _mi(Icons.person_off_outlined, l10n.supportAssignNobody, () => act('support.conv.assign', {'user': null})),
               const PopupMenuDivider(),
@@ -1506,7 +1530,10 @@ class _LabelsDialogState extends State<_LabelsDialog> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.msg, required this.server, this.goesOn = false, this.translation, this.onTranslate});
+  const _Bubble({required this.msg, required this.server, this.goesOn = false, this.translation, this.onTranslate, this.onChannel});
+
+  /// To where the team was asked, for a note that comes from there.
+  final VoidCallback? onChannel;
 
   /// The customer's message in the reader's language, and what fetches or hides it.
   final String? translation;
@@ -1558,10 +1585,10 @@ class _Bubble extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 3),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (note || m.auto) Icon(note ? Icons.lock_outline : (m.bot ? Icons.smart_toy_outlined : Icons.auto_mode), size: 13, color: note ? MagnupColors.warning : MagnupColors.muted),
+                  if (note || m.auto) Icon(m.ask != null ? Icons.forum_outlined : note ? Icons.lock_outline : (m.bot ? Icons.smart_toy_outlined : Icons.auto_mode), size: 13, color: note ? MagnupColors.warning : MagnupColors.muted),
                   if (note || m.auto) const SizedBox(width: 5),
                   Flexible(
-                    child: Text([if (note) l10n.supportNote, if (m.bot) l10n.supportBotReply else if (m.auto) l10n.supportAutoReply, if (m.template != null) l10n.supportTemplateLabel(m.template!), if (m.author != null) '@${m.author}', if (m.via != null) 'API: ${m.via}'].join(' · '),
+                    child: Text([if (m.ask case final a?) a.answer ? l10n.supportAskAnswer(a.channel) : l10n.supportAskAsked(a.channel) else if (note) l10n.supportNote, if (m.bot) l10n.supportBotReply else if (m.auto) l10n.supportAutoReply, if (m.template != null) l10n.supportTemplateLabel(m.template!), if (m.author != null) '@${m.author}', if (m.via != null) 'API: ${m.via}'].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: note ? MagnupColors.warning : MagnupColors.muted)),
@@ -1569,7 +1596,9 @@ class _Bubble extends StatelessWidget {
                 ]),
               ),
             if (m.text.isNotEmpty) SelectableText(m.text, style: const TextStyle(fontSize: 14.5, height: 1.4)),
+            if (m.ask?.gone ?? false) Text(l10n.supportAskGone, style: TextStyle(fontSize: 13.5, fontStyle: FontStyle.italic, color: MagnupColors.muted)),
             if (m.files.isNotEmpty) AttachmentList(attachments: [for (final f in m.files) Attachment(id: f.id, url: f.address(server), name: f.name, size: f.size, mime: f.mime, width: f.width, height: f.height)]),
+            if ((m.ask?.filesLeft ?? 0) > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text(l10n.supportAskFilesLeft(m.ask!.filesLeft), style: TextStyle(fontSize: 12.5, color: MagnupColors.muted))),
             if (translation != null)
               Container(
                 margin: const EdgeInsets.only(top: 8),
@@ -1580,6 +1609,14 @@ class _Bubble extends StatelessWidget {
             const SizedBox(height: 4),
             Row(mainAxisSize: MainAxisSize.min, children: [
               Text(_clock(m.created), style: TextStyle(fontSize: 11, color: MagnupColors.muted)),
+              if (onChannel != null)
+                Flexible(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: onChannel,
+                    child: Padding(padding: const EdgeInsets.fromLTRB(10, 3, 4, 3), child: Text(l10n.supportAskOpen, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: MagnupColors.accent))),
+                  ),
+                ),
               if (onTranslate != null)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(start: 6),

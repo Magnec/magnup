@@ -5,6 +5,12 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.1.0 — 2026-12-26
+
+- **Ask the team from Support:** without leaving the conversation an agent asks in a chat channel ("do we have this one?"), with the customer's photo if they like; answers given there, photos included, come back to the conversation as private notes. The customer's name and number are not sent to the channel, and the customer never sees the notes. An answer edited or deleted in the channel changes in the note too. End-to-end encrypted channels cannot be used.
+- **Bots and webhooks are renamed on the panel:** username and display name; the token or address stays, and past messages show the new name.
+- A guide with a tested sample for showing a shop's orders in Support: [docs/SIPARIS-ENTEGRASYONU.md](docs/SIPARIS-ENTEGRASYONU.md) (in Turkish).
+
 ## 5.0.1 — 2026-12-26
 
 - **The support centre and bridges are turned on and off in the panel:** the Support page of the admin panel, also for who may open workspaces, which bridges are on and the Telegram bridge's key. Only the server's owner changes them; the server restarts for a few seconds. What is chosen there takes the place of `magnupd.toml`. Turning off deletes nothing.

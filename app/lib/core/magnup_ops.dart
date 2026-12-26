@@ -1364,6 +1364,27 @@ extension MagnupOps on AppState {
         if (level != null) notifyLevels[AppState.bufferKey(s.info.id, to)] = level;
         if (selectedAccount == s.info.id && selectedBuffer.toLowerCase() == from.toLowerCase()) selectedBuffer = to;
         _event(s, to, l10n.evRenamed(d['by'] ?? l10n.pttAnAdmin, from, to));
+      case 'user.renamed':
+        final from = d['old'] as String? ?? '';
+        final to = d['name'] as String? ?? '';
+        if (from.isEmpty || to.isEmpty) break;
+        s.renameUser(from, to);
+        final t = openThread;
+        if (t != null && t.accountId == s.info.id) {
+          for (final l in [if (t.root != null) t.root!, ...t.lines]) {
+            if (l.from?.toLowerCase() == from.toLowerCase()) l.from = to;
+          }
+        }
+        // The private chat with it: what was being written, its notification level, the window.
+        final was = AppState.bufferKey(s.info.id, from), now = AppState.bufferKey(s.info.id, to);
+        if (was != now) {
+          final level = notifyLevels.remove(was);
+          if (level != null) notifyLevels[now] = level;
+          final draft = drafts.remove(was);
+          if (draft != null) drafts[now] = draft;
+          if (_historyLoaded.remove(was)) _historyLoaded.add(now);
+        }
+        if (selectedAccount == s.info.id && selectedBuffer.toLowerCase() == from.toLowerCase()) selectedBuffer = to;
       case 'channel.updated':
         final c = d['channel'] as Map<String, dynamic>;
         final b = s.buffer(c['name'] as String);

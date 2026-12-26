@@ -796,6 +796,66 @@ async fn bots_and_webhooks() {
     assert_eq!(http.post(&url).json(&json!({"text": "x"})).send().await.unwrap().status(), 404);
 }
 
+/// 5.1: a bot's and a webhook's names change; tokens, addresses and past messages stay theirs.
+#[tokio::test]
+async fn renaming_bots() {
+    let s = start("open").await;
+    let mut a = s.user("Mavis").await; // the first account: the owner
+    let mut b = s.user("Cem").await;
+    let post = |path: String, tok: &str, body: Value| {
+        let r = reqwest::Client::new().post(format!("{}{path}", s.base)).bearer_auth(tok).json(&body);
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap())
+        }
+    };
+    let (_, r) = post("/api/admin/bots".into(), &a.token, json!({"username": "duyuru", "display_name": "Duyuru", "channels": ["#genel"]})).await;
+    let (id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap().to_string());
+    let mut bot = s.resume(&token).await;
+    let mid = bot.ok("msg.send", json!({"target": "#genel", "text": "eski"})).await["message"]["id"].as_i64().unwrap();
+    bot.ok("msg.send", json!({"target": "@Cem", "text": "selam"})).await;
+    let path = format!("/api/admin/bots/{id}/name");
+
+    // Only the panel's people; a name in use, a bad one, the server's own; a person is no bot.
+    assert_eq!(post(path.clone(), &b.token, json!({"username": "x-bot"})).await.0, 403);
+    for bad in ["Cem", "a", "boş luk", "silinmis-9", "kötü"] {
+        assert_eq!(post(path.clone(), &a.token, json!({"username": bad})).await.0, 400, "{bad}");
+    }
+    let cem = magnupd::db::user_by_name(&s.app.db.lock().unwrap(), "Cem").unwrap().unwrap().id;
+    assert_eq!(post(format!("/api/admin/bots/{cem}/name"), &a.token, json!({"username": "cemo"})).await.0, 404);
+
+    // The shown name alone: the bot stays connected.
+    assert_eq!(post(path.clone(), &a.token, json!({"display_name": "  Haber Botu  "})).await.0, 200);
+    let u = b.event_where("profile.updated", |d| d["user"]["username"] == "duyuru").await;
+    assert_eq!(u["user"]["display_name"], "Haber Botu");
+    bot.ok("msg.send", json!({"target": "#genel", "text": "hâlâ buradayım"})).await;
+
+    // The username: everyone is told, old messages follow, the same token works.
+    assert_eq!(post(path.clone(), &a.token, json!({"username": "haber-botu"})).await, (200, json!({"username": "haber-botu"})));
+    assert_eq!(b.event("user.renamed").await, json!({"old": "duyuru", "name": "haber-botu"}));
+    let u = b.event_where("profile.updated", |d| d["user"]["username"] == "haber-botu").await;
+    assert_eq!((&u["user"]["display_name"], &u["user"]["bot"]), (&json!("Haber Botu"), &json!(true)));
+    let h = b.ok("msg.history", json!({"target": "#genel"})).await;
+    assert_eq!(h["messages"].as_array().unwrap().iter().find(|m| m["id"] == mid).unwrap()["from"], "haber-botu");
+    assert_eq!(b.ok("msg.history", json!({"target": "@haber-botu"})).await["messages"][0]["text"], "selam");
+    let mut bot = s.resume(&token).await;
+    bot.ok("msg.send", json!({"target": "#genel", "text": "yeni"})).await;
+    a.event_where("message.new", |d| d["message"]["from"] == "haber-botu" && d["message"]["text"] == "yeni").await;
+    // Only its case; and the old name is free again.
+    assert_eq!(post(path, &a.token, json!({"username": "Haber-Botu"})).await.0, 200);
+    let (st, r) = post("/api/admin/bots".into(), &a.token, json!({"username": "duyuru"})).await;
+    assert_eq!(st, 200, "{r}");
+
+    // A webhook: its address goes on working.
+    let (_, r) = post("/api/admin/webhooks".into(), &a.token, json!({"username": "github", "channel": "genel"})).await;
+    let (hid, url) = (r["id"].as_i64().unwrap(), r["url"].as_str().unwrap().to_string());
+    assert_eq!(post(format!("/api/admin/webhooks/{hid}/name"), &a.token, json!({"username": "depo-haber", "display_name": "Depo"})).await.0, 200);
+    assert_eq!(reqwest::Client::new().post(&url).json(&json!({"text": "geldi"})).send().await.unwrap().status(), 200);
+    a.event_where("message.new", |d| d["message"]["from"] == "depo-haber" && d["message"]["text"] == "geldi").await;
+    let log = a.ok("audit.list", json!({})).await.to_string();
+    assert!(log.contains("bot.rename") && log.contains("webhook.rename"));
+}
+
 #[tokio::test]
 async fn custom_roles_and_channel_permissions() {
     const VIEW: u64 = 1;

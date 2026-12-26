@@ -1601,6 +1601,8 @@
   "error.support_bad_range": "Aralık en çok {days} gün olmalı ve bitişi başlangıcından sonra olmalı.",
   "error.support_suspended": "Bu çalışma alanı sunucunun sahibi tarafından durduruldu; yalnız okunabilir",
   "error.support_files_full": "Bu çalışma alanının dosya yeri doldu",
+  "error.support_ask_encrypted": "Bu kanal uçtan uca şifreli: yanıtlar okunamaz. Başka bir kanal seçin",
+  "error.support_ask_many": "Bir konuşma için en fazla {max} soru sorulabilir",
   "error.support_file_gone": "Dosya artık yok; yeniden ekleyin",
   "error.support_cannot_see": "{user} bu kanalı göremiyor; önce kanalın erişimine ekleyin",
   "error.support_answered_meanwhile": "Siz yazarken {user} yanıt verdi",

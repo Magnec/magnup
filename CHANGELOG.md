@@ -6,6 +6,12 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.1.0 — 2026-12-26
+
+- **Destek'ten ekibe sor:** temsilci konuşmadan ayrılmadan bir sohbet kanalına soru yazar ("bu üründen var mı?"), isterse müşterinin gönderdiği fotoğrafı ekler; kanalda verilen yanıtlar, fotoğraflar dahil, konuşmaya iç not olarak düşer. Müşterinin adı ve numarası kanala gitmez, müşteri notları görmez. Yanıt kanalda düzeltilir ya da silinirse notta da öyle olur. Uçtan uca şifreli kanallara sorulamaz.
+- **Bot ve webhook adları panelden değişiyor:** kullanıcı adı ve görünen ad; anahtar ve adres aynı kalır, eski mesajlarda da yeni ad görünür.
+- Mağaza siparişlerini Destek'e bağlama belgesi ve denenmiş örnek kod: [docs/SIPARIS-ENTEGRASYONU.md](docs/SIPARIS-ENTEGRASYONU.md).
+
 ## 5.0.1 — 2026-12-26
 
 - **Destek merkezi ve köprüler panelden açılıp kapanıyor:** yönetim panelinde Destek sayfası; çalışma alanını kimlerin açabileceği, hangi köprülerin açık olduğu ve Telegram köprüsünün anahtarı da orada. Yalnız sunucu sahibi değiştirir, sunucu birkaç saniye yeniden başlar. Panelde seçilen, `magnupd.toml` dosyasındakinin yerine geçer. Kapatınca hiçbir şey silinmez.

@@ -1839,6 +1839,10 @@ above the admin. Actions: `besleme/check` (`result: {posted, errors}`), `seviye/
 Turkish names and descriptions) and `default_scopes`. `POST /api/admin/bots` takes `scopes?`.
 `POST /api/admin/bots/{id}/scopes {scopes, read_channels}` sets them (`bot.scopes` in the audit
 log); internal bots are refused.
+`POST /api/admin/bots/{id}/name {username?, display_name?}` and `POST /api/admin/webhooks/{id}/name`
+(5.1) rename one, store and script bots included; the token or address stays. With a new username its
+connections are closed (it resumes with the same token) and everyone who shares a conversation with it
+gets `user.renamed {old, name}`, then `profile.updated`. Audit: `bot.rename`, `webhook.rename`.
 
 ### 29.5 Community catalog
 
@@ -2711,6 +2715,7 @@ server's owner) or `"everyone"` (any verified account, at most `max_owned` works
 | `support.conv.labels` | agent | `{ws, conversation, add?: [label], remove?: [label]}`; at most 20, 1–40 characters, no commas |
 | `support.msg.send` | agent | `{ws, conversation, kind: reply \| note, text, files?: [id] (≤ 10), seen?: message}` (`seen`: the last one on screen; `conflict` when a colleague has answered after it; `text` may be empty with files) or, on WhatsApp, `{…, kind: template, template: {name, language, params: [text]}}` → `{message}`; a template must be one of the inbox's approved `templates` with exactly its `params` (no new lines, ≤ 1024 each); shares the message rate limit |
 | `support.conv.read` | viewer | `{ws, conversation, message?}`: own read mark (default: the latest message); only moves forward; own devices get `support.conv.read {ws, conversation, message}` |
+| `support.conv.ask` (5.1) | agent | `{ws, conversation, channel: "#name", text, files?: [id] (≤ 4, of this conversation)}` → `{message, chat}` (see **Asking the team**); shares the message rate limit |
 | `support.canned.list` | viewer | `{ws}` → `{canned: [{id, short, text}]}` |
 | `support.canned.create` / `.update` / `.delete` | admin | `{ws, short, text}` → `{id}` / `{ws, canned, short?, text?}` / `{ws, canned}`; `short`: letters, digits, `-`, `_` (≤ 32), unique; `text` ≤ 4000 |
 | `support.report` | admin | `{ws, from, to, inbox?, team?, agent?: username}` → a report (see **Reports**); range ≤ 366 days |
@@ -2987,7 +2992,19 @@ the assignee, or everyone when nobody is assigned). ·
 `support.mentioned {ws, conversation, message, by, customer, text}` (to whom a note names as
 `@username`) · `support.macros {ws, macros}` · `support.conv.removed {ws, conversations}` ·
 `support.contact.removed` has `into` after a merge · `support.member.notify {ws, notify}` and
-`support.member.views {ws, views}` (own devices).
+`support.member.views {ws, views}` (own devices) ·
+`support.answered {ws, conversation, message, by, channel, text}` (5.1, see **Asking the team**).
+
+**Asking the team (5.1, karar 0063).** `support.conv.ask` posts the question in a chat channel as an
+ordinary message of the agent's (they must be able to write there; `bad_request` for an end-to-end
+encrypted channel) with `extra.support_ask: {ws, conversation}`, and keeps it as a note. A message in
+its thread, or with `reply_to` the question or one of its answers, becomes a note of whoever wrote it,
+member of the workspace or not. Such notes have `ask: {channel, chat, root, answer, gone, files_left}`:
+`chat` is the channel message and `root` the question there (null once the channel is gone);
+`gone`: deleted in the channel (`text` is then empty); `files_left`: files too big to copy. An edit or
+deletion in the channel changes the note (`support.msg.updated`). At most 50 questions a conversation,
+200 answers a question. `support.answered` goes to the asker where the chat itself does not tell them
+(a muted channel, a reply to somebody else), and to whoever has the conversation; phones likewise.
 
 ### Phones and browsers (§13)
 

@@ -1475,6 +1475,7 @@ pub(super) fn edit_rich(app: &App, c: &Connection, m: &db::MessageRow, text: Opt
         db::edit_message(c, m.id, &new_text, now)?;
     }
     db::edit_message_extra(c, m.id, &extra, now)?;
+    support::consult::changed(app, c, m.id);
     let ex = extra.clone();
     let t = new_text.clone();
     broadcast_conv(app, c, m.conv, None, |target| event("message.edited", json!({"id": m.id, "target": target, "text": t, "edited": now, "extra": ex})))?;

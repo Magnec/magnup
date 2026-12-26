@@ -35,6 +35,9 @@ pub mod rest;
 #[path = "api_support_ai.rs"]
 pub mod ai;
 
+#[path = "api_support_consult.rs"]
+pub mod consult;
+
 #[path = "api_support_more.rs"]
 pub mod more;
 
@@ -411,6 +414,7 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
         "support.canned.update" => canned_save(app, &me, p, Some(id_of(p, "canned")?)),
         "support.canned.delete" => canned_delete(app, &me, p),
         "support.conv.read" => conv_read(app, &me, p),
+        "support.conv.ask" => consult::ask(app, &me, p),
         "support.report" => report::report(app, &me, p),
         "support.report.export" => report::export(app, &me, p),
         "support.rule.list" => rules::rule_list(app, &me, p),
@@ -1735,8 +1739,9 @@ fn conv_get(app: &App, me: &AuthUser, p: &Value) -> R {
 
 fn msg_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
     let files = crate::support_files::of(c, r.get(0)?)?;
+    let ask = if r.get_ref(2)?.as_str().is_ok_and(|k| k == "note") { consult::of(c, r.get(0)?)? } else { None };
     Ok(json!({
-        "files": files,
+        "files": files, "ask": ask,
         "id": r.get::<_, i64>(0)?, "conversation": r.get::<_, i64>(1)?, "kind": r.get::<_, String>(2)?,
         "author": username(c, r.get(3)?)?, "text": r.get::<_, String>(4)?, "delivery": r.get::<_, Option<String>>(5)?,
         "created": r.get::<_, i64>(6)?, "error": r.get::<_, Option<String>>(7)?, "template": r.get::<_, Option<String>>(8)?, "auto": r.get::<_, bool>(9)?,

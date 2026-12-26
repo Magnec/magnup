@@ -22,6 +22,8 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
     ..state = ConnState.connected
     ..serverInfo = {'features': ['support']};
   app.sessions['a'] = s;
+  s.buffer('#depo');
+  s.buffer('#genel');
   final sp = s.support
     ..articles = [for (final a in _articles()) SupportArticle.fromJson(a)]
     ..workspaces = [SupportWs(7, 'Dükkan Destek', 'owner', {
@@ -89,6 +91,8 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
     SupportMsg.fromJson({'id': 7, 'conversation': 1, 'kind': 'out', 'auto': true, 'bot': true, 'text': 'Siparişler 1–3 iş günü içinde ulaşır.', 'delivery': 'delivered', 'created': minutesAgo(19)}),
     SupportMsg.fromJson({'id': 8, 'conversation': 1, 'kind': 'system', 'text': '{"event":"bot_handoff","why":"unsure","by":null}', 'created': minutesAgo(18)}),
     SupportMsg.fromJson({'id': 3, 'conversation': 1, 'kind': 'note', 'author': 'deniz', 'text': 'Depoya sordum, bugün kargoya verilecekmiş.', 'created': minutesAgo(10)}),
+    SupportMsg.fromJson({'id': 9, 'conversation': 1, 'kind': 'note', 'author': 'deniz', 'text': '1042 numaralı paket çıktı mı?', 'created': minutesAgo(10), 'ask': {'channel': '#depo', 'chat': 90, 'root': 90, 'answer': false, 'gone': false, 'files_left': 0}}),
+    SupportMsg.fromJson({'id': 10, 'conversation': 1, 'kind': 'note', 'author': 'ali', 'text': 'Paketlendi, 16.00 kargosuna yetişiyor.', 'created': minutesAgo(9), 'ask': {'channel': '#depo', 'chat': 91, 'root': 90, 'answer': true, 'gone': false, 'files_left': 0}}),
     SupportMsg.fromJson({'id': 4, 'conversation': 1, 'kind': 'out', 'author': 'deniz', 'text': 'Merhaba Ayşe Hanım, siparişiniz bugün kargoya verilecek. Takip numarası SMS ile gelecek.', 'delivery': 'read', 'created': minutesAgo(8), 'files': [{'id': 'f1', 'name': 'kargo-fisi-1042.pdf', 'mime': 'application/pdf', 'size': 184320, 'url': '/support/files/f1/kargo-fisi-1042.pdf?e=1&s=x'}]}),
     SupportMsg.fromJson({'id': 5, 'conversation': 1, 'kind': 'in', 'text': 'Merhaba, 1042 numaralı siparişim hâlâ gelmedi, ne zaman gelir?', 'created': minutesAgo(2)}),
   ];

@@ -270,6 +270,9 @@ Her botun satırında yetkileri (“hepsi (2.0 öncesi bot)” ya da liste) ve k
 yetki onay kutusu ve okuyabileceği kanallar. Bot oluşturma penceresinde “Yetkiler” bölümü
 (varsayılanlar işaretli). Denetim: `bot.scopes`.
 
+Kalem düğmesi adını değiştirir (5.1): kullanıcı adı (sohbette görünen) ve görünen ad. Anahtar ve webhook
+adresi aynı kalır. `POST /api/admin/bots/{id}/name`, `POST /api/admin/webhooks/{id}/name`.
+
 Sunucu tarafı: `src/admin_store.rs` (uç noktalar), `src/api_store.rs`, `src/api_scripts.rs`,
 `src/scripts.rs`, `src/catalog.rs`; şema 24.
 

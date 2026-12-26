@@ -366,6 +366,16 @@ void main() {
       expect(d.fill('Merhaba {{contact.name|değerli müşterimiz}} {{contact.phone}}!', nameless, ''), 'Merhaba değerli müşterimiz !');
     });
 
+    test('an answer from a channel calls unless its conversation is open', () {
+      final sp = SupportData()
+        ..workspaces = [SupportWs(7, 'D', 'agent', const {}, false)]
+        ..wsId = 7;
+      final d = {'ws': 7, 'conversation': 4, 'message': 9, 'by': 'ali', 'channel': '#depo', 'text': 'Var'};
+      final n = sp.apply('support.answered', d, 'deniz');
+      expect((n?.title, n?.body, n?.channel, n?.conv), ('ali', 'Var', '#depo', 4));
+      sp.openConv = 4;
+      expect(sp.apply('support.answered', d, 'deniz', viewing: true), isNull);
+    });
     test('a field gets a key once, from its name', () {
       expect(supportFieldKey('Üyelik No', const []), 'uyelik_no');
       expect(supportFieldKey('Üyelik no', const ['uyelik_no', 'uyelik_no_2']), 'uyelik_no_3');
@@ -1227,6 +1237,94 @@ void main() {
           await tester.pumpWidget(const SizedBox());
         });
       }
+    }
+
+    testWidgets('a question in its channel says where answers go; only the workspace\'s people get the way there', (tester) async {
+      final (a, s) = app();
+      await tester.runAsync(() => a.supportLoad(s));
+      a.select('a', '#depo');
+      Future<void> card(int ws) async {
+        await tester.pumpWidget(AppScope(state: a, child: MaterialApp(locale: const Locale('tr'), localizationsDelegates: AppLocalizations.localizationsDelegates, supportedLocales: AppLocalizations.supportedLocales, home: Scaffold(body: SupportAskCard(ask: {'ws': ws, 'conversation': 2})))));
+        await tester.pump();
+      }
+
+      await card(99);
+      expect(find.textContaining('iç not olarak kaydedilir'), findsOneWidget);
+      expect(find.text('Konuşmayı aç'), findsNothing);
+      await card(7);
+      await tester.tap(find.text('Konuşmayı aç'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      expect((a.selectedBuffer, s.support.openConv), ('~support', 2));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 40));
+    });
+
+    for (final size in const [Size(320, 568), Size(1440, 900)]) {
+      testWidgets('asking the team ${size.width.toInt()}: only readable channels, what is written goes, answers show where they came from', (tester) async {
+        final (a, s) = app();
+        for (final (n, k, enc) in [('#depo', 'text', false), ('#gizli', 'text', true), ('#ses', 'voice', false)]) {
+          final b = s.buffer(n)..kind = k;
+          if (enc) b.e2eeChannel = {'id': 'x'};
+        }
+        final base = a.debugCore!;
+        var refuse = true;
+        a.debugCore = (cmd) {
+          if (cmd['m'] != 'support.conv.ask') return base(cmd);
+          final p = (cmd['p'] as Map).cast<String, dynamic>();
+          sent.add({'m': 'support.conv.ask', ...p});
+          final no = refuse;
+          refuse = false;
+          Future<void>.delayed(Duration.zero, () => a.debugMagnupReply(s, cmd['req'] as int, no ? const {} : {'chat': 90, 'message': {..._msg(20, 1, 'note', p['text'] as String, author: 'deniz'), 'ask': {'channel': '#depo', 'chat': 90, 'root': 90, 'answer': false, 'gone': false, 'files_left': 0}}}, err: no ? {'code': 'forbidden', 'msg': 'Burada yazamazsınız', 'key': 'error.cannot_write_here'} : null));
+          return {'ok': true};
+        };
+        await tester.runAsync(() => a.supportLoad(s));
+        await tester.runAsync(() => a.supportOpen(s, 1));
+        await pump(tester, a, s, size, 1.3);
+        if (size.width > 600) {
+          await tester.tap(find.byTooltip('Ekibe sor'));
+        } else {
+          await tester.tap(find.byTooltip(l10n.supportMore));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Ekibe sor'));
+        }
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('#gizli'), findsNothing);
+        expect(find.text('#ses'), findsNothing);
+        expect(find.textContaining('#depo kanalındaki herkes görür'), findsOneWidget);
+        final ask = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+        await tester.ensureVisible(find.text('Müşterinin son mesajını ekle'));
+        await tester.enterText(ask, 'Nerede bu?');
+        await tester.pump();
+        await tester.ensureVisible(find.text('Müşterinin son mesajını ekle'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Müşterinin son mesajını ekle'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sor'));
+        Future<void> settled() async {
+          await tester.pump();
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        await settled();
+        expect(find.text('Burada yazamazsınız'), findsOneWidget, reason: 'the question stays to be sent elsewhere');
+        await tester.tap(find.text('Sor'));
+        await settled();
+        final q = sent.lastWhere((x) => x['m'] == 'support.conv.ask');
+        expect((q['channel'], q['text'], q['conversation'], q.containsKey('files')), ('#depo', 'Nerede bu?\n\n“Merhaba, siparişim nerede?”', 1, false));
+        expect(s.support.askChannel, '#depo');
+        a.debugMagnupEvent(s, 'support.msg.new', {'ws': 7, 'message': {..._msg(21, 1, 'note', 'Rafta', author: 'ali'), 'ask': {'channel': '#depo', 'chat': 91, 'root': 90, 'answer': true, 'gone': false, 'files_left': 2}}});
+        await settled();
+        expect(find.textContaining('#depo yanıtı · @ali'), findsOneWidget);
+        expect(find.text('2 dosya alınamadı; kanalda duruyor'), findsOneWidget);
+        a.debugMagnupEvent(s, 'support.msg.updated', {'ws': 7, 'message': {..._msg(21, 1, 'note', '', author: 'ali'), 'ask': {'channel': '#depo', 'chat': 91, 'root': 90, 'answer': true, 'gone': true, 'files_left': 0}}});
+        await settled();
+        expect(find.text('Kanalda silindi'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 40));
+      });
     }
 
     testWidgets('a reply and a note go out as what they are; / offers canned replies', (tester) async {

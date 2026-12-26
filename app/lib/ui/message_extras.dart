@@ -13,6 +13,7 @@ import 'e2ee_media.dart' show playableUrl;
 import 'games_ui.dart';
 import 'theme.dart';
 import '../l10n/l10n.dart';
+import 'support_ui.dart' show SupportAskCard;
 
 String mmss(int ms) {
   final s = (ms / 1000).round();
@@ -436,6 +437,8 @@ List<Widget> lineExtras(
   }
   final game = e['game'] as Map<String, dynamic>?;
   if (game != null && game['id'] is num) out.add(GameInviteCard(game: game));
+  final ask = e['support_ask'];
+  if (ask is Map<String, dynamic>) out.add(SupportAskCard(ask: ask));
   final rem = e['reminder'] as Map<String, dynamic>?;
   if (rem != null && rem['message'] != null && onJump != null) {
     out.add(Padding(

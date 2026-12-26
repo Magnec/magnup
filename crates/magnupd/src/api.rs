@@ -375,7 +375,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "channel.hide" => public_ch::hide(app, conn, p),
         _ if m.starts_with("saved.") => saved::handle(app, conn, m, p),
         // The support centre (5.0, karar 0062). Replies share the message rate limit.
-        "support.msg.send" if !conn.messages.take() => Err(ApiError::new(code::RATE_LIMITED, tx!("error.sending_too_fast"))),
+        "support.msg.send" | "support.conv.ask" if !conn.messages.take() => Err(ApiError::new(code::RATE_LIMITED, tx!("error.sending_too_fast"))),
         _ if m.starts_with("support.") => support::handle(app, conn, m, p),
         _ if m.starts_with("bridge.") => bridges::handle(app, conn, m, p),
         "media.list" => media::list(app, conn, p),
@@ -662,7 +662,7 @@ fn too_many_codes() -> ApiError {
 }
 
 /// Usernames the server gives itself (a deleted account becomes `silinmis-<id>`).
-fn reserved_username(name: &str) -> bool {
+pub(crate) fn reserved_username(name: &str) -> bool {
     name.to_lowercase().starts_with("silinmis-")
 }
 
@@ -1841,6 +1841,7 @@ pub(crate) fn bridge_edit(app: &App, id: i64, user: i64, text: &str) -> Result<(
     let Some(m) = db::message_by_id(&c, id)?.filter(|m| m.from_id == user && !m.deleted) else { return Ok(()) };
     let now = now_ms();
     db::edit_message(&c, id, text, now)?;
+    support::consult::changed(app, &c, id);
     broadcast_conv(app, &c, m.conv, None, |t| event("message.edited", json!({"id": id, "target": t, "text": text, "edited": now})))
 }
 
@@ -1848,6 +1849,7 @@ pub(crate) fn bridge_delete(app: &App, id: i64, user: i64) -> Result<(), ApiErro
     let c = app.db.lock().unwrap();
     let Some(m) = db::message_by_id(&c, id)?.filter(|m| m.from_id == user && !m.deleted) else { return Ok(()) };
     db::delete_message(&c, id)?;
+    support::consult::changed(app, &c, id);
     broadcast_conv(app, &c, m.conv, None, |t| event("message.deleted", json!({"id": id, "target": t, "by": m.from})))
 }
 
@@ -2174,6 +2176,9 @@ pub(crate) fn send_message_ext(app: &App, me: &AuthUser, p: &Value, skip: Option
     // Store bots (levels) and Lua scripts see people's messages (karar 0048 §F).
     store::on_message(app, &row, db::user_by_id(&c, me.id)?.is_some_and(|u| u.kind == "user"));
     let mine = message_proto(app, &c, &row, me.id)?;
+    drop(c);
+    // An answer to a support agent's question goes to the customer's conversation too (5.1).
+    support::consult::answered(app, &row);
     Ok(json!({ "message": mine }))
 }
 
@@ -2316,6 +2321,7 @@ fn msg_edit(app: &App, conn: &Conn, p: &Value) -> R {
     }
     plain_edit_allowed(&c, &m)?;
     db::edit_message(&c, id, text, now)?;
+    support::consult::changed(app, &c, id);
     broadcast_conv(app, &c, m.conv, None, |t| event("message.edited", json!({"id": id, "target": t, "text": text, "edited": now})))?;
     Ok(json!({}))
 }
@@ -2337,6 +2343,7 @@ fn msg_delete(app: &App, conn: &Conn, p: &Value) -> R {
         return Err(ApiError::new(code::FORBIDDEN, tx!("error.cannot_delete_message")));
     }
     db::delete_message(&c, id)?;
+    support::consult::changed(app, &c, id);
     if m.from_id != me.id {
         let author = db::user_by_id(&c, m.from_id)?.map(|u| u.username).unwrap_or_default();
         let text: String = m.text.chars().take(200).collect();
@@ -2687,6 +2694,15 @@ fn profile_set(app: &App, conn: &Conn, p: &Value) -> R {
 }
 
 /// Sent after an avatar upload (from the HTTP side).
+/// A bot or webhook has a new username: whoever shares a conversation with it is told, so that
+/// member lists, messages on screen and private chats follow.
+pub fn account_renamed(app: &App, user: i64, old: &str) {
+    let c = app.db.lock().unwrap();
+    let (Ok(Some(u)), Ok(peers)) = (db::user_by_id(&c, user), db::peers(&c, user)) else { return };
+    drop(c);
+    app.hub.send_users(&peers, &event("user.renamed", json!({"old": old, "name": u.username})), None);
+}
+
 pub fn profile_changed(app: &App, user: i64) {
     let c = app.db.lock().unwrap();
     let Ok(Some(u)) = db::user_by_id(&c, user) else { return };

@@ -942,7 +942,7 @@ Testler: sunucuda `files_both_ways`, `files_of_channels`, `restricted_channels`,
 | Planda | 5.0'da |
 | --- | --- |
 | Ayrı `/support` web paneli (§9.2) | Proje sahibinin kararıyla sonra; yönetimin tamamı uygulamada ve web uygulamasında |
-| Gmail ve Microsoft 365 için OAuth (§6.2) | 5.1; 5.0'da uygulama parolası |
+| Gmail ve Microsoft 365 için OAuth (§6.2) | Sonraki sürümlerden birinde; 5.0'da uygulama parolası |
 | Kanal başına ayrı mesai takvimi (§8.5) | Yalnız alan başına |
 | WhatsApp şablonunu Magnup'tan onaya yollama, tepkiler (§6.3) | Şablon Meta'nın sayfasında oluşturulur; tepkiler alınmaz |
 | Instagram gönderi yorumları (§6.4, isteğe bağlı) | Yok; yalnız mesajlar |
@@ -961,3 +961,12 @@ Planda vardı (§9.4), 5.0'da atlanmıştı; proje sahibi sordu ("panelden neden
 `support_switch.rs`: seçimler veritabanında durur, açılışta `magnupd.toml` üstüne uygulanır; değişince
 sunucu yeniden başlar (her parça aynı ayarla başlasın). Telegram anahtarı yazılır, geri okunmaz, denetim
 günlüğüne girmez. Test: `the_panel_over_the_file`, gerçek tarayıcıda `tools/e2e/panel_support.py`.
+
+### 5.1.0 — Ekibe sor (2026-12-26, karar 0063)
+
+`support.conv.ask`: soru temsilcinin kendi mesajı olarak kanala gider, alt başlığına ya da ona yazılan yanıtlar
+iç not olur (`api_support_consult.rs`, tablo `sp_asks`, şema 40). Düzeltme ve silme veritabanı tetikleyicileriyle
+nota yansır; hangi yoldan silinirse silinsin (moderasyon, süreli mesaj, toplu silme) not boşalır. Uygulamada yazma
+alanında ve ⋮ menüsünde "Ekibe sor", notta "Kanalda aç", kanaldaki sorunun altında "Konuşmayı aç".
+Testler: `asking_the_team`, uygulamada "asking the team". Sipariş bağlama yalnız belge:
+[SIPARIS-ENTEGRASYONU.md](SIPARIS-ENTEGRASYONU.md).

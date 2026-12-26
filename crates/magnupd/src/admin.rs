@@ -1028,6 +1028,66 @@ pub async fn admin_bot_token(State(app): State<Arc<App>>, headers: HeaderMap, Pa
     Ok(Json(json!({ "token": token })))
 }
 
+#[derive(Deserialize)]
+pub struct NameReq {
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+/// A bot's or a webhook's names, changed (5.1). Its past messages show the new name; its
+/// token or address stays the same.
+fn rename_account(app: &App, me: &db::UserRow, id: i64, kind: &str, req: &NameReq) -> Res {
+    let missing = || fail(StatusCode::NOT_FOUND, if kind == "bot" { tx!("admin.err.no_bot") } else { tx!("admin.err.no_webhook") });
+    let (old, username, sessions) = {
+        let c = app.db.lock().unwrap();
+        let u = db::user_by_id(&c, id).map_err(internal)?.filter(|u| u.kind == kind).ok_or_else(missing)?;
+        bot_below(&c, me, &u)?;
+        let username = req.username.as_deref().map(str::trim).unwrap_or(&u.username).to_string();
+        if username != u.username {
+            if !crate::util::valid_username(&username) || crate::api::reserved_username(&username) {
+                return Err(bad(tx!("admin.err.bot_name")));
+            }
+            if db::user_by_name(&c, &username).map_err(internal)?.is_some_and(|x| x.id != id) {
+                return Err(bad(tx!("admin.err.account_exists")));
+            }
+        }
+        let display = match req.display_name.as_deref() {
+            Some(d) => d.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(40).collect::<String>(),
+            None => u.display_name.clone(),
+        };
+        if username == u.username && display == u.display_name {
+            return Ok(Json(json!({"username": username, "display_name": display})));
+        }
+        db::rename_bot(&c, id, kind, &username, &display).map_err(internal)?;
+        let _ = crate::audit::log(&c, me.id, if kind == "bot" { "bot.rename" } else { "webhook.rename" }, Some(&username), json!({"old": u.username, "display_name": display}));
+        // Its connections know it by the old name: it comes back with the same token.
+        let sessions = if username == u.username { vec![] } else { db::session_ids(&c, id).map_err(internal)? };
+        (u.username, username, sessions)
+    };
+    app.bots.reload();
+    if old != username {
+        crate::api::account_renamed(app, id, &old);
+    }
+    crate::api::profile_changed(app, id);
+    app.hub.close_sessions(&sessions);
+    Ok(Json(json!({ "username": username })))
+}
+
+/// `POST /api/admin/bots/{id}/name` `{username?, display_name?}`
+pub async fn admin_bot_name(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>, Json(req): Json<NameReq>) -> Res {
+    let me = admin_user(&app, &headers)?;
+    rename_account(&app, &me, id, "bot", &req)
+}
+
+/// `POST /api/admin/webhooks/{id}/name` `{username?, display_name?}`
+pub async fn admin_webhook_name(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>, Json(req): Json<NameReq>) -> Res {
+    let me = admin_user(&app, &headers)?;
+    let user = db::webhook_user(&app.db.lock().unwrap(), id).map_err(internal)?.ok_or_else(|| fail(StatusCode::NOT_FOUND, tx!("admin.err.no_webhook")))?;
+    rename_account(&app, &me, user, "webhook", &req)
+}
+
 pub async fn admin_bot_delete(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>) -> Res {
     let me = admin_user(&app, &headers)?;
     let old = {
@@ -1229,6 +1289,8 @@ pub fn routes() -> axum::Router<Arc<App>> {
         .route("/api/admin/bots", get(admin_bots).post(admin_bot_create))
         .route("/api/admin/bots/{id}", delete(admin_bot_delete))
         .route("/api/admin/bots/{id}/token", post(admin_bot_token))
+        .route("/api/admin/bots/{id}/name", post(admin_bot_name))
+        .route("/api/admin/webhooks/{id}/name", post(admin_webhook_name))
         .route("/api/admin/webhooks", post(admin_webhook_create))
         .route("/api/admin/webhooks/{id}", delete(admin_webhook_delete))
         .route("/api/admin/webhooks/{id}/token", post(admin_webhook_token))

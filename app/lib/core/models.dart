@@ -334,7 +334,9 @@ class ChatLine {
 
   final DateTime time;
   final LineKind kind;
-  final String? from;
+
+  /// Not final: a bot can be renamed (5.1).
+  String? from;
   final bool isSelf;
   final bool highlight;
 
@@ -798,6 +800,34 @@ class AccountSession {
   void remove(String name) => buffers.removeWhere((k, b) => _key(b.name) == _key(name) && !b.isServer);
 
   /// A channel got a new name: same window, same history, new key.
+  /// A bot or webhook goes by another username (5.1): its lines, its place in member lists,
+  /// what is known about it and the private chat with it follow.
+  void renameUser(String from, String to) {
+    final a = from.toLowerCase(), b = to.toLowerCase();
+    bool it(String? n) => n?.toLowerCase() == a;
+    for (final x in buffers.values) {
+      for (final l in x.lines) {
+        if (it(l.from)) l.from = to;
+      }
+      if (x.members.any((m) => it(m.nick))) {
+        x.members = [for (final m in x.members) it(m.nick) ? Member(nick: to, role: m.role, prefixes: m.prefixes, away: m.away, offline: m.offline) : m];
+      }
+    }
+    void move<T>(Map<String, T> m) {
+      final v = m.remove(a);
+      if (v != null) m[b] = v;
+    }
+
+    move(serverRoles);
+    move(userRoles);
+    move(avatars);
+    move(displayNames);
+    move(presence);
+    if (bots.remove(a)) bots.add(b);
+    final pm = find(from);
+    if (pm != null && it(pm.name)) rename(pm.name, to);
+  }
+
   void rename(String from, String to) {
     final b = find(from);
     if (b == null) return;

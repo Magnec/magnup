@@ -34,6 +34,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [OYUN-API.md](OYUN-API.md) | Magnup Oyun API'si: masa yöntemleri, oyun botu, oyun sayfası ve JS SDK, örnek | Güncel |
 | [TURNUVA.md](TURNUVA.md) | Turnuvalar (eleme, lig, İsviçre usulü): oyuncu, yönetici ve teknik ayrıntı | Güncel (2.0) |
 | [DESTEK-API.md](DESTEK-API.md) · [DESTEK-API.en.md](DESTEK-API.en.md) | Destek merkezinin dışa açık API'si ve webhook'ları (TR/EN) | 5.0 |
+| [SIPARIS-ENTEGRASYONU.md](SIPARIS-ENTEGRASYONU.md) | Mağazanın siparişlerini Destek'e bağlama: denenmiş Node örneği, eşleştirme ve güvenlik kuralları | 5.1 |
 | [BOT-API.md](BOT-API.md) · [BOT-API.en.md](BOT-API.en.md) | Bot API'si (TR/EN): bağlanma, olaylar, kartlar, düğmeler, komutlar, etkileşimler, webhook'lar, Python ve JS kütüphaneleri, testli örnek botlar | Güncel |
 | [BOT-MAGAZASI.md](BOT-MAGAZASI.md) | Bot mağazası (2.0): sunucunun içindeki hazır botlar, topluluk kataloğu, bot anahtarı yetkileri | Güncel |
 | [LUA.md](LUA.md) · [LUA.en.md](LUA.en.md) | Lua betikleri (TR/EN): olaylar, API, kapalı kutu ve sınırlar, örnekler | Güncel |

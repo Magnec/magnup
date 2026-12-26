@@ -12,7 +12,7 @@ pub type MemberRow = (i64, String, String, Option<i64>);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 39;
+const SCHEMA_VERSION: i64 = 40;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1807,6 +1807,46 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
                  WHERE kind IN ('in', 'out', 'note') AND id NOT IN (SELECT rowid FROM sp_messages_fts);",
         )?;
     }
+    // 40 (5.1, karar 0063): a support agent's questions in chat channels, and the answers.
+    // `question`: the note that asked (its own id for the question itself). `chat_id`: the
+    // channel message; its text is the note's, so an edit or a deletion there follows here,
+    // whichever way it was done. A channel that is removed leaves its answers.
+    if version < 40 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sp_asks (
+                 message_id INTEGER PRIMARY KEY REFERENCES sp_messages(id) ON DELETE CASCADE,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 question INTEGER NOT NULL,
+                 chat_id INTEGER NOT NULL UNIQUE,
+                 channel_id INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+                 channel TEXT NOT NULL,
+                 gone INTEGER NOT NULL DEFAULT 0,
+                 files_left INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS sp_asks_ws ON sp_asks (workspace_id);
+             CREATE INDEX IF NOT EXISTS sp_asks_conv ON sp_asks (conversation_id);
+             CREATE INDEX IF NOT EXISTS sp_asks_question ON sp_asks (question);
+             CREATE INDEX IF NOT EXISTS sp_asks_channel ON sp_asks (channel_id);
+             CREATE TRIGGER IF NOT EXISTS sp_asks_ws_check BEFORE INSERT ON sp_asks
+             WHEN (SELECT workspace_id FROM sp_messages WHERE id = NEW.message_id) IS NOT NEW.workspace_id
+               OR (SELECT conversation_id FROM sp_messages WHERE id = NEW.message_id) IS NOT NEW.conversation_id
+               OR (SELECT conversation_id FROM sp_messages WHERE id = NEW.question) IS NOT NEW.conversation_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_asks_edited AFTER UPDATE OF text ON messages WHEN NEW.text IS NOT OLD.text
+             BEGIN UPDATE sp_messages SET body = NEW.text WHERE id = (SELECT message_id FROM sp_asks WHERE chat_id = NEW.id); END;
+             CREATE TRIGGER IF NOT EXISTS sp_asks_deleted AFTER UPDATE OF deleted ON messages WHEN NEW.deleted = 1 AND OLD.deleted = 0
+             BEGIN
+                 UPDATE sp_asks SET gone = 1 WHERE chat_id = NEW.id;
+                 DELETE FROM sp_files WHERE message_id = (SELECT message_id FROM sp_asks WHERE chat_id = NEW.id);
+             END;
+             CREATE TRIGGER IF NOT EXISTS sp_messages_fts_edit AFTER UPDATE OF body ON sp_messages WHEN NEW.kind IN ('in', 'out', 'note') AND NEW.body IS NOT OLD.body
+             BEGIN
+                 DELETE FROM sp_messages_fts WHERE rowid = OLD.id;
+                 INSERT INTO sp_messages_fts (rowid, body, ws) VALUES (NEW.id, replace(replace(NEW.body, 'ı', 'i'), 'İ', 'i'), 'w' || NEW.workspace_id || 'w');
+             END;",
+        )?;
+    }
     // 4.1: the account signing key's signature over the first-stage end-to-end key
     // (docs/SIFRELEME.md). Added whenever it is missing, without a schema number of its own.
     let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'e2ee_ksig'", [], |r| r.get::<_, i64>(0))? > 0;
@@ -1979,6 +2019,13 @@ pub fn insert_bot(c: &Connection, username: &str, display_name: &str, kind: &str
     let id = insert_user(c, username, &format!("{}@{kind}.invalid", username.to_lowercase()), "!", "member", None, now)?;
     c.execute("UPDATE users SET verified = 1, kind = ?2, display_name = ?3 WHERE id = ?1", params![id, kind, display_name])?;
     Ok(id)
+}
+
+/// A bot's or webhook's new names; its address follows, so that the old name is free again.
+pub fn rename_bot(c: &Connection, id: i64, kind: &str, username: &str, display_name: &str) -> rusqlite::Result<()> {
+    let (lower, email) = (username.to_lowercase(), format!("{}@{kind}.invalid", username.to_lowercase()));
+    c.execute("UPDATE users SET username = ?2, uname = ?3, email = ?4, email_l = ?4, display_name = ?5 WHERE id = ?1", params![id, username, lower, email, display_name])?;
+    Ok(())
 }
 
 /// (id, username, display_name, created) of bots or webhooks.

@@ -834,8 +834,9 @@ pub(crate) fn save(
             )?;
             if let Some(b) = old.bot {
                 c.execute(
-                    "UPDATE users SET display_name = ?2 WHERE id = ?1",
-                    params![b, name.chars().take(40).collect::<String>()],
+                    // Unless the owner gave the bot a name of its own.
+                    "UPDATE users SET display_name = ?2 WHERE id = ?1 AND display_name = ?3",
+                    params![b, name.chars().take(40).collect::<String>(), old.name.chars().take(40).collect::<String>()],
                 )?;
             }
             crate::audit::log(&c, me, "script.update", Some(&name), json!({"bytes": code.len()}))?;

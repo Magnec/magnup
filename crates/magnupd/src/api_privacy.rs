@@ -311,6 +311,8 @@ pub(crate) fn purge_rows(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<St
         paths.extend(files);
         tx.prepare_cached("DELETE FROM attachments WHERE message_id = ?1")?.execute([id])?;
         tx.prepare_cached("DELETE FROM msg_fts WHERE rowid = ?1")?.execute([id])?;
+        // Its copy in a support conversation says no more either (sp_asks, triggers in `db.rs`).
+        tx.prepare_cached("UPDATE messages SET text = '', deleted = 1 WHERE id = ?1 AND id IN (SELECT chat_id FROM sp_asks WHERE chat_id = ?1)")?.execute([id])?;
         tx.prepare_cached("DELETE FROM messages WHERE id = ?1")?.execute([id])?;
     }
     tx.commit()?;

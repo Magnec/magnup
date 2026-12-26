@@ -358,6 +358,28 @@ class SupportWaiting {
   int unread;
 }
 
+/// Where a note comes from when the team was asked in a chat channel (5.1): the question
+/// itself, or an answer to it.
+class SupportTeamAsk {
+  SupportTeamAsk.fromJson(Map<String, dynamic> j)
+      : channel = _s(j['channel']),
+        root = _oi(j['root']),
+        answer = j['answer'] == true,
+        gone = j['gone'] == true,
+        filesLeft = _i(j['files_left']);
+  final String channel;
+
+  /// The question in the channel; null once the channel is gone.
+  final int? root;
+  final bool answer;
+
+  /// It was deleted in the channel.
+  final bool gone;
+
+  /// Files that were too big to keep here.
+  final int filesLeft;
+}
+
 class SupportMsg {
   /// The same message, read by the customer.
   SupportMsg seen() => SupportMsg.fromJson({..._json, 'delivery': 'read'});
@@ -376,6 +398,7 @@ class SupportMsg {
         auto = j['auto'] == true,
         via = j['via'] is String ? j['via'] as String : null,
         bot = j['bot'] == true,
+        ask = _m(j['ask']) == null ? null : SupportTeamAsk.fromJson(_m(j['ask'])!),
         files = [for (final f in supportMaps(j['files'])) SupportFile.fromJson(f)],
         created = _i(j['created']);
   final List<SupportFile> files;
@@ -397,6 +420,9 @@ class SupportMsg {
 
   /// The bot's answer.
   final bool bot;
+
+  /// A note that asked the team in a channel, or an answer from there.
+  final SupportTeamAsk? ask;
 }
 
 /// An article of the workspace: what the assistant and the bot answer from.
@@ -506,9 +532,12 @@ class SupportAsk {
 }
 
 class SupportAlert {
-  SupportAlert(this.title, this.body, {this.invite = false, this.sla = false, this.handoff = false, this.ask = false, this.mention = false, this.conv});
+  SupportAlert(this.title, this.body, {this.invite = false, this.sla = false, this.handoff = false, this.ask = false, this.mention = false, this.channel, this.conv});
   final String title, body;
   final bool invite;
+
+  /// The team answered in this channel ([title]: who).
+  final String? channel;
 
   /// An SLA deadline was missed (the app writes the sentence).
   final bool sla;
@@ -548,6 +577,9 @@ class SupportData {
   bool loading = false;
   String? error;
   int? openConv;
+
+  /// The chat channel the team was last asked in.
+  String? askChannel;
 
   /// A conversation to open once the workspace has loaded (a notification tapped while the
   /// app was starting).
@@ -729,6 +761,7 @@ class SupportData {
     typing.clear();
     notify = {};
     views = [];
+    askChannel = null;
     byTeam = byInbox = null;
     byLabel = byPriority = null;
     mentioned = false;
@@ -860,6 +893,10 @@ class SupportData {
         final id = _i(d['conversation']);
         if (viewing && openConv == id) return null;
         return SupportAlert(_s(d['by']), _s(d['text']), mention: true, conv: id);
+      case 'support.answered':
+        final id = _i(d['conversation']);
+        if (viewing && openConv == id) return null;
+        return SupportAlert(_s(d['by']), _s(d['text']), channel: _s(d['channel']), conv: id);
       case 'support.typing':
         typing[_i(d['conversation'])] = SupportTyping(d['user'] is String ? d['user'] as String : null, d['note'] == true, DateTime.now().millisecondsSinceEpoch);
       case 'support.conv.seen':

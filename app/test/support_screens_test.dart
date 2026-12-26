@@ -238,6 +238,16 @@ void main() {
       if (small) await tap(find.byType(BackButton).last);
       await tap(find.byType(BackButton).last);
       if (small) await tap(find.text('Ayşe Demir').first);
+      if (small) {
+        await tap(find.byTooltip(l10n.supportMore));
+        await tap(find.text('Ekibe sor'));
+      } else {
+        await tap(find.byTooltip('Ekibe sor'));
+      }
+      await tester.enterText(find.byType(TextField).last, '1042 numaralı paket çıktı mı?');
+      await settle();
+      await shot('ekibe-sor');
+      await tap(find.text('Vazgeç').last);
       await tester.enterText(find.byType(TextField).last, 'Merhaba @e');
       await tap(find.text('İç not'));
       await shot('anma');

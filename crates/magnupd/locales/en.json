@@ -1601,6 +1601,8 @@
   "error.support_bad_range": "The range must be at most {days} days, with the end after the start.",
   "error.support_suspended": "The server's owner has stopped this workspace; it can only be read",
   "error.support_files_full": "This workspace has no room left for files",
+  "error.support_ask_encrypted": "This channel is end-to-end encrypted, so its answers cannot be read. Choose another channel",
+  "error.support_ask_many": "At most {max} questions can be asked about one conversation",
   "error.support_file_gone": "The file is no longer there; add it again",
   "error.support_cannot_see": "{user} cannot see this channel; add them to the channel's access first",
   "error.support_answered_meanwhile": "{user} answered while you were writing",

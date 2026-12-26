@@ -3167,3 +3167,161 @@ async fn texts_waits_views() {
     ece.ok("support.member.availability", json!({"ws": ws, "availability": "away"})).await;
     assert_eq!(own.ok("support.conv.get", json!({"ws": ws, "conversation": plain})).await["conversation"]["assignee"], Value::Null);
 }
+
+/// 5.1: an agent asks in a chat channel; what is answered there is a note here.
+#[tokio::test]
+async fn asking_the_team() {
+    let s = start(|c| {
+        c.support.enabled = true;
+        c.bots.allow_private_hosts = true;
+    })
+    .await;
+    let (fake, hits) = fake_push().await;
+    let mut own = s.user("Mavis").await;
+    let mut ag = s.user("Kaptan").await;
+    let mut depo = s.user("Depocu").await; // in the channel, not in the workspace
+    let mut out = s.user("Yabanci").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    own.ok("support.member.invite", json!({"ws": ws, "user": "Kaptan", "role": "agent"})).await;
+    ag.ok("support.invite.accept", json!({"ws": ws})).await;
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Site"})).await["id"].as_i64().unwrap();
+    let key = own.ok("support.key.create", json!({"ws": ws, "name": "CRM", "access": "write"})).await["token"].as_str().unwrap().to_string();
+    let Ingested::New { conversation: cv, .. } = s.inbound(inbox, "+90555", Some("m1"), "Mavi kazak var mı?") else { panic!() };
+    for c in [&mut own, &mut ag, &mut depo] {
+        c.ok("channel.join", json!({"name": "#depo"})).await;
+    }
+    own.ok("channel.join", json!({"name": "#gizli"})).await;
+    // Public channels hold everyone; this one only its owner.
+    s.app.db.lock().unwrap().execute("DELETE FROM members WHERE channel_id = (SELECT id FROM channels WHERE name = '#gizli') AND user_id <> (SELECT id FROM users WHERE username = 'Mavis')", []).unwrap();
+
+    // Doors: not in the workspace, not in the channel, a person instead of a channel, no text.
+    let q = json!({"ws": ws, "conversation": cv, "channel": "#depo", "text": "Mavi kazak L var mı?"});
+    assert_eq!(depo.err("support.conv.ask", q.clone()).await, "not_found");
+    let with = |k: &str, v: Value| {
+        let mut x = q.clone();
+        x[k] = v;
+        x
+    };
+    assert_eq!(ag.err("support.conv.ask", with("channel", json!("#gizli"))).await, "not_member");
+    assert_eq!(ag.err("support.conv.ask", with("channel", json!("@Depocu"))).await, "bad_request");
+    assert_eq!(ag.err("support.conv.ask", with("text", json!("  "))).await, "bad_request");
+    assert_eq!(ag.err("support.conv.ask", with("files", json!(["a".repeat(32)]))).await, "not_found", "only this conversation's files");
+    s.app.db.lock().unwrap().execute("UPDATE channels SET e2ee_id = 'x', e2ee_since = 1 WHERE name = '#gizli'", []).unwrap();
+    assert_eq!(own.err("support.conv.ask", with("channel", json!("#gizli"))).await, "bad_request", "an encrypted channel");
+    assert_eq!(s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM sp_asks", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+
+    // Asked: the channel sees the agent's words only.
+    let r = ag.ok("support.conv.ask", q.clone()).await;
+    let chat = r["chat"].as_i64().unwrap();
+    assert_eq!((&r["message"]["kind"], &r["message"]["ask"]["channel"], &r["message"]["ask"]["answer"]), (&json!("note"), &json!("#depo"), &json!(false)));
+    let m = loop {
+        let m = depo.event("message.new").await["message"].clone();
+        if m["id"] == chat {
+            break m;
+        }
+    };
+    assert_eq!((&m["from"], &m["text"]), (&json!("Kaptan"), &json!("Mavi kazak L var mı?")));
+    assert_eq!(m["extra"], json!({"support_ask": {"ws": ws, "conversation": cv}}));
+    assert!(!m.to_string().contains("Müşteri") && !m.to_string().contains("90555"));
+
+    // Answered in its thread: a note from whoever answered; the asker is told by the chat itself.
+    let a = depo.ok("msg.send", json!({"target": "#depo", "text": "Var, 3 tane", "thread": chat})).await["message"]["id"].as_i64().unwrap();
+    let notes = |v: &Value| -> Vec<(String, String)> { v["messages"].as_array().unwrap().iter().filter(|m| m["kind"] == "note").map(|m| (m["author"].as_str().unwrap_or("").into(), m["text"].as_str().unwrap().into())).collect() };
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    assert_eq!(notes(&list), [("Kaptan".into(), "Mavi kazak L var mı?".into()), ("Depocu".into(), "Var, 3 tane".into())]);
+    assert_eq!(list["messages"][2]["ask"], json!({"channel": "#depo", "chat": a, "root": chat, "answer": true, "gone": false, "files_left": 0}));
+    ag.no_event_prefix("support.answered").await;
+    // A reply to the answer goes on; a message about something else does not come.
+    depo.ok("msg.send", json!({"target": "#depo", "text": "Rafta 4 olmuş", "reply_to": chat})).await;
+    let b = own.ok("msg.send", json!({"target": "#depo", "text": "Ayırın", "reply_to": chat})).await["message"]["id"].as_i64().unwrap();
+    depo.ok("msg.send", json!({"target": "#depo", "text": "Ayırdım", "reply_to": b})).await;
+    // That one replied to a colleague: the chat does not tell the asker, Support does.
+    assert_eq!(ag.event("support.answered").await["text"], "Ayırdım");
+    depo.ok("msg.send", json!({"target": "#depo", "text": "öğle yemeği?"})).await;
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    assert_eq!(notes(&list).len(), 5);
+    // Out of the API and the customer's sight.
+    let (st, v) = rest(&s, &key, "GET", &format!("/conversations/{cv}/messages"), None, None).await;
+    assert_eq!((st, v["messages"].as_array().unwrap().len()), (200, 1), "{v}");
+
+    // A muted channel says nothing itself: Support tells the asker, and whoever has it now.
+    ag.ok("inbox.mute", json!({"target": "#depo", "muted": true})).await;
+    own.ok("support.conv.assign", json!({"ws": ws, "conversation": cv, "user": "Mavis"})).await;
+    depo.ok("msg.send", json!({"target": "#depo", "text": "Kargoda", "thread": chat})).await;
+    for c in [&mut own, &mut ag] {
+        let e = c.event("support.answered").await;
+        assert_eq!((&e["by"], &e["text"], &e["channel"], &e["conversation"]), (&json!("Depocu"), &json!("Kargoda"), &json!("#depo"), &json!(cv)));
+    }
+
+    // Edited there, edited here, in the search too; deleted there, empty here.
+    depo.ok("msg.edit", json!({"id": a, "text": "Yok, bitmiş"})).await;
+    let e = loop {
+        let e = own.event("support.msg.updated").await["message"].clone();
+        if e["ask"]["chat"] == a {
+            break e;
+        }
+    };
+    assert_eq!(e["text"], "Yok, bitmiş");
+    let found = |c: &Value| c["conversations"].as_array().unwrap().len();
+    assert_eq!(found(&own.ok("support.conv.list", json!({"ws": ws, "status": "all", "q": "bitmiş"})).await), 1);
+    depo.ok("msg.delete", json!({"id": a})).await;
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    let gone = list["messages"].as_array().unwrap().iter().find(|m| m["ask"]["chat"] == a).unwrap().clone();
+    assert_eq!((&gone["text"], &gone["ask"]["gone"]), (&json!(""), &json!(true)));
+    assert_eq!(found(&own.ok("support.conv.list", json!({"ws": ws, "status": "all", "q": "bitmiş"})).await), 0);
+
+    // Files both ways: the customer's photo to the channel, the shelf's photo back.
+    let agent = format!("{}/api/support/files/{ws}", s.base);
+    let (_, f) = put(agent, &[("authorization", &format!("Bearer {}", ag.token)), ("x-filename", "kazak.png")], PNG).await;
+    let fid = f["file"]["id"].clone();
+    ag.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "files": [fid]})).await;
+    let r = ag.ok("support.conv.ask", json!({"ws": ws, "conversation": cv, "channel": "#depo", "text": "Bu hangisi?", "files": [fid]})).await;
+    let q2 = r["chat"].as_i64().unwrap();
+    let m = loop {
+        let m = depo.event("message.new").await["message"].clone();
+        if m["id"] == q2 {
+            break m;
+        }
+    };
+    let url = m["attachments"][0]["url"].as_str().unwrap();
+    assert_eq!((m["attachments"][0]["name"].as_str(), reqwest::get(url).await.unwrap().bytes().await.unwrap().as_ref()), (Some("kazak.png"), PNG));
+    let (_, up) = put(format!("{}/api/upload", s.base), &[("authorization", &format!("Bearer {}", depo.token)), ("x-filename", "raf.png")], PNG).await;
+    let aid = up["attachment"]["id"].as_str().unwrap_or_else(|| panic!("{up}")).to_string();
+    let c2 = depo.ok("msg.send", json!({"target": "#depo", "text": "", "attachments": [aid], "thread": q2})).await["message"]["id"].as_i64().unwrap();
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    let n = list["messages"].as_array().unwrap().iter().find(|m| m["ask"]["chat"] == c2).unwrap().clone();
+    assert_eq!((&n["files"][0]["name"], &n["ask"]["files_left"]), (&json!("raf.png"), &json!(0)));
+    depo.ok("msg.delete", json!({"id": c2})).await;
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    assert_eq!(list["messages"].as_array().unwrap().iter().find(|m| m["ask"]["chat"] == c2).unwrap()["files"], json!([]), "deleted there, deleted here");
+
+    // Away from the app, a thread's answer reaches the asker's phone; the text is not in the wake-up.
+    ag.ok("inbox.mute", json!({"target": "#depo", "muted": false})).await;
+    let (dev, dkey) = phone(&mut ag, &fake, "kaptan").await;
+    drop(ag);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    depo.ok("msg.send", json!({"target": "#depo", "text": "Mavi olan", "thread": q2})).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(hits.lock().unwrap().iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["/up/kaptan"]);
+    let r: Value = reqwest::Client::new().post(format!("{}/api/push/pending", s.base)).header("authorization", format!("Push {dev}.{dkey}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!((&r["items"][0]["text"], r["items"].as_array().unwrap().len()), (&json!("Mavi olan"), 1), "{r}");
+
+    // A disappearing message disappears here too; a removed channel leaves what was said.
+    let last_chat: i64 = s.app.db.lock().unwrap().query_row("SELECT MAX(chat_id) FROM sp_asks", [], |r| r.get(0)).unwrap();
+    s.app.db.lock().unwrap().execute("UPDATE messages SET expires = 1 WHERE id = ?1", [last_chat]).unwrap();
+    magnupd::api::run_due(&s.app);
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    let last = list["messages"].as_array().unwrap().iter().find(|m| m["ask"]["chat"] == last_chat).unwrap().clone();
+    assert_eq!((&last["text"], &last["ask"]["gone"]), (&json!(""), &json!(true)));
+    s.app.db.lock().unwrap().execute("DELETE FROM channels WHERE name = '#depo'", []).unwrap();
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    let kept = list["messages"].as_array().unwrap().iter().find(|m| m["text"] == "Kargoda").unwrap().clone();
+    assert_eq!((&kept["ask"]["channel"], &kept["ask"]["chat"]), (&json!("#depo"), &Value::Null));
+    out.no_event_prefix("support.").await;
+    depo.no_event_prefix("support.").await;
+
+    // The customer is forgotten: the notes too.
+    let k = own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["contact"]["id"].clone();
+    own.ok("support.contact.delete", json!({"ws": ws, "contact": k})).await;
+    assert_eq!(s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM sp_asks", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
