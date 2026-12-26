@@ -292,3 +292,9 @@ RTP göndermemiş (sorun telefonda: ses aygıtı/MicGate; raporun `outbound-rtp`
 `rtp=1500 audio=0` → paketler sunucuya varıyor, çözülemiyor (SRTP/yük türü). `audio=1500
 to_others=[web:a0/v0]` → sunucu alıyor ama web'e iletemiyor (web'in hattı açık değil: web
 raporunda `lines out … negotiating`).
+
+## 8. Sonuç (2026-12-25)
+- 4.2.3 kuruldu. Web↔web görüşmenin tanılama raporu temiz: iki yönde ses var, kayıp 0, doğrudan UDP, RTT 76 ms. `voice-reach.py` sonucuna göre bütün ses portları açık.
+- Proje sahibi telefondan da denedi: "su an çalıştı".
+- **Kök neden kesinleşmedi.** Sorunu 4.2.3'teki düzeltmelerden biri gidermiş olabilir: `replaceTrack` takılması, AudioDeviceWatch, Telecom algılaması, hızlı yanıt düzeltmesi. Ya da o günkü koşullar (mobil veri, Bluetooth) farklıydı.
+- Açık kalanlar: mobil veri + Bluetooth açık durumu ayrıca denenecek. Sorun yeniden çıkarsa ⋯ → Bağlantı tanılaması raporu ve `journalctl -u magnupd | grep voice:` çıktısı alınacak.

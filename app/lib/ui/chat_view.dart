@@ -100,12 +100,10 @@ class _ChatViewState extends State<ChatView> {
       _editing = null;
     }
     final typingNow = b.typingNow.where((n) => n.toLowerCase() != (s.nick ?? '').toLowerCase()).toList();
-    final inCallHere = s.isMagnup &&
-        !b.isChannel &&
-        !b.isServer &&
-        app.voice.inCall &&
-        app.voice.accountId == s.info.id &&
-        (app.voice.callPeer ?? '').toLowerCase() == b.name.toLowerCase();
+    final inCallHere = VoiceRoomPanel.callIn(app, s, b);
+    // Drawn over the whole screen by the home page instead.
+    final stageElsewhere = VoiceRoomPanel.fillsScreen(context, app);
+    final stageBar = VoiceRoomPanel.shortScreen(context) && app.voiceBeside;
     final focusStage = app.voiceFocus && (inCallHere || (s.isMagnup && b.voiceRoom && VoiceRoomPanel.stageActive(app, s, b)));
     // Phones: one compact bar with the menu button; secondary actions go in the menu.
     final phone = MediaQuery.sizeOf(context).width < 600;
@@ -459,7 +457,11 @@ class _ChatViewState extends State<ChatView> {
           ),
         if (b.isServer) _ServerSummary(session: s),
         ]),
-        if (inCallHere)
+        if (stageElsewhere)
+          const SizedBox.shrink()
+        else if (stageBar && (inCallHere || (s.isMagnup && b.voiceRoom && VoiceRoomPanel.stageActive(app, s, b))))
+          VoiceRoomPanel(session: s, buffer: b, callRoom: inCallHere ? app.voice.room : null)
+        else if (inCallHere)
           Expanded(flex: app.voiceFocus ? 1 : 3, child: VoiceRoomPanel(session: s, buffer: b, callRoom: app.voice.room))
         else if (s.isMagnup && b.voiceRoom && VoiceRoomPanel.stageActive(app, s, b))
           // A shared screen gets most of the column (karar 0042).

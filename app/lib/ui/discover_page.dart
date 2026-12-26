@@ -584,7 +584,7 @@ class _Icon extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = (server['name'] as String? ?? '?').trim();
     final color = _hex(server['color'] as String?) ?? MagnupColors.accent;
-    final letter = Center(child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.42)));
+    final letter = Center(child: Text(name.isEmpty ? '?' : upperCase(name.characters.first), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.42)));
     final url = server['icon'] as String?;
     return Container(
       width: size,

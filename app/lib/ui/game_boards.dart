@@ -39,6 +39,8 @@ class _Caption extends StatelessWidget {
           text,
           key: ValueKey(text),
           textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(color: strong ? GameMat.gold : GameMat.mutedOnRoom, fontWeight: strong ? FontWeight.w800 : FontWeight.w600, fontSize: 14, letterSpacing: 0.2),
         ),
       );
@@ -386,9 +388,9 @@ class _RpsBoardState extends State<RpsBoard> {
                 Positioned.fill(child: Padding(padding: const EdgeInsets.all(14), child: CustomPaint(painter: FeltPainter(radius: 18)))),
                 Positioned.fill(
                   child: Padding(
-                    padding: const EdgeInsets.all(26),
-                    child: Column(children: [
-                      Text(l10n.rpsBestOf3, style: TextStyle(color: GameMat.ivory.withValues(alpha: 0.85), fontSize: 13.5, letterSpacing: 0.4)),
+                    padding: EdgeInsets.all(c.maxHeight < 420 ? 20 : 26),
+                    child: LayoutBuilder(builder: (context, felt) => Column(children: [
+                      if (felt.maxHeight > 200) Text(l10n.rpsBestOf3, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: GameMat.ivory.withValues(alpha: 0.85), fontSize: 13.5, letterSpacing: 0.4)),
                       Expanded(
                         child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                           Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: slot(me))),
@@ -398,8 +400,9 @@ class _RpsBoardState extends State<RpsBoard> {
                       ),
                       _Caption(caption(), strong: my),
                       const SizedBox(height: 4),
-                      if (rounds.isNotEmpty)
-                        Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
+                      // One line, smaller when there are many rounds.
+                      if (rounds.isNotEmpty && felt.maxHeight > 160)
+                        FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
                           for (final (i, r) in rounds.indexed)
                             Tooltip(
                               message: l10n.gameRoundN(i + 1),
@@ -416,8 +419,8 @@ class _RpsBoardState extends State<RpsBoard> {
                                 ]),
                               ),
                             ),
-                        ]),
-                    ]),
+                        ])),
+                    ])),
                   ),
                 ),
               ]),
@@ -426,10 +429,11 @@ class _RpsBoardState extends State<RpsBoard> {
         ),
         const SizedBox(height: 12),
         if (you != null && t['status'] == 'playing')
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          // Under the table; beside it, one above the other, on a phone on its side.
+          FittedBox(fit: BoxFit.scaleDown, child: Flex(direction: short ? Axis.vertical : Axis.horizontal, mainAxisSize: MainAxisSize.min, children: [
             for (final p in _picks)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: EdgeInsets.symmetric(horizontal: short ? 0 : 6, vertical: short ? 5 : 0),
                 child: _ChoiceCard(
                   pick: p.$2,
                   label: p.$3,
@@ -439,7 +443,7 @@ class _RpsBoardState extends State<RpsBoard> {
                   onTap: () async => showMoveError(context, await widget.move({'pick': p.$1})),
                 ),
               ),
-          ]),
+          ])),
       ];
       if (short) return Row(children: [parts.first, if (parts.length > 2) ...[const SizedBox(width: 12), parts.last]]);
       return Column(children: parts);
@@ -747,11 +751,13 @@ class DiceBoard extends StatelessWidget {
     return LayoutBuilder(builder: (context, c) {
       final phone = c.maxWidth < 560;
       final n = seats.length;
-      final cols = phone ? (n <= 2 ? n : 2) : (n <= 4 ? n : 4);
-      return Column(children: [
+      // A phone on its side: a wide, low table with the button beside it.
+      final short = c.maxHeight < 360 && c.maxWidth > c.maxHeight * 1.4;
+      final aspect = phone && !short ? 0.9 : (short ? (c.maxWidth / c.maxHeight).clamp(1.5, 2.4) : 1.5);
+      final parts = <Widget>[
         Expanded(
           child: BoardBox(
-            aspect: phone ? 0.9 : 1.5,
+            aspect: aspect,
             max: 960,
             child: Container(
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(30), boxShadow: tableShadow),
@@ -762,17 +768,26 @@ class DiceBoard extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.all(26),
                     child: Column(children: [
-                      Text(
+                      Flexible(child: Text(
                         history.isNotEmpty ? l10n.diceTie : l10n.diceHighest,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
                         style: TextStyle(color: history.isNotEmpty ? GameMat.gold : GameMat.cream.withValues(alpha: 0.75), fontWeight: history.isNotEmpty ? FontWeight.w800 : FontWeight.w500, fontSize: 13),
-                      ),
-                      const SizedBox(height: 10),
+                      )),
+                      const SizedBox(height: 6),
                       Expanded(
-                        child: LayoutBuilder(builder: (context, inner) => Center(
-                          child: Wrap(alignment: WrapAlignment.center, runAlignment: WrapAlignment.center, spacing: 14, runSpacing: 14, children: [
+                        flex: 8,
+                        child: LayoutBuilder(builder: (context, inner) {
+                          // As many seats side by side as keep room for a name and two dice.
+                          final most = ((inner.maxWidth + 14) / 134).floor().clamp(1, 4);
+                          final cols = n <= most ? n : (n == 4 && most == 3 ? 2 : most);
+                          final seatW = ((inner.maxWidth - 14 * (cols - 1)) / cols).clamp(0.0, 340.0);
+                          final die = ((seatW - 30) / 2.4).clamp(20.0, short ? 40.0 : 54.0);
+                          return FittedBox(fit: BoxFit.scaleDown, child: SizedBox(width: inner.maxWidth, child: Wrap(alignment: WrapAlignment.center, runAlignment: WrapAlignment.center, spacing: 14, runSpacing: 14, children: [
                             for (var i = 0; i < n; i++)
                               SizedBox(
-                                width: ((inner.maxWidth - 14 * (cols - 1)) / cols).clamp(0.0, 340.0),
+                                width: seatW,
                                 child: _DiceSeat(
                                   name: seats[i],
                                   roll: rollOf(i),
@@ -781,11 +796,11 @@ class DiceBoard extends StatelessWidget {
                                   out: !alive.contains(i),
                                   active: turn == i && t['status'] == 'playing',
                                   me: i == you,
-                                  dieSize: phone ? 38 : 54,
+                                  dieSize: die,
                                 ),
                               ),
-                          ]),
-                        )),
+                          ])));
+                        }),
                       ),
                     ]),
                   ),
@@ -794,7 +809,7 @@ class DiceBoard extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 12),
+        SizedBox(width: short ? (my ? 12 : 0) : 0, height: 12),
         SizedBox(
           height: 56,
           child: my
@@ -804,7 +819,7 @@ class DiceBoard extends StatelessWidget {
                     style: FilledButton.styleFrom(
                       backgroundColor: GameMat.gold,
                       foregroundColor: const Color(0xFF2A1D14),
-                      minimumSize: const Size(200, 54),
+                      minimumSize: Size(short ? 120 : 200, 54),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
                       elevation: 6,
                     ),
@@ -815,7 +830,8 @@ class DiceBoard extends StatelessWidget {
                 )
               : const SizedBox(),
         ),
-      ]);
+      ];
+      return short ? Row(children: parts) : Column(children: parts);
     });
   }
 }
@@ -852,8 +868,8 @@ class _DiceSeat extends StatelessWidget {
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
-              NickAvatar(nick: name, size: 26),
-              const SizedBox(width: 8),
+              // A narrow seat (small phones) keeps the name and the total.
+              if (dieSize > 34) ...[NickAvatar(nick: name, size: 26), const SizedBox(width: 8)],
               Expanded(
                 child: Text(
                   me ? l10n.nameYou(name) : name,
@@ -875,7 +891,7 @@ class _DiceSeat extends StatelessWidget {
               child: roll != null
                   ? _RollingPair(roll: roll!, size: dieSize)
                   : Center(
-                      child: Text(active ? (me ? l10n.diceYourTurn : l10n.diceRolling) : l10n.diceWaitingTurn, style: TextStyle(color: active ? GameMat.gold : GameMat.mutedOnRoom, fontSize: 12.5)),
+                      child: Text(active ? (me ? l10n.diceYourTurn : l10n.diceRolling) : l10n.diceWaitingTurn, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: active ? GameMat.gold : GameMat.mutedOnRoom, fontSize: 12.5)),
                     ),
             ),
           ]),
@@ -964,8 +980,10 @@ class _QuizBoardState extends State<QuizBoard> {
 
     return LayoutBuilder(builder: (context, c) {
       final phone = c.maxWidth < 640;
+      // A phone on its side: less air, so the question and its answers fit the height.
+      final short = c.maxHeight < 400 && !phone;
       final questionCard = Container(
-        padding: EdgeInsets.fromLTRB(phone ? 18 : 28, phone ? 18 : 24, phone ? 18 : 28, phone ? 20 : 28),
+        padding: short ? const EdgeInsets.fromLTRB(18, 10, 18, 14) : EdgeInsets.fromLTRB(phone ? 18 : 28, phone ? 18 : 24, phone ? 18 : 28, phone ? 20 : 28),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
           gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF2B2140), Color(0xFF17122A)]),
@@ -987,19 +1005,19 @@ class _QuizBoardState extends State<QuizBoard> {
               ]),
             ),
             const SizedBox(width: 12),
-            _TimerRing(left: phase == 'question' ? left : 0, total: total, size: phone ? 48 : 58),
+            _TimerRing(left: phase == 'question' ? left : 0, total: total, size: short ? 40 : (phone ? 48 : 58)),
           ]),
-          const SizedBox(height: 14),
+          SizedBox(height: short ? 4 : 14),
           Row(children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(color: GameMat.gold.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
-              child: Text((g['category'] as String? ?? '').toUpperCase(), style: const TextStyle(color: GameMat.gold, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              child: Text(upperCase(g['category'] as String? ?? ''), style: const TextStyle(color: GameMat.gold, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1)),
             ),
             const SizedBox(width: 10),
-            Text(l10n.quizQuestionN(index + 1, count), style: const TextStyle(color: GameMat.mutedOnRoom, fontWeight: FontWeight.w600)),
+            Flexible(child: Text(l10n.quizQuestionN(index + 1, count), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GameMat.mutedOnRoom, fontWeight: FontWeight.w600))),
           ]),
-          const SizedBox(height: 14),
+          SizedBox(height: short ? 8 : 14),
           AnimatedSwitcher(
             duration: GameMotion.curtain,
             transitionBuilder: (c, a) => FadeTransition(opacity: a, child: SlideTransition(position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(a), child: c)),
@@ -1007,12 +1025,12 @@ class _QuizBoardState extends State<QuizBoard> {
             child: Text(
               g['question'] as String? ?? '',
               key: ValueKey(index),
-              style: TextStyle(color: Colors.white, fontSize: phone ? 19 : 24, fontWeight: FontWeight.w800, height: 1.3),
+              style: TextStyle(color: Colors.white, fontSize: phone || short ? 19 : 24, fontWeight: FontWeight.w800, height: 1.3),
             ),
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: short ? 10 : 20),
           LayoutBuilder(builder: (context, cc) {
-            final two = cc.maxWidth > 520;
+            final two = cc.maxWidth > (short ? 380 : 520);
             final w = two ? (cc.maxWidth - 12) / 2 : cc.maxWidth;
             return Wrap(spacing: 12, runSpacing: 12, children: [
               for (final (i, o) in options.indexed)
@@ -1210,7 +1228,8 @@ class _AnswerButtonState extends State<_AnswerButton> {
                 const SizedBox(width: 12),
                 Expanded(child: Text(widget.text, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600))),
                 for (final w in widget.who.take(4))
-                  Padding(padding: const EdgeInsets.only(left: 3), child: Tooltip(message: w, child: NickAvatar(nick: w, size: 22))),
+                  // Three or more overlap, so the answer keeps its room.
+                  Align(widthFactor: widget.who.length > 2 ? 0.6 : 1.12, child: Tooltip(message: w, child: NickAvatar(nick: w, size: 22))),
                 if (right) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.check_circle_rounded, color: Colors.white)),
                 if (wrongPick) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.cancel_rounded, color: Colors.white)),
               ]),

@@ -6,6 +6,8 @@ import 'dart:ui' show Color;
 
 import 'irc_format.dart';
 import 'magnup_roles.dart';
+import 'bridge_model.dart';
+import 'support_model.dart';
 import '../l10n/l10n.dart';
 
 export 'magnup_roles.dart';
@@ -288,6 +290,13 @@ Color? ircColor(dynamic v) {
 
 /// `join` and `leave` are drawn as green / red boxes like in the mockup.
 enum LineKind { message, action, notice, event, join, leave, error, server }
+
+/// Who said this on which network, for a message that came through a linked channel.
+({String network, String name})? bridgeOf(ChatLine l) {
+  final b = l.extra?['bridge'];
+  if (b is! Map || b['name'] is! String || b['network'] is! String) return null;
+  return (network: b['network'] as String, name: b['name'] as String);
+}
 
 class ChatLine {
   ChatLine({
@@ -637,6 +646,12 @@ class AccountSession {
   /// Saved messages of this account came from the server at least once (4.2).
   bool savedSynced = false;
 
+  /// The support centre (5.0, karar 0062): workspaces, conversations, messages.
+  final SupportData support = SupportData();
+
+  /// Chats of other networks and linked channels (karar 0062, bridge_model.dart).
+  final BridgeData bridges = BridgeData();
+
   /// IRC: our user modes ("iwxo") and whether we are an IRC operator.
   String ircModes = '';
   bool ircOper = false;
@@ -903,9 +918,18 @@ class ThreadState {
   }
 }
 
+class CallGuest {
+  const CallGuest(this.name, this.ws, this.conversation);
+
+  /// From a call's `guest`, or null when it is with an account.
+  static CallGuest? of(Object? v) => v is Map && v['conversation'] is num ? CallGuest('${v['name'] ?? ''}', (v['ws'] as num?)?.toInt() ?? 0, (v['conversation'] as num).toInt()) : null;
+  final String name;
+  final int ws, conversation;
+}
+
 /// A one-to-one call on a Magnup server, ringing or in progress.
 class CallInfo {
-  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing', this.elsewhere = false, DateTime? since})
+  CallInfo({required this.accountId, required this.id, required this.peer, required this.video, required this.incoming, required this.room, this.state = 'ringing', this.elsewhere = false, this.guest, DateTime? since})
       : since = since ?? DateTime.now(),
         seen = since ?? DateTime.now();
   final String accountId;
@@ -919,6 +943,13 @@ class CallInfo {
 
   /// The other person.
   final String peer;
+
+  /// A visitor of a site instead of an account (5.0, the support centre): their name and
+  /// conversation. [peer] is then the server's name for them in this call (`visitor~ID`).
+  final CallGuest? guest;
+
+  /// The other person's name as it is shown.
+  String get shown => guest?.name ?? peer;
   final bool video;
   final bool incoming;
 

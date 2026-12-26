@@ -13,6 +13,8 @@ import 'call_push.dart';
 import 'line_text.dart';
 import 'links.dart' show isWebUrl, openWebUrl;
 import 'models.dart';
+import 'bridge_model.dart';
+import 'support_model.dart';
 import 'markdown.dart';
 import 'mobile.dart' if (dart.library.js_interop) 'mobile_web.dart';
 import 'native.dart' if (dart.library.js_interop) 'native_web.dart';
@@ -45,6 +47,8 @@ part 'magnup_commands.dart';
 part 'ptt.dart';
 part 'windows_ops.dart';
 part 'magnup_v42.dart';
+part 'magnup_bridges.dart';
+part 'magnup_support.dart';
 
 class AppState extends ChangeNotifier {
   NativeCore? _core;
@@ -164,6 +168,9 @@ class AppState extends ChangeNotifier {
 
   /// The video stage fills the voice room's window (chat hidden).
   bool voiceFocus = false;
+
+  /// A phone on its side shows a call alone; true once the chat was asked for beside it.
+  bool voiceBeside = false;
 
   /// The one-to-one call ringing or in progress, if any.
   CallInfo? call;
@@ -1792,6 +1799,15 @@ class AppState extends ChangeNotifier {
       if (click.action == 'decline') return;
     }
     final buffer = t.buffer;
+    // A customer's message (5.0): the Support page at that conversation (`m` is `c<id>`).
+    if (buffer == '~support') {
+      supportShow(s, t.msgid);
+      return;
+    }
+    if (buffer == '~bridges') {
+      bridgeShow(s, t.msgid);
+      return;
+    }
     if (t.msgid != null && buffer.isNotEmpty && s.isMagnup) {
       final ok = await openMessage(t.account, buffer, t.msgid!);
       if (ok) return;
@@ -2753,7 +2769,7 @@ class AppState extends ChangeNotifier {
     }
     // Notify for private messages and mentions when the user is not looking at them.
     if (important && (!visible || !appActive) && !b.isServer) {
-      final from = line.from ?? '';
+      final from = bridgeOf(line)?.name ?? line.from ?? '';
       final body = line.spans.map((x) => x.text).join();
       _notify(s, b.name, b.isChannel ? '$from · ${b.name}' : from, line.kind == LineKind.action ? '* $from $body' : body,
           msgid: line.msgid, kind: b.isChannel ? NotifKind.mention : NotifKind.dm);
@@ -2845,6 +2861,14 @@ class AppState extends ChangeNotifier {
     toasts.remove(n);
     if (sessions.containsKey(n.accountId)) {
       final s = sessions[n.accountId]!;
+      if (n.buffer == '~support') {
+        supportShow(s, n.msgid);
+        return;
+      }
+      if (n.buffer == '~bridges') {
+        bridgeShow(s, n.msgid);
+        return;
+      }
       if (n.msgid != null && n.buffer.isNotEmpty && s.isMagnup) {
         unawaited(openMessage(n.accountId, n.buffer, n.msgid!).then((ok) {
           if (!ok) select(n.accountId, s.buffer(n.buffer).name);

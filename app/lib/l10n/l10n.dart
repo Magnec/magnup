@@ -62,3 +62,7 @@ class L10n {
   /// A language's name in that language ("Türkçe", "English").
   static String nameOf(Locale l) => lookupAppLocalizations(l).languageName;
 }
+
+/// [text] in capitals, as the app's language writes them: in Turkish "i" becomes "İ" and "ı"
+/// becomes "I" (Dart's own toUpperCase turns "bilim" into "BILIM").
+String upperCase(String text) => (L10n.isTurkish ? text.replaceAll('i', 'İ').replaceAll('ı', 'I') : text).toUpperCase();

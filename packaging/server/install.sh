@@ -113,6 +113,86 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 EOF
 
+# The support centre's channels and the bridges to other networks (karar 0062,
+# docs/OMNI-IC-PROTOKOL.md, docs/KOPRULER.md): magnup-omni, and magnup-wa-bridge for
+# WhatsApp. Both features are off until the owner turns them on in magnupd.toml.
+say "Support channels and bridges (off until you turn them on)"
+fetch() { # name: from the package, else from the site; not essential
+  if [ -n "$HERE" ] && [ -x "$HERE/$1" ]; then
+    install -m 755 "$HERE/$1" "/usr/local/bin/$1.new"
+  else
+    curl -fsSL "$MAGNUP_URL/download/$1-linux-$ARCH" -o "/usr/local/bin/$1.new" && chmod 755 "/usr/local/bin/$1.new"
+  fi && "/usr/local/bin/$1.new" --version >/dev/null 2>&1 && mv -f "/usr/local/bin/$1.new" "/usr/local/bin/$1" && return 0
+  rm -f "/usr/local/bin/$1.new"
+  echo "  (could not install $1; the server works without it)"
+  return 1
+}
+systemctl stop magnup-omni 2>/dev/null || true
+fetch magnup-wa-bridge || true
+if fetch magnup-omni; then
+  id magnup-omni >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin magnup-omni
+  install -d -o root -g magnup-omni -m 750 /etc/magnup-omni
+  # The secret the two programs share: made once, written into both places. A [support]
+  # section that is there already is left as it is.
+  if [ ! -s /etc/magnup-omni/token ] && ! grep -q '^\[support\]' "$CONF"; then
+    TOKEN="$(head -c 33 /dev/urandom | base64 | tr -d '\n')"
+    ( umask 077; printf '%s\n' "$TOKEN" > /etc/magnup-omni/token )
+    cat >> "$CONF" <<EOF
+
+# Support centre for customers (docs/OMNICHANNEL.md): enabled = true turns it on.
+[support]
+enabled = false
+omni_listen = "127.0.0.1:8092"
+omni_token = "$TOKEN"
+
+# People's accounts on other networks and channels linked with them (docs/KOPRULER.md).
+# Any of: "telegram", "matrix", "slack", "discord", "whatsapp". Telegram also needs
+# telegram_api_id and telegram_api_hash from https://my.telegram.org
+[bridges]
+networks = []
+EOF
+    TOKEN=""
+  fi
+  [ ! -e /etc/magnup-omni/token ] || { chown root:magnup-omni /etc/magnup-omni/token; chmod 640 /etc/magnup-omni/token; }
+  cat > /etc/systemd/system/magnup-omni.service <<'EOF'
+[Unit]
+Description=Magnup support channels and bridges
+Documentation=https://magnup.com
+After=network-online.target magnupd.service
+Wants=network-online.target
+ConditionPathExists=/etc/magnup-omni/token
+
+[Service]
+Type=simple
+User=magnup-omni
+Group=magnup-omni
+ExecStart=/usr/local/bin/magnup-omni --magnupd http://127.0.0.1:8092 --token-file /etc/magnup-omni/token --wa-helper /usr/local/bin/magnup-wa-bridge
+# Keys of linked WhatsApp accounts (/var/lib/magnup-omni), for this service only.
+StateDirectory=magnup-omni
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
 cat > /etc/systemd/system/magnupd-backup.service <<'EOF'
 [Unit]
 Description=Magnup database backup
@@ -208,6 +288,11 @@ systemctl enable --now magnupd-helper.path >/dev/null 2>&1
 systemctl enable --now magnupd-backup.timer >/dev/null 2>&1
 systemctl enable magnupd >/dev/null 2>&1
 systemctl restart magnupd
+if [ -f /etc/systemd/system/magnup-omni.service ]; then
+  systemctl enable magnup-omni >/dev/null 2>&1
+  # Inactive until /etc/magnup-omni/token exists (docs/OMNI-IC-PROTOKOL.md).
+  systemctl restart magnup-omni 2>/dev/null || true
+fi
 
 say "Firewall"
 ufw allow OpenSSH >/dev/null

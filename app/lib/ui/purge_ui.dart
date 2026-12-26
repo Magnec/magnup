@@ -204,11 +204,11 @@ class _PurgeDialogState extends State<_PurgeDialog> {
                     },
                   ),
                   SizedBox(
-                    width: 110,
+                    width: 130,
                     child: TextField(
                       controller: _byHours ? _hours : _count,
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(isDense: true, suffixText: (_byHours ? l10n.purgeUnitHours : l10n.purgeUnitMessages).toLowerCase()),
+                      decoration: InputDecoration(isDense: true, suffixText: ' ${(_byHours ? l10n.purgeUnitHours : l10n.purgeUnitMessages).toLowerCase()}'),
                       onChanged: (_) => _check(),
                     ),
                   ),

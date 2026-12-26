@@ -147,7 +147,7 @@ class CommandMenuView extends StatelessWidget {
   Widget _header(String text, {Widget? trailing}) => Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 12, 6),
         child: Row(children: [
-          Expanded(child: Text(text.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: MagnupColors.muted))),
+          Expanded(child: Text(upperCase(text), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: MagnupColors.muted))),
           if (trailing != null) trailing,
         ]),
       );

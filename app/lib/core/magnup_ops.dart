@@ -436,6 +436,7 @@ extension MagnupOps on AppState {
             incoming: false,
             room: d['room'] as String? ?? 'call:$id',
             elsewhere: true,
+            guest: CallGuest.of(d['guest']),
           );
           call = made;
           _watchRinging(made);
@@ -477,13 +478,14 @@ extension MagnupOps on AppState {
           if (voice.inRoom(s.info.id, c.room)) voice.drop();
           final reason = d['reason'];
           final note = switch (reason) {
-            'declined' when !c.incoming => l10n.callDeclinedBy(c.peer),
-            'missed' when !c.incoming => l10n.callNoAnswer(c.peer),
+            'declined' when !c.incoming => l10n.callDeclinedBy(c.shown),
+            'missed' when !c.incoming => l10n.callNoAnswer(c.shown),
             'cancelled' when c.incoming => l10n.callMissedFrom(c.peer),
             'missed' when c.incoming => l10n.callMissedFrom(c.peer),
             _ => null,
           };
-          if (note != null) _notify(s, c.peer, note, c.video ? l10n.callKindVideo : l10n.callKindVoice);
+          final g = c.guest;
+          if (note != null) _notify(s, g == null ? c.peer : '~support', note, c.video ? l10n.callKindVideo : l10n.callKindVoice, msgid: g == null ? null : 'c${g.conversation}');
         }
     }
   }
@@ -492,15 +494,14 @@ extension MagnupOps on AppState {
     // People who never wrote to each other have no private window yet: open it, so the
     // call has somewhere to show (like WhatsApp/Discord).
     final ses = sessions[c.accountId];
-    final b = ses?.buffer(c.peer);
-    select(c.accountId, b?.name ?? c.peer);
+    _showCallPlace(c);
     // The camera opens together with the microphone, not after the connection is up.
     final ok = await voice.join(c.accountId, c.room, callPeer: c.peer, camera: camera);
     // No microphone (none, or the permission refused): the call cannot go on. Before
     // 4.2.1 the other person waited in it alone; now it ends and this side says why.
     if (!ok && identical(call, c) && voice.error == l10n.voiceErrMic) {
       callLost();
-      if (ses != null) _notify(ses, c.peer, c.peer, l10n.voiceErrMic);
+      if (ses != null) _notify(ses, c.guest == null ? c.peer : '~support', c.shown, l10n.voiceErrMic);
     }
   }
 
@@ -516,8 +517,23 @@ extension MagnupOps on AppState {
     changed();
   }
 
-  /// Calls someone. Returns an error message, or null.
-  Future<String?> startCall(String accountId, String user, {bool video = false}) async {
+  /// Opens where a call is shown: the private window, or the customer's conversation.
+  void _showCallPlace(CallInfo c) {
+    final g = c.guest;
+    final s = sessions[c.accountId];
+    if (g != null && s != null) {
+      supportShow(s, 'c${g.conversation}');
+      return;
+    }
+    select(c.accountId, s?.buffer(c.peer).name ?? c.peer);
+  }
+
+  /// The name shown for a participant of a voice room (a visitor's is their own).
+  String personName(String user) => user.startsWith('visitor~') ? (call?.guest?.name ?? l10n.supportCustomer) : user;
+
+  /// Calls someone. Returns an error message, or null. [guest]: the visitor of a support
+  /// conversation instead (`user` is their name).
+  Future<String?> startCall(String accountId, String user, {bool video = false, CallGuest? guest}) async {
     if (_callStarting) return null; // a second tap on the call button
     final old = call;
     if (old != null) {
@@ -533,7 +549,7 @@ extension MagnupOps on AppState {
       // as "already in a call" while it was on its way).
       await _callEnding;
       if (voice.active) await voice.leave();
-      r = await mreq(accountId, 'call.start', {'user': user, 'video': video}, const Duration(seconds: 15));
+      r = await mreq(accountId, 'call.start', guest == null ? {'user': user, 'video': video} : {'ws': guest.ws, 'conversation': guest.conversation, 'video': video}, const Duration(seconds: 15));
     } finally {
       _callStarting = false;
     }
@@ -559,10 +575,11 @@ extension MagnupOps on AppState {
     final c = CallInfo(
       accountId: accountId,
       id: (r.r['id'] as num).toInt(),
-      peer: user,
+      peer: guest == null ? user : '${r.r['to']}',
       video: video,
       incoming: false,
       room: r.r['room'] as String,
+      guest: guest == null ? null : (CallGuest.of(r.r['guest']) ?? guest),
     );
     if (_earlyActive.remove((accountId, c.id))) c.state = 'active';
     _earlyActive.clear();
@@ -570,17 +587,16 @@ extension MagnupOps on AppState {
     _watchRinging(c);
     // 4.2: the other person's app is closed and their server cannot wake their phone (its
     // push gateway has no Firebase key, …): say so instead of ringing into the void.
-    if (r.r['online'] == false && r.r['push'] == false) {
+    if (guest == null && r.r['online'] == false && r.r['push'] == false) {
       final s = sessions[accountId];
       if (s != null) _addLine(s, s.buffer(user), ChatLine.plain(LineKind.server, l10n.callNoPush(user)));
     }
-    final b = sessions[accountId]?.buffer(user);
-    select(accountId, b?.name ?? user);
+    _showCallPlace(c);
     changed();
     // Connect while it rings (karar 0053 §B.3): when they answer, sound flows at once. The
     // server forwards nothing until the call is active; a server before 4.0 refuses the
     // early join quietly and the call joins on "active" as before.
-    unawaited(voice.join(accountId, c.room, callPeer: user, camera: video, quiet: true).then((ok) {
+    unawaited(voice.join(accountId, c.room, callPeer: c.peer, camera: video, quiet: true).then((ok) {
       if (!ok && call == c && c.state == 'active' && !voice.inRoom(accountId, c.room)) _joinCall(c, video);
     }));
     return null;
@@ -981,6 +997,10 @@ extension MagnupOps on AppState {
         s.find(d['name'] as String? ?? '')?.hidden = d['hidden'] == true;
       case 'saved.added' || 'saved.removed' || 'saved.cleared':
         _savedEvent(s, ev, d);
+      case final String e when e.startsWith('support.'):
+        _supportEvent(s, ev, d);
+      case final String e when e.startsWith('bridge.'):
+        _bridgeEvent(s, ev, d);
       case 'server.announce':
         onAnnounce(s, d);
       case 'automod.alert':
@@ -1025,6 +1045,8 @@ extension MagnupOps on AppState {
         _sendDeclined(s);
         _logReady(s, d);
         unawaited(_savedSync(s));
+        unawaited(supportLoad(s));
+        unawaited(bridgeLoad(s));
         ptt.onReady(s);
         unawaited(voice.onReady(s.info.id, d['voice_active']));
         unawaited(_runPushAction(s));

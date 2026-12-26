@@ -434,11 +434,17 @@ bool _showPage(AccountSession s, String key) => switch (key) {
       '~rules' => (s.safety['rules'] as String? ?? '').trim().isNotEmpty,
       '~news' => newsChannels(s).isNotEmpty,
       '~radio' => s.stations.isNotEmpty,
+      // The support centre (5.0): where the server has it and there is something for me.
+      '~support' => (s.serverInfo?['features'] as List? ?? const []).contains('support') &&
+          (s.support.workspaces.isNotEmpty || s.support.invites.isNotEmpty || s.isAdmin),
+      '~bridges' => (s.serverInfo?['features'] as List? ?? const []).contains('bridges'),
       _ => true,
     };
 
 int _pageBadge(AccountSession s, String key) => switch (key) {
       '~inbox' => s.inboxUnread,
+      '~support' => s.support.unreadFor(s.nick ?? '') + s.support.invites.length,
+      '~bridges' => s.bridges.unread,
       '~news' => newsChannels(s).fold(0, (n, b) => n + b.unread),
       '~events' => upcomingSoon(s),
       _ => 0,

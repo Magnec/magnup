@@ -1,4 +1,4 @@
-// Pages of a Magnup server besides its channels (karar 0043): Ana Sayfa, Mesaj Kutusu,
+// Pages of a Magnup server besides its channels (karar 0043): Ana Sayfa, Mesaj Kutusu, Destek (5.0),
 // Etkinlikler, Duyurular, Kurallar, Radyo, Oyunlar. A page is selected like a window,
 // under a name that starts with "~".
 
@@ -12,6 +12,7 @@ import 'inbox_ui.dart';
 import 'radio_ui.dart';
 import 'notifications_ui.dart';
 import 'scope.dart';
+import 'support_ui.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
@@ -26,6 +27,8 @@ class MagnupPageInfo {
 List<MagnupPageInfo> get magnupPages => <MagnupPageInfo>[
   MagnupPageInfo('~home', Icons.home_outlined, l10n.pageHome),
   MagnupPageInfo('~inbox', Icons.inbox_outlined, l10n.pageInbox),
+  MagnupPageInfo('~support', Icons.support_agent, l10n.pageSupport),
+  MagnupPageInfo('~bridges', Icons.hub_outlined, l10n.pageBridges),
   MagnupPageInfo('~events', Icons.event_outlined, l10n.pageEvents),
   MagnupPageInfo('~news', Icons.campaign_outlined, l10n.pageNews),
   MagnupPageInfo('~rules', Icons.gavel_outlined, l10n.pageRules),
@@ -95,6 +98,8 @@ class MagnupPageView extends StatelessWidget {
   Widget _body(BuildContext context, String key) => switch (key) {
         '~home' => HomeOverview(session: session),
         '~inbox' => InboxView(session: session),
+        '~support' => SupportView(session: session),
+        '~bridges' => BridgesView(session: session),
         '~events' => EventsView(session: session),
         '~news' => _News(session: session),
         '~rules' => _Rules(session: session),

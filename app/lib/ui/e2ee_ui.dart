@@ -272,12 +272,16 @@ class E2eeChannelLock extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           onTap: () => showChannelE2eeInfo(context, session, buffer),
           // At least 44 px, like the timer chip beside it, so a finger finds it.
-          child: Container(
+          child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            alignment: Alignment.center,
-            child: down
+            // Its own size, not the whole line's (as a Container's alignment would take).
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: down
                 ? Icon(Icons.gpp_maybe_rounded, size: 16, color: MagnupColors.danger)
                 : Icon(Icons.lock_rounded, size: 15, color: ready ? MagnupColors.online : MagnupColors.muted),
+            ),
           ),
         ),
       ),

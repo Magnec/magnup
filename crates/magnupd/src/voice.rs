@@ -49,6 +49,9 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use crate::voice_diag::Diag;
 use tokio::sync::oneshot;
 
+#[path = "voice_guest.rs"]
+pub mod guest;
+
 /// Redundant audio (RED) is offered (`voice.red`, on by default); set once at start.
 static RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// How long a muted microphone's audio is still forwarded (its closing silence).
@@ -254,6 +257,8 @@ struct Call {
     callee_conn: u64,
     /// Phones that were sent a call notification; they get `call_end` when it stops ringing.
     pushed: Vec<crate::api::push::Phone>,
+    /// The callee is a visitor of a site, not an account (5.0): see [`guest`].
+    guest: Option<guest::Guest>,
 }
 
 impl Voice {
@@ -866,6 +871,9 @@ fn room_arg(app: &App, conn: &Conn, p: &Value) -> Result<RoomArg, ApiError> {
 /// Without `wait`, a busy database gives None instead of blocking a packet thread.
 pub fn credential_alive(app: &App, user: i64, session: Option<i64>, wait: bool) -> Option<bool> {
     use crate::db::CachedQuery;
+    if user < 0 {
+        return Some(guest::alive(app, user));
+    }
     let c = if wait {
         app.db.lock().unwrap_or_else(|e| e.into_inner())
     } else {
@@ -923,7 +931,7 @@ fn broadcast_state(app: &App, room: &str) {
     let frame = event("voice.state", json!({"room": room, "participants": participants}));
     if let Some(id) = call_id_of(room) {
         let people = app.voice.calls.lock().unwrap().get(&id).map(|c| vec![c.caller, c.callee]).unwrap_or_default();
-        app.hub.send_users(&people, &frame, None);
+        guest::send_users(app, &people, &frame);
         return;
     }
     if let Some(id) = room.strip_prefix("game:").and_then(|x| x.parse::<i64>().ok()) {
@@ -1417,7 +1425,7 @@ pub fn on_login(app: &App, user: i64, conn: u64) {
         let frame = if c.callee == user {
             event("call.ringing", call_json(&c))
         } else {
-            event("call.state", json!({"id": c.id, "room": format!("call:{}", c.id), "state": "ringing", "to": c.callee_name, "video": c.video}))
+            event("call.state", json!({"id": c.id, "room": format!("call:{}", c.id), "state": "ringing", "to": c.callee_name, "video": c.video, "guest": c.guest.as_ref().map(guest::guest_json)}))
         };
         app.hub.send_conns(&[conn], &frame);
     }
@@ -1589,7 +1597,7 @@ fn notes(app: std::sync::Weak<App>, rx: mpsc::Receiver<Note>) {
                     })
                 };
                 let Some((room, name, new, old, state)) = found else { continue };
-                app.hub.send_conns(&new, &event("voice.speaking", json!({"room": room, "user": name, "on": on})));
+                guest::send_conns(&app, &new, &event("voice.speaking", json!({"room": room, "user": name, "on": on})));
                 if let Some(participants) = state {
                     app.hub.send_conns(&old, &event("voice.state", json!({"room": room, "participants": participants})));
                 }
@@ -1611,7 +1619,7 @@ fn notes(app: std::sync::Weak<App>, rx: mpsc::Receiver<Note>) {
                     })
                 };
                 let Some((room, name, to)) = found else { continue };
-                app.hub.send_conns(&to, &event("voice.quality", json!({"room": room, "user": name, "quality": quality.as_str()})));
+                guest::send_conns(&app, &to, &event("voice.quality", json!({"room": room, "user": name, "quality": quality.as_str()})));
             }
             Note::Dead { user, gen } => {
                 // A participant waiting to resume keeps its place until its grace timer.
@@ -1680,7 +1688,11 @@ fn room_emptied(app: &App, room: &str) {
 }
 
 fn call_json(c: &Call) -> Value {
-    json!({"id": c.id, "room": format!("call:{}", c.id), "from": c.caller_name, "to": c.callee_name, "video": c.video})
+    let mut v = json!({"id": c.id, "room": format!("call:{}", c.id), "from": c.caller_name, "to": c.callee_name, "video": c.video});
+    if let Some(g) = &c.guest {
+        v["guest"] = guest::guest_json(g);
+    }
+    v
 }
 
 /// Ends a call (if it still exists): tells both sides, takes them out of the room and
@@ -1699,7 +1711,11 @@ fn end_call(app: &App, id: u64, reason: &str) {
         }
     }
     let frame = event("call.state", json!({"id": id, "room": room, "state": "ended", "reason": reason}));
-    app.hub.send_users(&[call.caller, call.callee], &frame, None);
+    guest::send_users(app, &[call.caller, call.callee], &frame);
+    if let Some(g) = &call.guest {
+        guest::log(app, &call, g, reason);
+        return;
+    }
     if call.answered.is_none() {
         // 4.2.2: also the callee's phones that were online when it started ringing (they
         // rang over their connection, so no push went to them) and are not online now: the
@@ -1738,6 +1754,8 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
     let me = conn.user.clone().ok_or_else(|| ApiError::new(code::UNAUTHORIZED, tx!("error.login_first")))?;
     let busy = |user: i64| v.calls.lock().unwrap().values().any(|c| c.caller == user || c.callee == user);
     match m {
+        // An agent and the visitor of a conversation (5.0).
+        "call.start" if p.get("conversation").is_some() => guest::start(app, conn, &me, p),
         "call.start" => {
             let name = p.get("user").and_then(Value::as_str).unwrap_or("").trim_start_matches('@').to_string();
             let video = p.get("video").and_then(Value::as_bool).unwrap_or(false);
@@ -1805,6 +1823,7 @@ pub async fn call(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
                 callee_session: None,
                 callee_conn: 0,
                 pushed: vec![],
+                guest: None,
             };
             let j = call_json(&call);
             if !phones.is_empty() {
@@ -3221,11 +3240,13 @@ fn negotiate(app: &App, c: &mut Client) {
     if !c.tracks_out.iter().any(|t| t.state == OutState::ToOpen && t.track_in.strong_count() > 0) {
         return;
     }
+    let visitor = guest::is_guest(c.conn);
+    let shown = |t: &TrackIn| if visitor { "agent".to_string() } else { t.origin_name.clone() };
     let mut change = c.rtc.sdp_api();
     for t in &mut c.tracks_out {
         if t.state == OutState::ToOpen {
             if let Some(tin) = t.track_in.upgrade() {
-                let mid = change.add_media(tin.kind, Direction::SendOnly, Some(tin.origin_name.clone()), Some(format!("{}-{}", tin.origin_name, tin.label)), None);
+                let mid = change.add_media(tin.kind, Direction::SendOnly, Some(shown(&tin)), Some(format!("{}-{}", shown(&tin), tin.label)), None);
                 t.state = OutState::Negotiating(mid);
             }
         }
@@ -3234,11 +3255,11 @@ fn negotiate(app: &App, c: &mut Client) {
     c.pending = Some(pending);
     let live: Vec<(String, Rc<TrackIn>)> =
         c.tracks_out.iter().filter_map(|t| Some((t.mid()?.to_string(), t.track_in.upgrade()?))).collect();
-    let streams: serde_json::Map<String, Value> = live.iter().map(|(m, t)| (m.clone(), Value::String(t.origin_name.clone()))).collect();
+    let streams: serde_json::Map<String, Value> = live.iter().map(|(m, t)| (m.clone(), Value::String(shown(t)))).collect();
     let tracks: serde_json::Map<String, Value> =
-        live.iter().map(|(m, t)| (m.clone(), json!({"user": t.origin_name, "kind": t.label}))).collect();
+        live.iter().map(|(m, t)| (m.clone(), json!({"user": shown(t), "kind": t.label}))).collect();
     let sdp = outgoing_sdp(offer.to_sdp_string());
-    app.hub.send_conn(c.conn, &event("voice.offer", json!({"room": c.room, "sdp": sdp, "streams": streams, "tracks": tracks})));
+    guest::send_conns(app, &[c.conn], &event("voice.offer", json!({"room": c.room, "sdp": sdp, "streams": streams, "tracks": tracks})));
 }
 
 /// Writes one frame from `origin` to viewer `c`, if it receives that line and the frame

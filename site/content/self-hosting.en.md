@@ -85,6 +85,23 @@ For notifications while the app is closed, your server sends wake-up signals to 
 dashboard: **Settings → Phone notifications**. The signals carry no message content. If you leave it
 empty, only phones that use UnifiedPush get notifications.
 
+## Support centre and bridges
+
+New in 5.0, both installed turned off. To turn them on, in `/etc/magnupd/magnupd.toml`:
+
+```toml
+[support]
+enabled = true          # writing with customers: site chat, e-mail, Telegram, WhatsApp Business…
+
+[bridges]
+networks = ["telegram", "matrix", "slack", "discord"]   # people's own accounts, and paired channels
+```
+
+Then `systemctl restart magnupd magnup-omni`. With support on, **Support** appears in the
+administrator's sidebar in the app, where the first workspace is made. The Telegram bridge also needs
+`telegram_api_id` and `telegram_api_hash` from [my.telegram.org](https://my.telegram.org). WhatsApp
+forbids bridging a personal account (`"whatsapp"`); the number can be banned.
+
 ## Updating
 
 Run the same command again; settings and data are kept, and the database is upgraded by itself when

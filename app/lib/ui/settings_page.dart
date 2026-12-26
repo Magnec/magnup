@@ -49,6 +49,20 @@ List<_Section> get _sections => [
 class _SettingsPageState extends State<SettingsPage> {
   late int _index = widget.initial;
 
+  /// The selected chip on a phone, kept in view.
+  final _chip = GlobalKey();
+
+  void _showChip() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _chip.currentContext;
+        if (c != null && c.mounted) Scrollable.ensureVisible(c, alignment: 0.5, duration: const Duration(milliseconds: 200));
+      });
+
+  @override
+  void initState() {
+    super.initState();
+    _showChip();
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -86,17 +100,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 // Mouse and trackpad can drag the chips too, not only a finger.
                 child: ScrollConfiguration(
                   behavior: ScrollConfiguration.of(context).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-                  child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.all(8), children: [
+                  child: SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.all(8), child: Row(children: [
                   for (var i = 0; i < _sections.length; i++)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 6),
                       child: ChoiceChip(
+                        key: _index == i ? _chip : null,
                         label: Text(_sections[i].title),
                         selected: _index == i,
-                        onSelected: (_) => setState(() => _index = i),
+                        onSelected: (_) {
+                          setState(() => _index = i);
+                          _showChip();
+                        },
                       ),
                     ),
-                  ]),
+                  ])),
                 ),
               ),
               Expanded(child: content),
@@ -261,14 +279,14 @@ class _Group extends StatelessWidget {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title != null)
           Padding(
             padding: const EdgeInsetsDirectional.only(start: 4, bottom: 8),
-            child: Text(title!.toUpperCase(),
+            child: Text(upperCase(title!),
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
           ),
-        Card(clipBehavior: Clip.antiAlias, child: Column(children: rows)),
+        Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows)),
       ]),
     );
   }

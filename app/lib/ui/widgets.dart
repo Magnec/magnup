@@ -105,7 +105,11 @@ class NickAvatar extends StatelessWidget {
     this.dnd = false,
     this.imagePath,
     this.accountId,
+    this.stranger = false,
   });
+
+  /// Somebody on another network: whoever has the same name here is not them, so no picture.
+  final bool stranger;
 
   /// The account (server) the nick belongs to; its picture comes from that server. Null:
   /// the selected server, where most lists live.
@@ -130,13 +134,13 @@ class NickAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = MagnupColors.nick(nick);
     final fg = color.computeLuminance() > 0.35 ? const Color(0xFF0A0F1E) : Colors.white;
-    final letter = nick.isEmpty ? '?' : nick.characters.first.toUpperCase();
+    final letter = nick.isEmpty ? '?' : upperCase(nick.characters.first);
     // Our own picture (local only for now, karar 0027).
     final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
-    final avatar = imagePath ?? (app != null && app.avatarPath != null && app.isMyNick(nick) ? app.avatarPath : null);
+    final avatar = imagePath ?? (!stranger && app != null && app.avatarPath != null && app.isMyNick(nick) ? app.avatarPath : null);
     // On a Magnup server everyone's picture comes from the server.
     final owner = accountId != null ? app?.sessions[accountId] : app?.current;
-    final remote = imagePath == null ? owner?.avatars[nick.toLowerCase()] : null;
+    final remote = imagePath == null && !stranger ? owner?.avatars[nick.toLowerCase()] : null;
     final ImageProvider? picture =
         remote != null ? NetworkImage(remote) : (avatar != null ? plat.fileImage(avatar) : null);
     return SizedBox(
@@ -285,6 +289,22 @@ class PanelCard extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// Brand names are the same in every language.
+String networkName(String n) => const {'telegram': 'Telegram', 'whatsapp': 'WhatsApp', 'matrix': 'Matrix', 'slack': 'Slack', 'discord': 'Discord'}[n] ?? n;
+
+/// Small tag with the network's name, where [BotTag] would be.
+class BridgeTag extends StatelessWidget {
+  const BridgeTag({super.key, required this.network});
+  final String network;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(color: MagnupColors.muted.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(4)),
+        child: Text(networkName(network), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: MagnupColors.muted)),
+      );
 }
 
 /// Small "BOT" tag next to the names of bot and webhook accounts.

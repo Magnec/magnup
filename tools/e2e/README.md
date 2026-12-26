@@ -45,6 +45,11 @@ Yeni ve eski sunucuyu karşılaştırmak için aynı senaryolar iki `--magnupd` 
 TLS'i sonlandıran **Caddy** (`tls internal`); medya geri döngü değil makinenin ağ adresinde. Sayfalar
 HTTPS'ten açılır (sertifika hatası yok sayılır). `caddy` gerekir.
 
+### Site balonundan görüşme (`widget_call.py`)
+
+Temsilci ile başka bir sitedeki ziyaretçi gerçek Chrome'da birbirini duyar ve görür; susturma, kamera,
+kopan bağlantı, ziyaretçinin isteği ve kimsenin olmaması da denenir: `python3 tools/e2e/widget_call.py`.
+
 ### Android (`android_call.py`)
 
 Gerçek Android uygulaması (emülatör ya da `adb` ile bağlı telefon) Chrome'la arar ve aranır, ses iki

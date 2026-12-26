@@ -344,7 +344,7 @@ class _RolesTabState extends State<_RolesTab> {
           ],
           for (final g in groups.entries) ...[
             const SizedBox(height: 16),
-            Text(g.key.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
+            Text(upperCase(g.key), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
             for (final d in g.value)
               Builder(builder: (_) {
                 // Yönetici gives everything: the other switches show that and stay put.

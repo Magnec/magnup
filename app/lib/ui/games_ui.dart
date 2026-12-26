@@ -333,7 +333,7 @@ class _CreateDialogState extends State<_CreateDialog> {
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Text(text.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: MagnupColors.muted)),
+        child: Text(upperCase(text), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: MagnupColors.muted)),
       );
 
   @override
@@ -1542,7 +1542,7 @@ class TableTile extends StatelessWidget {
                           seats.whereType<String>().join(', '),
                           placeLabel(t['place'] as String? ?? ''),
                           if (time != null && time.isNotEmpty) time,
-                          if (watchers > 0) '$watchers izleyici',
+                          if (watchers > 0) l10n.gWatchers(watchers),
                         ].where((x) => x.isNotEmpty).join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1655,12 +1655,15 @@ class _ProfileGamesState extends State<ProfileGames> {
         Row(children: [
           Expanded(child: Text(l10n.gamesHeader, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted))),
           if (!widget.isMe && widget.onInvite != null)
-            Flexible(
-              child: TextButton.icon(
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                onPressed: widget.onInvite,
-                icon: const Icon(Icons.sports_esports_outlined, size: 17),
-                label: Text(l10n.gInvite, overflow: TextOverflow.ellipsis),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: widget.onInvite,
+                  icon: const Icon(Icons.sports_esports_outlined, size: 17),
+                  label: Text(l10n.gInvite, overflow: TextOverflow.ellipsis),
+                ),
               ),
             ),
         ]),

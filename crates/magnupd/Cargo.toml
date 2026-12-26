@@ -49,6 +49,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 hkdf = "0.12"
 aes-gcm = "0.10"
+# Support centre (5.0): business hours in the workspace's time zone.
+jiff = "0.2"
+# Automation rules' "matches" condition: linear time whatever the pattern (no backtracking).
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 webauthn-rs = { version = "0.6", default-features = false, features = ["conditional-ui"] }
 url = "2"
 # Lua scripts (karar 0048 §F): Lua 5.4 built from source, sandboxed in scripts.rs. MIT.

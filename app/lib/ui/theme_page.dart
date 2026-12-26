@@ -153,12 +153,10 @@ class _FontCard extends StatelessWidget {
             Text(l10n.tpTagline, style: TextStyle(fontFamily: family, fontSize: 13.5, color: MagnupColors.muted)),
             const SizedBox(height: 10),
             Row(children: [
-              Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
-              if (name == 'Manrope') ...[
-                const SizedBox(width: 6),
-                Flexible(child: Text(l10n.tpLogoText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted))),
-              ],
-              const Spacer(),
+              // The name whole; what is left goes to the note next to it.
+              Text(name, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 6),
+              Expanded(child: name == 'Manrope' ? Text(l10n.tpLogoText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: MagnupColors.muted)) : const SizedBox.shrink()),
               if (selected) Icon(Icons.check_circle, size: 18, color: MagnupColors.accent),
             ]),
           ]),

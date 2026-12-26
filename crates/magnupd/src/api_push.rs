@@ -273,6 +273,12 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
             send_web(app, id, target, keys, vapid.clone(), item, 86_400, topic);
         }
     }
+    send_wakes(app, wake);
+}
+
+/// Wakes phones (FCM, Windows, UnifiedPush) so they fetch `/api/push/pending`.
+/// `(device id, kind, target, keys)`; for Windows `keys` holds the account's language.
+fn send_wakes(app: &App, wake: Vec<(i64, String, String, Option<String>)>) {
     if wake.is_empty() {
         return;
     }
@@ -340,6 +346,81 @@ pub fn on_message(app: &App, c: &Connection, row: &db::MessageRow, users: &[i64]
             }
         }
     });
+}
+
+// ------------------------------------------------------------------ support centre (5.0)
+
+/// A customer's message in a support workspace (karar 0062, docs/OMNICHANNEL.md §8.10):
+/// the phones and browsers of `users` who are not connected now. Phones fetch it from
+/// `/api/push/pending` like a chat message; a browser gets it in its push.
+pub fn on_support(app: &App, c: &Connection, msg: i64, users: &[i64]) {
+    let now = now_ms();
+    let mut wake: Vec<(i64, String, String, Option<String>)> = Vec::new();
+    let mut web: Vec<(i64, String, Option<String>, Value)> = Vec::new();
+    for &u in users {
+        if app.hub.is_online(u) {
+            continue;
+        }
+        let Ok(mut st) = c.prepare_cached("SELECT id, kind, target, last_push, keys FROM push_devices WHERE user_id = ?1") else { continue };
+        let devices: Vec<(i64, String, String, i64, Option<String>)> = st
+            .query_map([u], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        for (id, kind, target, last, keys) in devices {
+            if kind == "webpush" {
+                if let Some(item) = support_item(c, msg, u) {
+                    let _ = c.execute("UPDATE push_devices SET last_push = ?1 WHERE id = ?2", rusqlite::params![now, id]);
+                    web.push((id, target, keys, item));
+                }
+                continue;
+            }
+            if kind != "wns" {
+                let _ = c.execute("INSERT OR IGNORE INTO sp_push_pending (device_id, message_id, ts) VALUES (?1, ?2, ?3)", rusqlite::params![id, msg, now]);
+            }
+            if now - last >= WAKE_GAP_MS {
+                let _ = c.execute("UPDATE push_devices SET last_push = ?1 WHERE id = ?2", rusqlite::params![now, id]);
+                let keys = if kind == "wns" { Some(db::user_lang(c, u).code().to_string()) } else { keys };
+                wake.push((id, kind, target, keys));
+            }
+        }
+    }
+    if !web.is_empty() {
+        let vapid = crate::webpush::vapid_key(c).map(std::sync::Arc::new);
+        let (server, server_name) = (app.public_url(), fit(&app.settings().name));
+        for (id, target, keys, mut item) in web {
+            item["server"] = json!(server);
+            item["server_name"] = json!(server_name);
+            // A newer message of the same conversation replaces one not delivered yet.
+            let topic = format!("s{}", item["conversation"].as_i64().unwrap_or(0));
+            send_web(app, id, target, keys, vapid.clone(), item, 86_400, topic);
+        }
+    }
+    send_wakes(app, wake);
+}
+
+/// What a device is told about a customer's message, checked again for `user` at the time
+/// it is fetched (still a member of that workspace). `dm` and `target` let an app older than
+/// 5.0 show it too: titled by the customer, opening the Support page.
+fn support_item(c: &Connection, msg: i64, user: i64) -> Option<Value> {
+    let (ws, conv, body, ts, who, ws_name): (i64, i64, String, i64, String, String) = c
+        .query_row_cached(
+            "SELECT m.workspace_id, m.conversation_id, m.body, m.created,
+                    CASE WHEN k.name <> '' THEN k.name WHEN k.email <> '' THEN k.email ELSE k.phone END, w.name
+             FROM sp_messages m JOIN sp_conversations v ON v.id = m.conversation_id
+             JOIN sp_contacts k ON k.id = v.contact_id JOIN sp_workspaces w ON w.id = m.workspace_id
+             WHERE m.id = ?1 AND m.kind = 'in'
+               AND EXISTS (SELECT 1 FROM sp_members s WHERE s.workspace_id = m.workspace_id AND s.user_id = ?2)",
+            rusqlite::params![msg, user],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    let text: String = plain(&body).chars().take(300).collect();
+    Some(json!({
+        "type": "support", "id": msg, "dm": true, "target": "~support", "ws": ws, "conversation": conv,
+        "from": format!("{} · {}", fit(&who), fit(&ws_name)), "text": text, "ts": ts,
+    }))
 }
 
 // ------------------------------------------------------------------ call notifications
@@ -822,6 +903,7 @@ pub fn forget_gone(c: &Connection) {
 /// Drops old queued items (hourly job).
 pub fn prune(c: &Connection) {
     let _ = c.execute("DELETE FROM push_pending WHERE ts < ?1", [now_ms() - PENDING_TTL_MS]);
+    let _ = c.execute("DELETE FROM sp_push_pending WHERE ts < ?1", [now_ms() - PENDING_TTL_MS]);
 }
 
 /// `POST /api/push/pending` with `Authorization: Push <device>.<key>`: the queued
@@ -858,6 +940,13 @@ pub async fn pending(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
             items.push(item);
         }
     }
+    // Customers' messages in support workspaces (5.0).
+    let support: Vec<i64> = match c.prepare_cached("SELECT message_id FROM sp_push_pending WHERE device_id = ?1 ORDER BY message_id LIMIT 50") {
+        Ok(mut st) => st.query_map([dev], |r| r.get(0)).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default(),
+        Err(_) => vec![],
+    };
+    let _ = c.execute("DELETE FROM sp_push_pending WHERE device_id = ?1", [dev]);
+    items.extend(support.into_iter().filter_map(|id| support_item(&c, id, user)));
     let server = app.settings().name.clone();
     axum::Json(json!({ "server": server, "items": items })).into_response()
 }

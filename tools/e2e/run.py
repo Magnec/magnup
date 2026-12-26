@@ -50,7 +50,7 @@ def free_udp_tcp_port():
 
 
 class Server:
-    def __init__(self, magnupd, web, workdir, extra_env=None, public_ip="127.0.0.1", public_url=None, tls_mode="none"):
+    def __init__(self, magnupd, web, workdir, extra_env=None, public_ip="127.0.0.1", public_url=None, tls_mode="none", extra_cfg=""):
         self.magnupd = magnupd
         self.dir = Path(workdir)
         self.http = free_port()
@@ -89,7 +89,7 @@ ring_seconds = 45
 requests_per_second = 1000
 burst = 2000
 connections_per_user = 20
-'''
+{extra_cfg}'''
         self.cfg = self.dir / "magnupd.toml"
         self.cfg.write_text(cfg)
         self.log = open(self.dir / "magnupd.log", "w")

@@ -471,7 +471,7 @@ class _DayHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: EdgeInsets.fromLTRB(12, first ? 6 : 16, 12, 6),
-        child: Text(label.toUpperCase(), style: TextStyle(color: MagnupColors.muted, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+        child: Text(upperCase(label), style: TextStyle(color: MagnupColors.muted, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
       );
 }
 
@@ -811,7 +811,7 @@ class InboxGroupTile extends StatelessWidget {
               ),
             Text.rich(
               TextSpan(children: [
-                if (g.peopleCount > 1 || g.count > 1) TextSpan(text: '${_nameOf(session, g.line.from ?? '')}: ', style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (g.peopleCount > 1 || g.count > 1) TextSpan(text: '${bridgeOf(g.line)?.name ?? _nameOf(session, g.line.from ?? '')}: ', style: const TextStyle(fontWeight: FontWeight.w600)),
                 TextSpan(text: preview),
               ]),
               maxLines: 2,
@@ -842,14 +842,14 @@ class _MessageHit extends StatelessWidget {
         unread: false,
         onTap: onTap,
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          NickAvatar(nick: line.from ?? buffer, size: 40),
+          NickAvatar(nick: bridgeOf(line)?.name ?? line.from ?? buffer, size: 40, stranger: bridgeOf(line) != null),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(
                   child: Text(
-                    line.isSelf ? l10n.inboxYouTo(_nameOf(session, buffer)) : _nameOf(session, line.from ?? buffer),
+                    line.isSelf ? l10n.inboxYouTo(_nameOf(session, buffer)) : bridgeOf(line)?.name ?? _nameOf(session, line.from ?? buffer),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w700),

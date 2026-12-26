@@ -207,7 +207,7 @@ impl Mailer {
         self.retry_after.lock().map(|d| d.clone()).unwrap_or_default()
     }
 
-    fn logs_only(&self) -> bool {
+    pub(crate) fn logs_only(&self) -> bool {
         matches!(self.transport, Transport::Log)
     }
 

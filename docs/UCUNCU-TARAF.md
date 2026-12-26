@@ -1,7 +1,7 @@
 # Üçüncü taraf lisansları · Third-party licenses
 
 Magnup'un kullandığı bağımlılıklar ve lisansları. Hepsi AGPL-3.0 ile uyumludur ([karar 0049](kararlar/0049-lisans.md)).
-Liste `Cargo.lock` ve `app/pubspec.lock`'tan üretilir; bağımlılık değişince yeniden üretilmeli.
+Liste `Cargo.lock`, `app/pubspec.lock` ve `wa-bridge/go.mod`'dan üretilir; bağımlılık değişince yeniden üretilmeli.
 
 Uygulamanın kendisinde **Ayarlar → Hakkında → Lisanslar** Flutter paketlerinin tam lisans metinlerini gösterir.
 
@@ -14,14 +14,15 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 
 | Lisans | Rust | Flutter |
 |---|---|---|
-| Toplam | 514 | 147 |
+| Toplam | 562 | 147 |
 
 ### Rust
 
-- 282 paket: `MIT OR Apache-2.0`
-- 86 paket: `Apache-2.0 OR MIT`
-- 65 paket: `MIT`
+- 304 paket: `MIT OR Apache-2.0`
+- 93 paket: `Apache-2.0 OR MIT`
+- 72 paket: `MIT`
 - 18 paket: `Unicode-3.0`
+- 14 paket: `Zlib OR Apache-2.0 OR MIT`
 - 13 paket: `Unlicense OR MIT`
 - 5 paket: `MPL-2.0`
 - 5 paket: `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`
@@ -29,7 +30,6 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 - 3 paket: `BSD-3-Clause`
 - 3 paket: `Apache-2.0 OR ISC OR MIT`
 - 3 paket: `MIT OR Apache-2.0 OR Zlib`
-- 2 paket: `Zlib OR Apache-2.0 OR MIT`
 - 2 paket: `MIT OR Apache-2.0 OR BSD-1-Clause`
 - 2 paket: `Zlib`
 - 2 paket: `MIT OR Zlib OR Apache-2.0`
@@ -39,13 +39,13 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 - 2 paket: `BSD-2-Clause OR Apache-2.0 OR MIT`
 - 1 paket: `0BSD OR MIT OR Apache-2.0`
 - 1 paket: `(Apache-2.0 OR MIT) AND BSD-3-Clause`
-- 1 paket: `Apache-2.0  OR  MIT`
 - 1 paket: `MIT AND BSD-3-Clause`
 - 1 paket: `Zlib OR MIT OR Apache-2.0`
 - 1 paket: `(MIT OR Apache-2.0) AND Apache-2.0`
 - 1 paket: `0BSD`
 - 1 paket: `Apache-2.0 AND ISC`
 - 1 paket: `Apache-2.0 OR BSL-1.0`
+- 1 paket: `Apache-2.0 OR GPL-2.0-only`
 - 1 paket: `(MIT OR Apache-2.0) AND Unicode-3.0`
 - 1 paket: `CDLA-Permissive-2.0`
 
@@ -101,8 +101,11 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | asn1-rs-derive | 0.5.1 | MIT OR Apache-2.0 |
 | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 |
 | asn1-rs-impl | 0.2.0 | MIT OR Apache-2.0 |
+| async-channel | 1.9.0 | Apache-2.0 OR MIT |
 | async-channel | 2.5.0 | Apache-2.0 OR MIT |
+| async-compression | 0.4.55 | MIT OR Apache-2.0 |
 | async-http-codec | 0.8.0 | Apache-2.0 OR MIT |
+| async-imap | 0.10.4 | MIT OR Apache-2.0 |
 | async-io | 2.6.0 | Apache-2.0 OR MIT |
 | async-net | 2.0.0 | Apache-2.0 OR MIT |
 | async-task | 4.8.0 | Apache-2.0 OR MIT |
@@ -126,6 +129,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 |
 | block-buffer | 0.12.3 | MIT OR Apache-2.0 |
 | block-padding | 0.4.2 | MIT OR Apache-2.0 |
+| block2 | 0.6.2 | MIT |
 | blocking | 1.7.0 | Apache-2.0 OR MIT |
 | bs58 | 0.5.1 | MIT OR Apache-2.0 |
 | bstr | 1.14.0 | MIT OR Apache-2.0 |
@@ -149,6 +153,8 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | color_quant | 1.1.0 | MIT |
 | colorchoice | 1.0.6 | MIT OR Apache-2.0 |
 | combine | 4.6.10 | MIT |
+| compression-codecs | 0.4.50 | MIT OR Apache-2.0 |
+| compression-core | 0.4.34 | MIT OR Apache-2.0 |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT |
 | const-oid | 0.9.6 | Apache-2.0 OR MIT |
@@ -190,6 +196,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | derive_arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | digest | 0.10.7 | MIT OR Apache-2.0 |
 | digest | 0.11.3 | MIT OR Apache-2.0 |
+| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 |
 | ecdsa | 0.16.9 | Apache-2.0 OR MIT |
@@ -205,6 +212,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | enum-as-inner | 0.6.1 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
 | errno | 0.3.15 | MIT OR Apache-2.0 |
+| event-listener | 2.5.3 | Apache-2.0 OR MIT |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT |
 | fallible-iterator | 0.3.0 | MIT OR Apache-2.0 |
@@ -218,7 +226,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 |
 | flagset | 0.4.7 | Apache-2.0 |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 |
-| fnv | 1.0.7 | Apache-2.0  OR  MIT |
+| fnv | 1.0.7 | Apache-2.0 OR MIT |
 | foldhash | 0.1.5 | Zlib |
 | foreign-types | 0.3.2 | MIT OR Apache-2.0 |
 | foreign-types-shared | 0.1.1 | MIT OR Apache-2.0 |
@@ -242,6 +250,15 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | ghash | 0.5.1 | Apache-2.0 OR MIT |
 | ghash | 0.6.0 | Apache-2.0 OR MIT |
 | gif | 0.14.2 | MIT OR Apache-2.0 |
+| glass_pumpkin | 2.0.0 | MIT OR Apache-2.0 |
+| grammers-client | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-crypto | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-mtproto | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-mtsender | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-session | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-tl-gen | 0.12.0 | MIT OR Apache-2.0 |
+| grammers-tl-parser | 2.0.0 | MIT OR Apache-2.0 |
+| grammers-tl-types | 0.12.0 | MIT OR Apache-2.0 |
 | group | 0.13.0 | MIT OR Apache-2.0 |
 | group | 0.14.0 | MIT OR Apache-2.0 |
 | h2 | 0.4.21 | MIT |
@@ -249,6 +266,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | hashbrown | 0.12.3 | MIT OR Apache-2.0 |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 |
+| hashify | 0.2.9 | Apache-2.0 OR MIT |
 | hashlink | 0.10.0 | MIT OR Apache-2.0 |
 | heck | 0.5.0 | MIT OR Apache-2.0 |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 |
@@ -282,6 +300,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | idna_adapter | 1.2.2 | Apache-2.0 OR MIT |
 | image | 0.25.10 | MIT OR Apache-2.0 |
 | image-webp | 0.2.5 | MIT OR Apache-2.0 |
+| imap-proto | 0.16.7 | MIT OR Apache-2.0 |
 | indexmap | 1.9.3 | Apache-2.0 OR MIT |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT |
 | inout | 0.1.4 | MIT OR Apache-2.0 |
@@ -309,11 +328,13 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | libsqlite3-sys | 0.35.0 | MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | litemap | 0.8.3 | Unicode-3.0 |
+| locate-locale | 0.2.0 | MIT OR Apache-2.0 |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
 | lru-slab | 0.1.3 | MIT OR Apache-2.0 OR Zlib |
 | lua-src | 551.1.1 | MIT |
 | luajit-src | 210.7.5+63c8f1a | MIT |
+| mail-parser | 0.11.9 | Apache-2.0 OR MIT |
 | matchers | 0.2.0 | MIT |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause |
 | maybe-dangling | 0.1.2 | Zlib OR MIT OR Apache-2.0 |
@@ -321,6 +342,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | md5 | 0.8.1 | Apache-2.0 OR MIT |
 | memchr | 2.8.4 | Unlicense OR MIT |
 | mime | 0.3.18 | MIT OR Apache-2.0 |
+| mime_guess | 2.0.5 | MIT |
 | minimal-lexical | 0.2.1 | MIT OR Apache-2.0 |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
@@ -330,15 +352,31 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | moka | 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 |
 | moxcms | 0.8.2 | BSD-3-Clause OR Apache-2.0 |
 | multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT |
+| nix | 0.31.4 | MIT |
 | nom | 7.1.3 | MIT |
 | nom | 8.0.0 | MIT |
 | nu-ansi-term | 0.50.3 | MIT |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 |
+| num-bigint | 0.5.1 | MIT OR Apache-2.0 |
 | num-bigint-dig | 0.8.6 | MIT OR Apache-2.0 |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 |
 | num-iter | 0.1.46 | MIT OR Apache-2.0 |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
+| objc2 | 0.6.5 | MIT |
+| objc2-cloud-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-data | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-image | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-location | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-text | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-encode | 4.1.0 | MIT |
+| objc2-foundation | 0.3.2 | MIT |
+| objc2-io-surface | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-ui-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | oid-registry | 0.7.1 | MIT OR Apache-2.0 |
 | oid-registry | 0.8.1 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
@@ -348,6 +386,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | openssl-macros | 0.1.2 | MIT OR Apache-2.0 |
 | openssl-src | 300.6.1+3.6.3 | MIT OR Apache-2.0 |
 | openssl-sys | 0.9.118 | MIT |
+| os_info | 3.15.0 | MIT |
 | p256 | 0.13.2 | Apache-2.0 OR MIT |
 | p256 | 0.14.0 | Apache-2.0 OR MIT |
 | p384 | 0.14.0 | Apache-2.0 OR MIT |
@@ -363,7 +402,10 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | phc | 0.6.1 | Apache-2.0 OR MIT |
+| pin-project | 1.2.0 | Apache-2.0 OR MIT |
+| pin-project-internal | 1.2.0 | Apache-2.0 OR MIT |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
+| pin-utils | 0.1.1 | MIT OR Apache-2.0 |
 | piper | 0.2.5 | MIT OR Apache-2.0 |
 | pkcs1 | 0.7.5 | Apache-2.0 OR MIT |
 | pkcs1 | 0.8.0 | Apache-2.0 OR MIT |
@@ -386,7 +428,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | pxfm | 0.2.2 | BSD-3-Clause OR Apache-2.0 |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 |
-| quick-xml | 0.38.4 | MIT |
+| quick-xml | 0.41.0 | MIT |
 | quinn | 0.11.12 | MIT OR Apache-2.0 |
 | quinn-proto | 0.11.19 | MIT OR Apache-2.0 |
 | quinn-udp | 0.5.16 | MIT OR Apache-2.0 |
@@ -409,6 +451,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | redox_syscall | 0.5.18 | MIT |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 |
 | ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 |
+| regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | reqwest | 0.12.28 | MIT OR Apache-2.0 |
@@ -438,6 +481,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | sctp-proto | 0.5.0 | MIT OR Apache-2.0 |
 | sec1 | 0.7.3 | Apache-2.0 OR MIT |
 | sec1 | 0.8.1 | Apache-2.0 OR MIT |
+| self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
 | semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
 | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 |
@@ -468,7 +512,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | spki | 0.7.3 | Apache-2.0 OR MIT |
 | spki | 0.8.1 | Apache-2.0 OR MIT |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
-| str0m | 0.11.1 (depoda değiştirilmiş kopya: `third_party/str0m`, RED ses biçimi; değişiklikler `MAGNUP:` ile işaretli) | MIT OR Apache-2.0 |
+| stop-token | 0.7.0 | MIT OR Apache-2.0 |
 | strsim | 0.11.1 | MIT |
 | subtle | 2.6.1 | BSD-3-Clause |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
@@ -511,6 +555,7 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | try-lock | 0.2.5 | MIT |
 | tungstenite | 0.29.0 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
+| unicase | 2.10.0 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | universal-hash | 0.5.1 | MIT OR Apache-2.0 |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 |
@@ -541,6 +586,9 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | weezl | 0.1.12 | MIT OR Apache-2.0 |
 | which | 8.0.7 | MIT |
 | widestring | 1.2.1 | MIT OR Apache-2.0 |
+| winapi | 0.3.9 | MIT OR Apache-2.0 |
+| winapi-i686-pc-windows-gnu | 0.4.0 | MIT OR Apache-2.0 |
+| winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT OR Apache-2.0 |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 |
@@ -590,6 +638,32 @@ Yakındakiler (3.1, karar 0051 §A) **yeni bir bağımlılık getirmedi**: zaten
 | zopfli | 0.8.4 | Apache-2.0 |
 | zune-core | 0.5.5 | MIT OR Apache-2.0 OR Zlib |
 | zune-jpeg | 0.5.17 | MIT OR Apache-2.0 OR Zlib |
+
+## Go paketleri (yalnız `magnup-wa-bridge`)
+
+WhatsApp yardımcısı ayrı bir programdır. `go.mod` sürümleri belirler. `libsignal` GPL-3.0 lisanslıdır;
+GPL-3.0 ile AGPL-3.0 birlikte dağıtılabilir (iki lisansın 13. maddesi).
+
+| Paket | Sürüm | Lisans |
+|---|---|---|
+| filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause |
+| github.com/beeper/argo-go | v1.1.2 | MIT |
+| github.com/coder/websocket | v1.8.16 | ISC |
+| github.com/dustin/go-humanize | v1.1.0 | MIT |
+| github.com/elliotchance/orderedmap/v3 | v3.1.0 | MIT |
+| github.com/google/uuid | v1.6.0 | BSD-3-Clause |
+| github.com/mattn/go-colorable | v0.1.14 | MIT |
+| github.com/mattn/go-isatty | v0.0.24 | MIT |
+| github.com/petermattis/goid | v0.0.0-20261216001037-62aa10022a66 | Apache-2.0 |
+| github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
+| github.com/rs/zerolog | v1.35.1 | MIT |
+| github.com/vektah/gqlparser/v2 | v2.5.27 | MIT |
+| go.mau.fi/libsignal | v0.2.3 | GPL-3.0 |
+| go.mau.fi/util | v0.12.0 | MPL-2.0 |
+| go.mau.fi/whatsmeow | v0.0.0-20261222190848-64f7de68a738 | MPL-2.0 |
+| golang.org/x/{crypto,exp,net,sync,sys,text} | `go.mod` | BSD-3-Clause |
+| google.golang.org/protobuf | v1.36.12 | BSD-3-Clause |
+| modernc.org/{sqlite,libc,mathutil,memory} | `go.mod` | BSD-3-Clause |
 
 ## Flutter paketleri
 

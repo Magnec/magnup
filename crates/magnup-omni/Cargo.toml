@@ -1,0 +1,36 @@
+[package]
+name = "magnup-omni"
+description = "Destek merkezinin dış kanallarını (Telegram, e-posta) çalıştıran servis; konuşmalar magnupd'de durur (karar 0062, docs/OMNI-IC-PROTOKOL.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# E-mail (K3d): IMAP to read, SMTP to send, MIME parsing.
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+webpki-roots = { workspace = true }
+futures-util = "0.3"
+mail-parser = "0.11"
+# Bridges (K7): Slack and Discord over WebSocket, Telegram as a person (MTProto).
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+grammers-client = { version = "0.12", default-features = false }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-mtsender = "0.12"
+grammers-tl-types = "0.12"
+url = "2"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "builder"] }
+
+[dev-dependencies]
+magnupd = { path = "../magnupd" }
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = "0.29"
+tempfile = "3"
+rusqlite = { version = "0.37", features = ["bundled"] }

@@ -342,6 +342,21 @@ fn build_export(app: &App, user: i64, path: &std::path::Path) -> Result<u64, Api
             .collect::<rusqlite::Result<_>>()?;
         dms.push((name, lines));
     }
+    // Chats of the person's accounts on other networks, as they are kept here.
+    let mut bridged = Vec::new();
+    let rooms: Vec<(i64, String, String, String)> = c
+        .prepare("SELECT r.id, a.network, a.name, r.name FROM br_rooms r JOIN br_accounts a ON a.id = r.account_id WHERE a.user_id = ?1 ORDER BY a.id, r.id")?
+        .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, network, account, room) in rooms {
+        let lines: Vec<Value> = c
+            .prepare_cached("SELECT ts, author, mine, body FROM br_messages WHERE room_id = ?1 AND deleted = 0 ORDER BY ts, id")?
+            .query_map([id], |r| Ok(json!({"ts": r.get::<_, i64>(0)?, "from": r.get::<_, String>(1)?, "mine": r.get::<_, bool>(2)?, "text": r.get::<_, String>(3)?})))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !lines.is_empty() {
+            bridged.push(json!({"network": network, "account": account, "room": room, "messages": lines}));
+        }
+    }
     let files: Vec<(String, String, String)> = c
         .prepare("SELECT id, name, path FROM attachments WHERE uploader = ?1")?
         .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -362,6 +377,9 @@ fn build_export(app: &App, user: i64, path: &std::path::Path) -> Result<u64, Api
     for (name, lines) in &dms {
         let safe: String = name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == '.' { ch } else { '_' }).collect();
         put(&mut z, &format!("ozel-mesajlar/{safe}.json"), serde_json::to_string_pretty(lines).unwrap_or_default().as_bytes())?;
+    }
+    if !bridged.is_empty() {
+        put(&mut z, "kopruler.json", serde_json::to_string_pretty(&bridged).unwrap_or_default().as_bytes())?;
     }
     for (id, name, rel) in &files {
         if let Ok(bytes) = std::fs::read(app.files_dir().join(rel)) {
@@ -422,7 +440,7 @@ pub fn delete_account(app: &App, user: i64, with_messages: bool) -> Result<(), A
             c.execute("DELETE FROM attachments WHERE uploader = ?1 AND message_id IS NULL", [user])?;
             // Ways back in go too: passkeys, encryption devices, phones, nearby certificates,
             // messages still waiting to be sent, and stored encryption history.
-            for t in ["sessions", "user_roles", "members", "reactions", "reads", "codes", "bans", "passkeys", "e2ee_devices", "push_devices", "nearby_certs", "scheduled", "e2ee_history"] {
+            for t in ["sessions", "user_roles", "members", "reactions", "reads", "codes", "bans", "passkeys", "e2ee_devices", "push_devices", "nearby_certs", "scheduled", "e2ee_history", "br_accounts", "br_bots", "sp_members"] {
                 c.execute(&format!("DELETE FROM {t} WHERE user_id = ?1"), [user])?;
             }
             // `silinmis-` names cannot be registered; one taken before that rule is stepped

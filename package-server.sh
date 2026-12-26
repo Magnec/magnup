@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Builds the server package:  ./package-server.sh  →  magnup_server-VERSION-linux-amd64.tar.gz
 #
-# The package holds magnupd, install.sh (= packaging/server/install.sh) and web/ (the web
-# client). The magnup.com website is a separate package: ./package-site.sh
+# The package holds magnupd, magnup-omni (the support centre's channels and the bridges,
+# karar 0062), magnup-wa-bridge (WhatsApp, needs Go 1.26+),
+# install.sh (= packaging/server/install.sh) and web/ (the web client). The magnup.com website is a separate package: ./package-site.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 VER="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
-cargo build --release -p magnupd
+# No folder of the machine that builds goes into the programs. OpenSSL writes its own build
+# folder into itself: build under a root-owned one for a release (CARGO_TARGET_DIR).
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/magnup"
+BUILD="${CARGO_TARGET_DIR:-$PWD/target}"
+cargo build --release ${CARGO_JOBS:+-j$CARGO_JOBS} -p magnupd -p magnup-omni
 OUT="magnup_server-$VER-linux-amd64"
 rm -rf "target/$OUT" && mkdir -p "target/$OUT"
-cp target/release/magnupd "target/$OUT/"
+cp "$BUILD/release/magnupd" "$BUILD/release/magnup-omni" "target/$OUT/"
+( cd wa-bridge && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "${GO_BIN:-go}" build -trimpath -ldflags "-s -w -X main.buildVersion=$VER" -o "../target/$OUT/magnup-wa-bridge" . )
 # Already stripped by the release profile (Cargo.toml); kept for builds with other profiles.
-strip "target/$OUT/magnupd" || true
+strip "target/$OUT/magnupd" "target/$OUT/magnup-omni" || true
 # Web client: every server serves it at its own address (decision 0039).
 # Flutter: FLUTTER_BIN, otherwise the one on PATH. /tmp/flutter-sdk is used only if it is
 # ours and nobody else can write to it (someone could put a fake flutter into a shared /tmp).

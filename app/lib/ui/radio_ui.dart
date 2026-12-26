@@ -184,17 +184,19 @@ Future<void> showStationsDialog(BuildContext context, AccountSession s) async {
               for (final (i, row) in rows.indexed)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    SizedBox(width: 150, child: TextField(controller: row.$2, decoration: InputDecoration(labelText: l10n.commonName, isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: row.$3,
-                        decoration: InputDecoration(labelText: l10n.radioStreamUrl, hintText: 'https://…/radio.mp3', isDense: true),
-                      ),
-                    ),
-                    IconButton(tooltip: l10n.commonRemove, icon: const Icon(Icons.delete_outline), onPressed: () => set(() => rows.removeAt(i))),
-                  ]),
+                  child: Builder(builder: (context) {
+                    final name = TextField(controller: row.$2, decoration: InputDecoration(labelText: l10n.commonName, isDense: true));
+                    final url = TextField(
+                      controller: row.$3,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(labelText: l10n.radioStreamUrl, hintText: 'https://…/radio.mp3', isDense: true),
+                    );
+                    final remove = IconButton(tooltip: l10n.commonRemove, icon: const Icon(Icons.delete_outline), onPressed: () => set(() => rows.removeAt(i)));
+                    // On a phone the address gets a line of its own: it is long.
+                    return MediaQuery.sizeOf(context).width < 520
+                        ? Column(children: [Row(children: [Expanded(child: name), remove]), const SizedBox(height: 8), url])
+                        : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 150, child: name), const SizedBox(width: 8), Expanded(child: url), remove]);
+                  }),
                 ),
               Align(
                 alignment: AlignmentDirectional.centerStart,

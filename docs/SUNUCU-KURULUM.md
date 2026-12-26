@@ -115,6 +115,48 @@ bağlantısı gösterir. Varsayılanı `https://github.com/Magnec/magnup`. `magn
 
 Caddy için örnek: `chat.ornek.com { reverse_proxy 127.0.0.1:8080 }`. Ses ve görüntü için 50000 (UDP ve TCP) ile TURN için 3478 (UDP ve TCP) portları yine doğrudan açık olmalı. Resmi sunucuda magnup.com sitesi bu şekilde çalışır (`site/`, karar 0036).
 
+### Destek merkezi (5.0)
+
+Omnichannel destek merkezi ([OMNICHANNEL.md](OMNICHANNEL.md), karar 0062) **varsayılan olarak
+kapalıdır**. Açmak için:
+
+```toml
+[support]
+enabled = true
+create = "admins"   # çalışma alanını kim açar: "admins" (Yönetici izni olanlar ve sahip) ya da "everyone"
+max_owned = 3       # create = "everyone" iken bir hesabın sahibi olabileceği en fazla alan
+```
+
+`create` için bu iki değerden başka bir şey yazılırsa `"admins"` sayılır.
+
+Dış kanalları (Telegram, e-posta, WhatsApp Business…) ve köprüleri ayrı servis `magnup-omni`
+çalıştırır. `install.sh` onu, WhatsApp yardımcısı `magnup-wa-bridge`'i ve ikisinin paylaştığı jetonu
+kendisi kurar: jeton bir kez üretilir, `/etc/magnup-omni/token` ile `magnupd.toml` dosyasına yazılır ve
+`[support]`, `[bridges]` bölümleri **kapalı** olarak eklenir. Size kalan `enabled = true` yazıp
+`systemctl restart magnupd magnup-omni` demektir. Dosyada önceden `[support]` bölümü varsa kurulum
+ona dokunmaz; o zaman aşağıdaki iki satırı elle ekleyin ve aynı jetonu `/etc/magnup-omni/token`
+dosyasına (sahip `root:magnup-omni`, izin `640`) koyun ([OMNI-IC-PROTOKOL.md](OMNI-IC-PROTOKOL.md)):
+
+```toml
+omni_listen = "127.0.0.1:8092"   # yalnız yerel; genel dinleyicide ve Caddy'de bu yollar yok
+omni_token = "…"                  # en az 32 karakter: openssl rand -base64 33
+```
+
+Kanal sırları (bot jetonu, posta parolaları) veri klasöründeki `support.key` ile şifreli saklanır.
+**Bu dosyayı yedekleyin ve kimseyle paylaşmayın:** kaybolursa sırlar açılamaz, kanalların
+bilgilerini yeniden girmek gerekir. Bot ve webhook hesapları
+çalışma alanlarına hiçbir zaman katılamaz.
+
+Yapay zekâ yardımcısı `[support]` içinde `ai = false` ile bütünüyle kapatılır; her çalışma alanı kendi
+servisini ve anahtarını girer. Yerel bir modele bağlanılacaksa adresi `ai_private_urls` listesine yazılır.
+
+### Başka ağlara köprüler (5.0)
+
+Kullanıcıların kendi Telegram, Matrix, Slack hesaplarını bağlaması ve kanalların Discord ya da Slack ile
+eşlenmesi. Varsayılan kapalı; `[bridges] networks` ile açılır, `omni_listen` ve `omni_token` ister
+([KOPRULER.md](KOPRULER.md)). Bağlı WhatsApp hesaplarının anahtarları `/var/lib/magnup-omni` klasöründe
+kalır; yalnız bu servis okur.
+
 ### TURN'ün TLS hâli (4.2)
 
 Bazı ağlar (şirket, otel, bazı mobil operatörler) yalnız 443'teki HTTPS'e izin verir; orada

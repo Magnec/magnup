@@ -171,7 +171,14 @@ Otomatik tarama yerleşimi denetler; şunlar cihazda denenmeli:
   özel sohbet, sunucu penceresi, bağlantı koptu şeridi, arama açık, forum, telsiz, IRC, sunucu
   yok, telefonda açık çekmece, sunucu sayfaları: ana sayfa, gelen kutusu, etkinlikler, oyunlar,
   radyo, duyurular, kurallar; karşılama, ayarların 8 bölümü, görünüm, tema düzenleyici, profil,
-  sunucu keşfet).
+  sunucu keşfet) ve destek merkezi: konuşma listesi, konuşma, yönetim menüsü ve sekiz bölümü
+  (üyeler, ekipler, kanallar, hazır yanıtlar, kurallar, mesai ve SLA, anket, raporlar). Örnek
+  verisi `app/test/support_fixture.dart`.
+- `app/test/ui_sweep_games_test.dart`: aramalar (gelen, görüntülü, yanıtlanıyor, giden), görüşme,
+  ses odası, sahne; 12 oyunun masası (bekleme, başlangıç, ortası, el sonu, bitti), oyun sonu
+  perdesi ve masa sohbeti. Masalar gerçek sunucunun ürettiği durumlardır
+  (`app/test/fixtures/game_tables.json`). Bir oyunun görünümü (`view`) değişince yeniden üretilir:
+  `cargo test -p magnupd --lib games_for_the_app -- --ignored`.
 - `app/test/ui_sweep_dialogs_test.dart`: 47 pencere ve menü (sunucu ekleme/düzenleme, Neler yeni,
   kaydedilenler, medya, kanal listesi ve ayarları, kanal aç, etkinlik, anket, zamanlanmış ve sonra
   gönder, forum, şikâyet, kurallar, yok sayılanlar, hesap, 2FA kodu, hızlı geçiş, whois, Magnup
@@ -211,6 +218,17 @@ SWEEP_REPORT=/tmp/rapor.txt SWEEP_DUMP=/tmp/ayrinti.txt flutter test test/ui_swe
 `SWEEP_REPORT` her sorunu bir satıra (ekran · boyut · yazı boyutu · dil: sorun [dosya:satır]),
 `SWEEP_DUMP` Flutter'ın hata metnini bütünüyle yazar.
 
+Ekranlara gözle bakmak için (denetim yapmaz, her durumun resmini çeker: masaüstü koyu ve açık
+tema, telefon; Türkçe):
+```
+SWEEP_SHOTS=/tmp/ekranlar flutter test test/ui_sweep_test.dart
+SWEEP_SHOTS=/tmp/pencereler flutter test test/ui_sweep_dialogs_test.dart
+SWEEP_SHOTS=/tmp/oyunlar flutter test test/ui_sweep_games_test.dart    # yan çevrilmiş telefon da
+```
+Tarama taşmayı ve ulaşılamayan düğmeyi bulur, çirkin olanı bulamaz: arayüze dokunan her işte
+değişen ekranların resmine de bakılır. Testte yüklenmeyen yazı tipleri (Inter, JetBrains Mono,
+emoji) resimde dolu kutu görünür; gerçek hata değildir.
+
 ### 4.5 Yeni ekran eklerken
 Yeni bir ekran ya da pencere `ui_sweep_test.dart` / `ui_sweep_dialogs_test.dart` listesine bir
 satırla eklenir (`SweepCase` ya da `d(...)`); ana düğmeleri `actions` ile verilir. Yeni ekranı
@@ -223,3 +241,34 @@ yazarken:
 - sabit genişlikli snack bar için `snackWidth(context, …)`;
 - istek gönderen ve açık kalan pencere düğmesi için `AsyncFilledButton`;
 - yalnız simgeli her düğmeye `tooltip`.
+
+## 5. Ekranların elden geçirilmesi (2026-12-25, 5.0)
+Bütün ekranların ve pencerelerin resimlerine tek tek bakıldı. Düzeltilenler:
+- **Renkler:** Flutter'ın turuncudan kendi türettiği kahverengi tonlar (seçili satır, onay kutusu,
+  çip, alt pencere) temanın kendi renkleriyle değişti; açık ve koyu temada aynı düzen.
+- **Destek merkezi** yeniden tasarlandı: bkz. `docs/OMNICHANNEL.md` §17 "Ekranların yeniden tasarımı".
+- **Telefon:** şifreli kanalın başlığı üç satıra bölünmüyor; ayarlarda seçili bölümün düğmesi
+  görünür alana kayıyor; radyo istasyonunun adresi kendi satırında.
+- **Pencereler:** sunucu ekleme seçenekleri alt alta, tam genişlikte; toplu silmede "100 mesaj"
+  boşluklu; ankette süre gerçek bir form alanı; iki adımlı giriş kodunda ve hazır metinlerin
+  köşelerinde boşluk/taşma; bildirimlerde "Tümü okundu" ve profilde "Oyuna çağır" sağda.
+- **Ayarlar:** kısayollar ve şifreleme kartı tam genişlikte; yazı tipi kartında ad kesilmiyor.
+
+### 5.1 Görüşmeler ve oyun masaları
+Tarama ilk kez bunlarda çalıştırıldı ve 1472 sorun buldu (çoğu aynı birkaç nedenden). Düzeltilenler:
+- **Yan çevrilmiş telefonda görüşme** bütün ekranı kaplar (`VoiceRoomPanel.fillsScreen`); eskiden
+  uygulamanın çubuklarından ince bir şerit kalıyordu. "Sohbeti göster" ile yalnız düğmeler kalır.
+  Alttaki sayfa kurulu kalır, yazılmakta olan metin kaybolmaz.
+- **Ses odası:** telefonda "Ayrıl" düğmesi kenardan taşıyordu; çok kişilik odada kişiler panelin
+  içinde kayar; uzun adlar kısalır; klavye açıkken yalnız düğmeler. Düğmeler 48 px.
+- **Oyun sonu perdesi** yan çevrilmiş telefonda taşıyor, "Rövanş" ve "Masadan çık" görünmüyordu:
+  sonuç solda, düğmeler sağda. Dik telefonda düğmeler hep görünür, puanlar kayar.
+- **El sonu puanları** (pişti, batak, King): "Devam" her boyutta görünür; King'deki boş "El" sütunu
+  kalktı. Piştide toplanan kartlar destenin ve elin altında kalmaz.
+- **Masa:** üst ve alt çubuktaki düğmeler sağ uçta; alçak ekranda bekleme odası resimsiz ve
+  "Oyunu başlat" görünür; zar, taş kağıt makas, bilgi yarışması, okey ve 101 küçük ve yan ekranda
+  sığar. Klavye masayı sıkıştırmaz.
+- **Karar:** masadaki yazılar en çok 1,3 kat büyür (dik telefonda 1,2; yan telefonda 1,1), çünkü
+  tahta yerini kaybediyor. Masa sohbeti, kurallar ve pencereler tam büyür.
+- **Türkçe büyük harf:** başlıklarda "i" artık "İ" olur ("BİLİM", eskiden "BILIM"): `upperCase()`
+  (`l10n.dart`). Kodda kalmış Türkçe sözler ("izleyici", "oynuyor…", "ceza") çevirilere taşındı.

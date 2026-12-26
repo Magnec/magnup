@@ -450,7 +450,8 @@ Future<String?> askTotpCode(BuildContext context, {bool passkey = false}) async 
       content: SizedBox(
         width: 360,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(l10n.tfaLoginHelp),
+          Text(l10n.tfaLoginHelp, style: const TextStyle(height: 1.4)),
+          const SizedBox(height: 16),
           TextField(controller: c, autofocus: true, onSubmitted: (v) => Navigator.pop(ctx, v), decoration: const InputDecoration(hintText: '123456')),
         ]),
       ),

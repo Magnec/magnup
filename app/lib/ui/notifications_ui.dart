@@ -239,7 +239,7 @@ class NotificationPanel extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 4),
               child: Row(children: [
                 Expanded(child: Text(l10n.obStepNotifications, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-                Flexible(child: TextButton(onPressed: app.markAllNotificationsRead, child: Text(l10n.notifAllRead, maxLines: 1, overflow: TextOverflow.ellipsis))),
+                Expanded(child: Align(alignment: AlignmentDirectional.centerEnd, child: TextButton(onPressed: app.markAllNotificationsRead, child: Text(l10n.notifAllRead, maxLines: 1, overflow: TextOverflow.ellipsis)))),
                 IconButton(
                   tooltip: l10n.commonClear,
                   onPressed: app.clearNotifications,

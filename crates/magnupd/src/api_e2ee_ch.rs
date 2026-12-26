@@ -183,6 +183,7 @@ pub(crate) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                     "UPDATE channels SET e2ee_id = ?2, e2ee_epoch = 1, e2ee_since = ?3, e2ee_by = ?4 WHERE id = ?1",
                     rusqlite::params![row.id, new_id(), now_ms(), me.username],
                 )?;
+                super::bridges::unlink_channel(app, &c, row.id)?;
                 crate::audit::log(&c, me.id, "channel.e2ee", Some(&row.name), json!({}))?;
                 (db::channel_by_id(&c, row.id)?.expect("exists"), n)
             };

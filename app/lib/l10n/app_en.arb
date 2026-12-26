@@ -3213,6 +3213,8 @@
     }
   },
   "o101ColHand": "Hand",
+  "o101PenaltyRow": "{handNo} (penalty)",
+  "@o101PenaltyRow": {"placeholders": {"handNo": {"type": "Object?"}}},
   "o101IndicatorRow": "{handNo} (indicator)",
   "@o101IndicatorRow": {
     "placeholders": {
@@ -4860,6 +4862,8 @@
   "gResign": "Resign",
   "gCloseTableQ": "Close the table?",
   "gCloseTableBody": "Everyone at the table leaves; if a game is in progress, its result isn't recorded.",
+  "gWatchers": "{n, plural, =1{1 spectator} other{{n} spectators}}",
+  "@gWatchers": {"placeholders": {"n": {"type": "int"}}},
   "gWhoToKick": "Who should leave?",
   "gUnknownGame": "Unknown game",
   "gPrivateTable": "Private table",
@@ -7489,5 +7493,1139 @@
   "setWebNotifDenied": "Notifications are blocked for this site. Click the icon next to the address (lock or settings), open Site settings → Notifications, choose Allow, then reload the page.",
   "setWebNotifUnsupported": "This browser can't show notifications on this page (it needs a secure https address).",
   "setWebPush": "Also when no tab is open",
-  "setWebPushSub": "Calls and messages reach this browser while it is running, even with Magnup closed (servers from 4.2.3). Contents are encrypted for this browser only."
+  "setWebPushSub": "Calls and messages reach this browser while it is running, even with Magnup closed (servers from 4.2.3). Contents are encrypted for this browser only.",
+  "pageSupport": "Support",
+  "supportAccept": "Accept",
+  "supportAddCanned": "New canned reply",
+  "supportAddLabel": "Add a label",
+  "supportAssign": "Assign to…",
+  "supportAssignMe": "Assign to me",
+  "supportAssignNobody": "Remove assignment",
+  "supportCanned": "Canned replies",
+  "supportCannedShort": "Shortcut",
+  "supportCannedText": "Text",
+  "supportCreateWs": "Open a workspace",
+  "supportDecline": "Decline",
+  "supportDeliveryFailed": "Could not be delivered",
+  "supportDeliveryQueued": "Waiting to be sent",
+  "supportDeliverySent": "Sent",
+  "supportEmail": "E-mail",
+  "supportEmptyText": "New messages from customers show up here.",
+  "supportEmptyTitle": "No conversations here",
+  "supportFilterAll": "All",
+  "supportFilterMine": "Mine",
+  "supportFilterUnassigned": "Unassigned",
+  "supportInvite": "Invite",
+  "supportInviteLine": "{by} invited you to {name} as {role}",
+  "@supportInviteLine": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "role": {
+        "type": "String"
+      },
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "supportInviteUser": "Username",
+  "supportInvitedBody": "{by} invited you to a support workspace",
+  "@supportInvitedBody": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "supportInvitedTitle": "Invitation: {name}",
+  "@supportInvitedTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportLabels": "Labels",
+  "supportLoadMore": "Load more",
+  "supportManage": "Manage the workspace",
+  "supportMarkPending": "Mark as pending",
+  "supportMembers": "Members",
+  "supportMore": "More actions",
+  "supportNoWsAdmin": "What your customers write on WhatsApp, Telegram, e-mail and your website, in one place. Open a workspace to start.",
+  "supportFirstChannel": "Add your first channel",
+  "supportFirstChannelText": "Your website, WhatsApp, Telegram or e-mail: customers write there, you answer here.",
+  "supportRenameChannel": "Rename",
+  "supportEditWidget": "Edit the chat widget",
+  "supportWidgetCode": "Code for your site",
+  "supportWidgetCodeHelp": "Paste this line into your site's HTML, right before </body>. The widget opens only on the sites you allowed.",
+  "supportWidgetColor": "Colour",
+  "supportWidgetLeft": "Bottom left",
+  "supportWidgetRight": "Bottom right",
+  "supportWidgetBranding": "Show “by Magnup”",
+  "supportFresh": "{n, plural, one{{n} new conversation is waiting for someone to take it} other{{n} new conversations are waiting for someone to take them}}",
+  "@supportFresh": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportCustomer": "Customer",
+  "supportTake": "Take it",
+  "supportEmptyMine": "Conversations you take show up here.",
+  "supportApi": "API and webhooks",
+  "supportApiHint": "Connect your own systems",
+  "supportGroupDev": "Developers",
+  "supportHooks": "Webhooks",
+  "supportHooksHelp": "When something happens in Support, a signed notice goes to your address. Private notes are never sent.",
+  "supportHooksEmpty": "No webhooks yet.",
+  "supportAddHook": "Add a webhook",
+  "supportEditHook": "Edit the webhook",
+  "supportHookHelp": "The address starts with https:// and is reachable from the internet.",
+  "supportHookUrl": "Address",
+  "supportHookWhat": "What should it be told about?",
+  "supportHookNever": "Nothing sent yet",
+  "supportHookTest": "Send a test",
+  "supportHookTested": "Test sent. Its result shows in Deliveries.",
+  "supportHookLog": "Deliveries",
+  "supportHookLogEmpty": "No deliveries yet.",
+  "supportHookAgain": "Send again",
+  "supportHookNewSecret": "New signing secret",
+  "supportHookNewSecretBody": "The old secret stops working at once. Until you enter the new one in your system, signatures will not match.",
+  "supportHookSecret": "Signing secret",
+  "supportHookSecretHelp": "You check with this secret that notices really come from here. It is shown only now: copy it and keep it safe.",
+  "supportDeleteHook": "Delete the webhook",
+  "supportDeleteHookBody": "This address gets no more notices; waiting deliveries are deleted too.",
+  "supportWebhook": "Webhook",
+  "supportKeys": "API keys",
+  "supportKeysHelp": "With a key your systems read, answer and organise conversations. A key acts with the rights of the person who made it.",
+  "supportKeysEmpty": "No API keys yet.",
+  "supportAddKey": "Create an API key",
+  "supportKeyMake": "Create",
+  "supportKeyHelp": "Give each system its own key; revoking one leaves the others working.",
+  "supportKeyName": "Where will it be used?",
+  "supportKeyRead": "Read only",
+  "supportKeyReadHelp": "Reads conversations and customers",
+  "supportKeyWrite": "Read and write",
+  "supportKeyWriteHelp": "Answers, assigns, labels, changes the status",
+  "supportKeyLife": "Valid for",
+  "supportKeyForever": "No end date",
+  "supportKeyUnused": "never used",
+  "supportKeyExpired": "expired",
+  "supportKeyMade": "Your API key",
+  "supportKeyMadeHelp": "It is shown only now: copy it and keep it safe. Share it with nobody.",
+  "supportDeleteKey": "Revoke the key",
+  "supportCopiedNow": "Copied",
+  "supportApiAddress": "API address",
+  "supportApiChannel": "API (your own system)",
+  "supportApiChannelHelp": "For your own app or a channel not listed here. You send customers' messages through the API and get the replies by webhook.",
+  "supportEmailTo": "To",
+  "supportEmailText": "Note (optional)",
+  "supportEmailTextHelp": "The mail holds this note, the customer's name and the channel, not the customer's message.",
+  "supportHookEvent": "{e, select, conversation_created{New conversation} message_created{Message (in and out)} conversation_assigned{Assignment changed} conversation_status{Status changed} csat_answered{Customer rated} sla_missed{SLA missed} bot_handoff{Bot handed over} ping{Test} rule{Rule} other{{e}}}",
+  "supportHookOk": "Last delivery succeeded: {when}",
+  "supportHookFailed": "Last delivery failed ({why}): {when}",
+  "supportHookOffBy": "{why, select, gone{Turned off: the address said it is gone (410)} other{Turned off: it could not be reached for three days}}",
+  "supportHookStatus": "answered HTTP {status}",
+  "supportHookWhy": "{why, select, timeout{no answer} connect{could not connect} address{address not allowed or not found} secret{the signing secret could not be read} other{could not be sent}}",
+  "supportHookWaiting": "{n} waiting",
+  "supportHookNext": "next try: {when}",
+  "supportKeyDays": "{n} days",
+  "supportKeyUsed": "last used: {when}",
+  "supportKeyUntil": "until {when}",
+  "supportDeleteKeyBody": "Systems that use the key “{name}” lose access at once. This cannot be undone.",
+  "supportApiChannelState": "Connects over the API · Channel id: {id}",
+  "@supportHookEvent": {
+    "placeholders": {
+      "e": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHookOk": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHookFailed": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHookOffBy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHookStatus": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "@supportHookWhy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHookWaiting": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@supportHookNext": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportKeyDays": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@supportKeyUsed": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportKeyUntil": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportDeleteKeyBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportApiChannelState": {
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
+    }
+  },
+  "supportGroupAi": "Assistant",
+  "supportAi": "Assistant and bot",
+  "supportAiHint": "Suggested replies, summaries, translation and automatic answers",
+  "supportArticles": "Articles",
+  "supportArticlesHint": "What the assistant and the bot answer from",
+  "supportArticlesHelp": "Write topics like shipping, returns and payment once. The assistant and the bot answer only from what is here.",
+  "supportArticlesEmpty": "No articles yet. Start with the question you get most.",
+  "supportAddArticle": "Add an article",
+  "supportEditArticle": "Edit the article",
+  "supportDeleteArticle": "Delete the article",
+  "supportArticleHelp": "Write as you would tell a customer, short and clear. Keep out what customers must not know: the bot may say it.",
+  "supportArticleTitle": "Title",
+  "supportArticleText": "Text",
+  "supportAiNotAllowed": "The owner of this server has turned the assistant off.",
+  "supportAiOn": "Turn the assistant on",
+  "supportAiOnHelp": "Offers agents suggestions, summaries, corrections and translation in the reply box. Sending what it writes is up to the agent.",
+  "supportAiService": "Service",
+  "supportAiServiceHelp": "Enter a key from your own account there. That service charges you, and the conversation's text goes to it. Mention this in your privacy notice.",
+  "supportAiProvider": "Provider",
+  "supportAiOther": "Another (OpenAI-compatible address)",
+  "supportAiAddress": "Address",
+  "supportAiAddressHelp": "Starts with https:// and usually ends in /v1. A model on this server needs its owner to allow the address.",
+  "supportAiKey": "Key",
+  "supportAiKeyStored": "A key is stored (type to change it)",
+  "supportAiModel": "Model",
+  "supportAiListModels": "List the models",
+  "supportAiFindModel": "Find a model",
+  "supportAiNoModels": "No models found. You can type its name.",
+  "supportAiNeedsModel": "Choose a model",
+  "supportAiMask": "Hide personal data",
+  "supportAiMaskHelp": "E-mail addresses and long numbers (phone, card, IBAN, ID) are removed from messages before they go to the service. What is on the customer's card and private notes are never sent.",
+  "supportAiLimit": "Most requests in 30 days",
+  "supportAiLimitBad": "The limit must be a number",
+  "supportBot": "Answer customers automatically",
+  "supportBotHelp": "The bot answers new messages from your articles. If it is not sure, the customer asks for a person, or something has to be done, it hands over to you. It tells customers that the answer is automatic.",
+  "supportBotWhere": "On which channels?",
+  "supportBotNoInbox": "Add a channel first.",
+  "supportBotNeedsInbox": "Choose at least one channel for the bot",
+  "supportBotHandoff": "What to tell customers when handing over",
+  "supportBotHandoffHelp": "Empty: “I have passed this on to a colleague. We will answer as soon as we can.” Out of hours your out-of-hours message goes instead.",
+  "supportBotNoArticles": "There are no articles yet: the bot will hand every conversation to you. Add some under Articles.",
+  "supportBotTry": "Try the bot",
+  "supportBotTryHelp": "Write a customer's question. Nobody is written to.",
+  "supportBotQuestion": "Question",
+  "supportBotAsk": "Ask",
+  "supportBotSaid": "The bot would answer",
+  "supportBotWouldHand": "The bot would hand over to a person",
+  "supportBotOn": "Bot is answering",
+  "supportBotReply": "Bot",
+  "supportHandoffBody": "The bot handed the conversation over",
+  "supportSysBotDone": "The customer was quiet for a day; the conversation the bot answered is closed",
+  "supportAiAsk": "Assistant",
+  "supportAiBusy": "The assistant is writing…",
+  "supportAiSuggest": "Suggest a reply",
+  "supportAiSummary": "Summarise the conversation",
+  "supportAiSummaryTitle": "Summary",
+  "supportAiMayErr": "Written by a machine; it can be wrong.",
+  "supportAiFix": "Fix spelling",
+  "supportAiPolite": "Make it warmer",
+  "supportAiShort": "Make it shorter",
+  "supportAiTranslate": "Translate for the customer",
+  "supportAiReplaced": "The text was changed",
+  "supportTranslate": "Translate",
+  "supportTranslateHide": "Hide the translation",
+  "supportSortHelp": "The assistant puts the conversation into one of these: it adds the label and, if you chose a team, sends it there. If none fits, nothing changes.",
+  "supportSortAbout": "When is it this one? (optional)",
+  "supportSortTeam": "Team",
+  "supportSortNoTeam": "Leave the team",
+  "supportSortAdd": "Add a category",
+  "supportKpiBot": "Bot alone",
+  "supportAiUsed": "{n} requests in this period. At the limit the assistant stops and the bot hands conversations to you.",
+  "supportAiLastError": "The last request failed: {why}",
+  "supportAiWhy": "{why, select, key{the key is not valid} model{no such model} quota{your quota or balance there is used up} timeout{no answer} connect{could not connect} address{address not found or not allowed} secret{the stored key cannot be read, enter it again} answer{its answer could not be read} other{service error}}",
+  "supportHandoffWhy": "{why, select, asked{The customer asked for a person.} no_article{The articles do not cover this.} unsure{It was not sure from the articles, or something has to be done.} no_source{Its answer was not based on the articles and was not sent.} long{The conversation got long.} limit{The monthly limit is reached.} other{The assistant's service did not answer.}}",
+  "supportSysHandoff": "The bot handed over. {why, select, asked{The customer asked for a person.} no_article{The articles do not cover this.} unsure{It was not sure from the articles, or something has to be done.} no_source{Its answer was not based on the articles and was not sent.} long{The conversation got long.} limit{The monthly limit is reached.} other{The assistant's service did not answer.}}",
+  "supportBotFrom": "From: {titles}",
+  "supportDeleteArticleBody": "“{title}” is deleted; the assistant and the bot can no longer use it.",
+  "supportSortLabel": "Label {n}",
+  "supportKpiBotHint": "{alone} of {all} conversations needed no agent",
+  "@supportAiUsed": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@supportAiLastError": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportAiWhy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportHandoffWhy": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportSysHandoff": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportBotFrom": {
+    "placeholders": {
+      "titles": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportDeleteArticleBody": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "@supportSortLabel": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@supportKpiBotHint": {
+    "placeholders": {
+      "alone": {
+        "type": "int"
+      },
+      "all": {
+        "type": "int"
+      }
+    }
+  },
+  "supportNoWsText": "You are not in a support workspace yet. Ask an admin to invite you.",
+  "supportNoWsTitle": "Support centre",
+  "pageBridges": "Bridges",
+  "bridgeWhy": "{why, select, bad_homeserver{The server address cannot be used. Enter one that opens with https and is reachable from the internet.} no_password_login{This server does not support signing in with a password.} not_understood{The server’s answer could not be understood. Check the address.} timeout{The code was not entered in time.} qr_timeout{The code was not scanned in time.} no_account{There is no Telegram account with this number.} expired{Signing in was cut short. Remove the account and connect it again.} bad_token{The bot’s token is not valid.} intent{Turn on “Message Content Intent” for the bot on Discord’s developer page.} webhooks{The bot does not have the “Manage Webhooks” permission in that channel.} passkey{WhatsApp asks for a passkey for this account, which cannot be given here.} removed{This device was removed on the phone.} outdated{WhatsApp wants a newer version. The server’s administrator should update Magnup.} helper{The WhatsApp helper is not running on this server. Tell its administrator.} other{Could not connect.}}",
+  "@bridgeWhy": {"placeholders": {"why": {"type": "String"}}},
+  "bridgeState": "{state, select, on{Connected} connecting{Connecting…} login{Waiting for you} error{Could not connect} signed_out{Signed out} other{Unknown}}",
+  "@bridgeState": {"placeholders": {"state": {"type": "String"}}},
+  "bridgeEmptyTitle": "Your chats from other networks, here",
+  "bridgeEmptyText": "Connect your {networks} account and read and answer its chats from Magnup. Only you see them.",
+  "@bridgeEmptyText": {"placeholders": {"networks": {"type": "String"}}},
+  "bridgeEmptyLinksText": "Pair a channel you manage with one on another network.",
+  "bridgeConnect": "Connect an account",
+  "bridgeLinks": "Linked channels",
+  "bridgeNotEncrypted": "Bridged chats are not end-to-end encrypted: this server and the other network can read them.",
+  "bridgeAccounts": "My accounts",
+  "bridgeAccountsHint": "Your own accounts. The server’s administrators cannot see their chats in the app.",
+  "bridgeAllAccounts": "All accounts",
+  "bridgeManage": "Accounts and links",
+  "bridgeFind": "Find a chat",
+  "bridgeNoRooms": "No chats yet",
+  "bridgeNoRoomsText": "Chats appear here once the account is connected.",
+  "bridgeNotFound": "Not found",
+  "bridgeNotFoundText": "There is no chat with this name.",
+  "bridgeLocked": "Encrypted chat",
+  "bridgeLockedText": "This chat is end-to-end encrypted on its network. It is not bridged, so that its keys are not kept on the server.",
+  "bridgeLockedLine": "Encrypted on {network}; it cannot be read or written here.",
+  "@bridgeLockedLine": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeOpenLine": "Through {network} · not end-to-end encrypted",
+  "@bridgeOpenLine": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeNothingYet": "No messages yet",
+  "bridgeNothingYetText": "What is said appears here.",
+  "bridgeYou": "You",
+  "bridgeMute": "Mute notifications",
+  "bridgeUnmute": "Unmute notifications",
+  "bridgeOffline": "The {network} account is not connected; you cannot write now.",
+  "@bridgeOffline": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeFix": "Fix",
+  "bridgeWrite": "Message to {name}",
+  "@bridgeWrite": {"placeholders": {"name": {"type": "String"}}},
+  "bridgeNetworkHint": "{network, select, telegram{With your phone number and the code Telegram sends you} whatsapp{By scanning a QR code with your phone} matrix{With your Matrix user name and password} slack{With an app of your own in your workspace} other{}}",
+  "@bridgeNetworkHint": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeConnectHelp": "{network, select, telegram{Telegram will send you a code, to be entered in the next step. If two-step verification is on, your password is asked for too. People and groups come in; broadcast channels and secret chats do not.} whatsapp{A QR code will be shown, to be scanned with WhatsApp on your phone.} matrix{Enter the address of your Matrix server and your account. The password is not kept.} slack{Make an app of your own in Slack: on the page the button below opens, choose “From a manifest” and paste what you copied. Install the app to your workspace, then enter the user token from its OAuth page and the app-level token (connections:write) you create under Basic Information.} other{}}",
+  "@bridgeConnectHelp": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeContinue": "Continue",
+  "bridgePhone": "Phone number",
+  "bridgeRisk": "WhatsApp does not permit connections like this. Your number can be banned, for a while or for good. Do not connect a number your work depends on.",
+  "bridgeRiskAccept": "I understand the risk and want to connect anyway",
+  "bridgeHomeserver": "Server",
+  "bridgeUser": "User name",
+  "bridgePassword": "Password",
+  "bridgeUserToken": "User token",
+  "bridgeAppToken": "App-level token",
+  "bridgeBotToken": "Bot token",
+  "bridgeSlackApps": "Slack apps",
+  "bridgeDiscordApps": "Discord developer page",
+  "bridgeCopyManifest": "Copy the app manifest",
+  "bridgeLeave": "Disconnect",
+  "bridgeLeaveBody": "The {network} session is closed and its chats and messages here are deleted. What is on the network stays.",
+  "@bridgeLeaveBody": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeGone": "This account was removed.",
+  "bridgeQrHelp": "Open WhatsApp on your phone: Settings › Linked devices › Link a device. Then scan this code. It renews by itself.",
+  "bridgeQrLabel": "WhatsApp linking code",
+  "bridgeCodeHelp": "Telegram sent you a login code. It usually arrives in the “Telegram” chat of your Telegram app.",
+  "bridgePasswordHelp": "Two-step verification is on for your account. Enter your Telegram password.",
+  "bridgeCode": "Code",
+  "bridgeWrongCode": "That code is not right. Try again.",
+  "bridgeWrongPassword": "That password is not right. Try again.",
+  "bridgeHint": "Hint: {hint}",
+  "@bridgeHint": {"placeholders": {"hint": {"type": "String"}}},
+  "bridgeNotKept": "What you enter is used to sign in and is not kept.",
+  "bridgeOnText": "Your chats appear in the list in a moment.",
+  "bridgeAgainText": "To use it again, disconnect it and connect the account anew.",
+  "bridgeLinksHint": "Pairs a channel you manage with a Discord or Slack channel; what is said on one side appears on the other.",
+  "bridgeAddBot": "Add a bot",
+  "bridgeLinksEmpty": "Add a bot of your own, then pair channels.",
+  "bridgeInviteBot": "Invite the bot to a server",
+  "bridgeRemoveBot": "Remove the bot",
+  "bridgeRemoveBotBody": "All channels paired through this bot are unlinked. Messages already written stay.",
+  "bridgeUnlink": "Unlink",
+  "bridgeUnlinkBody": "{channel} is no longer mirrored. Messages already written stay.",
+  "@bridgeUnlinkBody": {"placeholders": {"channel": {"type": "String"}}},
+  "bridgeBotNowhere": "{network, select, discord{The bot is not in a server yet. Invite it from the menu.} slack{The bot is not in a channel yet. Bring it in with /invite in Slack.} other{}}",
+  "@bridgeBotNowhere": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeLinkChannel": "Pair a channel",
+  "bridgeLinkGo": "Pair",
+  "bridgeLinkHelp": "What everyone in the channel writes appears on {network} under their name. It is good to let members know. Thread replies are not mirrored.",
+  "@bridgeLinkHelp": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeHere": "Channel here",
+  "bridgeThere": "{network} channel",
+  "@bridgeThere": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeNoChannels": "You manage no unencrypted text channel.",
+  "bridgeBotHelp": "{network, select, discord{Create an application on Discord’s developer page. Under Bot, turn on “Message Content Intent” and copy the token. Once added, you will invite the bot to your server.} slack{Create an app in Slack with “From a manifest” and install it to the workspace. Enter the bot token and the app-level token (connections:write), then bring the bot into the channel with /invite.} other{}}",
+  "@bridgeBotHelp": {"placeholders": {"network": {"type": "String"}}},
+  "bridgeLinkedBy": "Linked by @{user}",
+  "@bridgeLinkedBy": {"placeholders": {"user": {"type": "String"}}},
+  "supportAskBody": "Is waiting on the site to talk.",
+  "supportAskVoice": "{name} wants to talk",
+  "@supportAskVoice": {"placeholders": {"name": {"type": "String"}}},
+  "supportAskVideo": "{name} wants a video call",
+  "@supportAskVideo": {"placeholders": {"name": {"type": "String"}}},
+  "supportCallVoice": "Call the visitor",
+  "supportCallVideo": "Video call the visitor",
+  "supportWidgetCalls": "Voice and video calls",
+  "supportWidgetCallsHint": "Agents can call a visitor on the site, and visitors can ask for a call. They need no account.",
+  "supportSysAsked": "The visitor asked for a call",
+  "supportSysAskedNobody": "The visitor asked for a call; nobody was here to take it",
+  "supportSysCall": "Call with {by} · {time}",
+  "@supportSysCall": {"placeholders": {"by": {"type": "String"}, "time": {"type": "String"}}},
+  "supportSysCallMissed": "{why, select, declined{{by} called; the visitor declined} cancelled{{by} called and gave up} other{{by} called; the visitor did not answer}}",
+  "@supportSysCallMissed": {"placeholders": {"by": {"type": "String"}, "why": {"type": "String"}}},
+  "supportNotEncrypted": "Conversations with customers are not end-to-end encrypted.",
+  "supportNote": "Private note",
+  "supportNoteHint": "Only your team sees notes",
+  "supportOlder": "Earlier messages",
+  "supportPriority": "Priority",
+  "supportPriorityName": "{priority, select, none{No priority} low{Low} medium{Medium} high{High} urgent{Urgent} other{{priority}}}",
+  "@supportPriorityName": {
+    "placeholders": {
+      "priority": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRefresh": "Refresh",
+  "supportReopen": "Reopen",
+  "supportReply": "Reply",
+  "supportReplyHint": "Write to the customer… (/ for canned replies)",
+  "supportResolve": "Resolve",
+  "supportRole": "Role",
+  "supportRoleName": "{role, select, viewer{Viewer} agent{Agent} admin{Admin} owner{Owner} other{{role}}}",
+  "@supportRoleName": {
+    "placeholders": {
+      "role": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSelectConv": "Choose a conversation",
+  "supportSend": "Send",
+  "supportSnooze1h": "Snooze for an hour",
+  "supportSnoozeTomorrow": "Snooze until tomorrow morning",
+  "supportStatusAll": "All statuses",
+  "supportStatusName": "{status, select, open{Open} pending{Pending} snoozed{Snoozed} resolved{Resolved} other{{status}}}",
+  "@supportStatusName": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSysTook": "{by} took the conversation",
+  "@supportSysTook": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSysAssigned": "{by} assigned this to {user}",
+  "@supportSysAssigned": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "user": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSysStatus": "{by} changed the status to {status}",
+  "@supportSysStatus": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSysTeam": "{by} changed the team",
+  "@supportSysTeam": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSysUnassigned": "{by} removed the assignment",
+  "@supportSysUnassigned": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "supportWsName": "Workspace name",
+  "supportChannels": "Channels",
+  "supportAddTelegram": "Add a Telegram bot",
+  "supportTelegramHelp": "In Telegram, open @BotFather, make a bot with /newbot and paste the token it gives. Customers then write to your bot.",
+  "supportTelegramToken": "Bot token",
+  "supportChannelName": "Channel name",
+  "supportChannelOk": "Connected: {name}",
+  "@supportChannelOk": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportChannelWaiting": "Connecting…",
+  "supportChannelError": "Problem: {error}",
+  "@supportChannelError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "supportChannelOff": "Turned off",
+  "supportDeleteChannel": "Delete the channel",
+  "supportDeleteChannelConfirm": "The channel and all its conversations will be deleted. Type its name to confirm: {name}",
+  "@supportDeleteChannelConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportAddWidget": "Add a site widget",
+  "supportWidgetHelp": "A chat button for your website. Visitors write without an account; you answer here. Only the sites you list can use it.",
+  "supportWidgetSites": "Allowed sites (one per line)",
+  "supportWidgetGreeting": "Greeting (optional)",
+  "supportWidgetNoSites": "No allowed site yet: it will not work",
+  "supportSnippetCopied": "Copied. Paste it into your site's HTML, before </body>.",
+  "supportAddEmail": "Add an e-mail address",
+  "supportEmailHelp": "Mail to this address becomes conversations; replies go from it. Use an app password if your provider asks for one. Gmail and Microsoft 365 sign-in come later.",
+  "supportMailServer": "Server",
+  "supportMailPort": "Port",
+  "supportMailPassword": "Password",
+  "supportSmtpSame": "Leave the user and password empty to use the IMAP ones.",
+  "supportMetaHelp": "From your app in Meta for Developers: the account's id, an access token and the app secret. After saving, copy the webhook details into the app's Webhooks settings.",
+  "supportMetaPhoneId": "Phone number ID",
+  "supportMetaPageId": "Facebook page ID",
+  "supportMetaIgId": "Instagram account ID",
+  "supportMetaToken": "Access token",
+  "supportMetaAppSecret": "App secret",
+  "supportCopyWebhook": "Copy the webhook details for Meta",
+  "supportWebhookCopied": "Copied: enter the callback URL and verify token in your Meta app's Webhooks settings.",
+  "supportWindowClosed": "more than 24 hours since the customer last wrote; WhatsApp allows only an approved template now",
+  "supportWindowBanner": "More than 24 hours since the customer wrote: WhatsApp allows only an approved template now.",
+  "supportChooseTemplate": "Choose a template",
+  "supportNoTemplates": "No approved template yet. Make one in WhatsApp Manager and add the business account ID to this channel.",
+  "supportPreview": "Preview",
+  "supportTemplateLabel": "Template: {name}",
+  "@supportTemplateLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportMetaWabaId": "WhatsApp Business account ID",
+  "supportMetaWabaHelp": "Optional: needed to use approved templates after 24 hours.",
+  "supportAddChannel": "Add a channel",
+  "supportWidgetName": "Site chat widget",
+  "supportToday": "Today",
+  "supportYesterday": "Yesterday",
+  "supportSlaMissed": "Overdue",
+  "supportSlaLeft": "{minutes} min",
+  "@supportSlaLeft": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "supportSlaMissedBody": "A reply deadline was missed",
+  "supportAutoReply": "Automatic reply",
+  "supportHoursSla": "Business hours and SLA",
+  "supportHoursSlaHint": "Out-of-hours reply, reply and resolution deadlines",
+  "supportTimezone": "Time zone",
+  "supportHours": "Business hours",
+  "supportClosed": "Closed",
+  "supportHolidays": "Holidays",
+  "supportAutoReplyText": "Out-of-hours reply",
+  "supportAutoReplyHelp": "Sent when a customer writes outside business hours, at most once in 12 hours per conversation. Empty: none.",
+  "supportSla": "Reply and resolution deadlines (SLA)",
+  "supportSlaHelp": "A conversation close to its deadline turns orange in the list, a missed one red, and the team is told.",
+  "supportSlaBusinessHours": "Count only business hours",
+  "supportSlaFirst": "First reply within",
+  "supportSlaNext": "Next replies within",
+  "supportSlaResolve": "Resolve within",
+  "supportSlaUrgentFirst": "First reply for urgent ones (optional)",
+  "supportWeekdays": "Mon,Tue,Wed,Thu,Fri,Sat,Sun",
+  "supportTeams": "Teams",
+  "supportAddTeam": "Add team",
+  "supportTeamName": "Team name",
+  "supportTeamsHint": "Group agents (returns, billing…) to route conversations to them.",
+  "supportTeamEmpty": "No members yet",
+  "supportTeamMembers": "Members",
+  "supportRenameTeam": "Rename",
+  "supportDeleteTeam": "Delete team",
+  "supportDeleteTeamBody": "Delete the team “{name}”? Its conversations stay, without a team.",
+  "@supportDeleteTeamBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRules": "Automation rules",
+  "supportRulesSubtitle": "Route, label and answer conversations by themselves",
+  "supportRulesHint": "Rules run from top to bottom when something happens to a conversation. What a rule does never starts another rule.",
+  "supportRulesEmpty": "No rules yet. For example: send WhatsApp messages that mention “return” to the returns team.",
+  "supportAddRule": "New rule",
+  "supportEditRule": "Edit rule",
+  "supportRuleConditions": "{n, plural, one{1 condition} other{{n} conditions}}",
+  "@supportRuleConditions": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportRuleRan": "Ran {n, plural, one{once} other{{n} times}} · last {when}",
+  "@supportRuleRan": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRuleRuns": "Last runs",
+  "supportMoveUp": "Move up",
+  "supportMoveDown": "Move down",
+  "supportDeleteRule": "Delete rule",
+  "supportDeleteRuleBody": "Delete the rule “{name}”?",
+  "@supportDeleteRuleBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRuleRunsOf": "Last runs: {name}",
+  "@supportRuleRunsOf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRuleRunsFailed": "The runs could not be loaded.",
+  "supportRuleRunsEmpty": "It has not run yet.",
+  "supportRuleConvGone": "a deleted conversation",
+  "supportRuleConv": "conversation #{id}",
+  "@supportRuleConv": {
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
+    }
+  },
+  "supportRuleLimited": "Did not run: at most 3 times an hour on one conversation",
+  "supportActionName": "{type, select, assign{Assign} team{Send to team} label_add{Add labels} label_remove{Remove labels} priority{Set priority} status{Change status} reply{Send canned reply} note{Add private note} email{Send e-mail} webhook{Call a webhook} ai{Sort with the assistant} other{{type}}}",
+  "@supportActionName": {
+    "placeholders": {
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "supportSkipReason": "{why, select, nobody_available{no agent was available} not_member{that person is no longer a member} no_team{the team was deleted} no_canned{the canned reply was deleted} unchanged{it already was} too_many_labels{too many labels} no_webhook{the webhook was deleted} webhook_off{the webhook is off} no_mail{mail cannot be sent} mail_limit{the daily mail limit is reached} ai_off{the assistant is off} other{skipped}}",
+  "@supportSkipReason": {
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "supportTriggerName": "{t, select, conv_created{When a conversation starts} msg_in{Whenever the customer writes} conv_status{When the status changes} conv_assigned{When the assignment changes} sla_missed{When an SLA deadline is missed} other{{t}}}",
+  "@supportTriggerName": {
+    "placeholders": {
+      "t": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCondField": "{f, select, text{Message} subject{Subject} email{Customer e-mail} inbox{Inbox} channel{Channel} priority{Priority} status{Status} hours{Business hours} label{Label} assignee{Assignee} team{Team} other{{f}}}",
+  "@supportCondField": {
+    "placeholders": {
+      "f": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCondOp": "{op, select, in{is one of} not_in{is none of} contains{contains any of} not_contains{contains none of} matches{matches pattern} ends_with{ends with} is{is} has{has} not_has{does not have} other{{op}}}",
+  "@supportCondOp": {
+    "placeholders": {
+      "op": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRuleNeedsName": "Give the rule a name.",
+  "supportRuleNeedsAction": "Add at least one action.",
+  "supportRuleIncomplete": "Fill in: {what}",
+  "@supportRuleIncomplete": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRuleName": "Rule name",
+  "supportRuleWhen": "When",
+  "supportRuleIf": "If",
+  "supportMatchAll": "All",
+  "supportMatchAny": "Any",
+  "supportRuleAlways": "No conditions: it runs every time.",
+  "supportAddCondition": "Add condition",
+  "supportRuleThen": "Then",
+  "supportAddAction": "Add action",
+  "supportRuleStop": "Stop here when it matches",
+  "supportRuleStopHelp": "The rules below it do not run for this event.",
+  "supportCondValue": "Value",
+  "supportNobody": "Nobody",
+  "supportSomebody": "Somebody",
+  "supportInHours": "Within business hours",
+  "supportOutOfHours": "Outside business hours",
+  "supportPattern": "Pattern (regular expression)",
+  "supportLabel": "Label",
+  "supportWordsLabel": "Words",
+  "supportPatternHelp": "Case does not matter. Example: \\b(order|parcel)\\s*\\d+",
+  "supportWordsHelp": "Comma separated; case does not matter",
+  "supportCondFieldLabel": "Field",
+  "supportCondOpLabel": "Condition",
+  "supportAssignTo": "Assign to",
+  "supportAssignAuto": "Automatically (least busy available agent)",
+  "supportAssignMax": "At most this many open conversations each (optional)",
+  "supportAssignAutoHelp": "Only agents who are online and connected; within the conversation's team when it has one.",
+  "supportTeam": "Team",
+  "supportNoTeam": "No team",
+  "supportStatusLabel": "Status",
+  "supportRuleReplyHelp": "Goes out as an automatic reply: it does not count as an agent's first reply.",
+  "supportRuleBy": "The rule “{rule}”",
+  "@supportRuleBy": {
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCsat": "Satisfaction",
+  "supportCsatValue": "{rating}/5",
+  "@supportCsatValue": {
+    "placeholders": {
+      "rating": {
+        "type": "int"
+      }
+    }
+  },
+  "supportSysCsat": "The customer rated the conversation {rating}/5",
+  "@supportSysCsat": {
+    "placeholders": {
+      "rating": {
+        "type": "int"
+      }
+    }
+  },
+  "supportSysCsatComment": "The customer rated the conversation {rating}/5: “{comment}”",
+  "@supportSysCsatComment": {
+    "placeholders": {
+      "rating": {
+        "type": "int"
+      },
+      "comment": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCsatTitle": "Satisfaction survey",
+  "supportCsatAsk": "Ask customers to rate the conversation",
+  "supportCsatHelp": "When an answered conversation is resolved, the customer is asked once, on the same channel, for 1 to 5 and a comment: with buttons in the site widget, elsewhere with a link (and a lone digit reply counts). The link works for 7 days.",
+  "supportCsatQuestion": "Question (optional)",
+  "supportCsatDefault": "How did we do? Please rate this conversation from 1 (poor) to 5 (excellent).",
+  "supportCsatQuestionHelp": "Empty: the default text in the preview, in the workspace's language.",
+  "supportReports": "Reports",
+  "supportReportsSubtitle": "Volume, reply times, SLA and satisfaction",
+  "supportDurSec": "{n} s",
+  "@supportDurSec": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportDurMin": "{n} min",
+  "@supportDurMin": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportDurHour": "{n} h",
+  "@supportDurHour": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "supportDurDay": "{n} days",
+  "@supportDurDay": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "supportExportFailed": "The file could not be saved.",
+  "supportExported": "Saved: {where}",
+  "@supportExported": {
+    "placeholders": {
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRangeTooLong": "Choose at most a year.",
+  "supportLastDays": "{n} days",
+  "@supportLastDays": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportCustomRange": "Custom",
+  "supportReportInbox": "Inbox",
+  "supportReportAgent": "Agent",
+  "supportAll": "All",
+  "supportExportCsv": "Download as CSV",
+  "supportReportTz": "Days and hours in {tz}",
+  "@supportReportTz": {
+    "placeholders": {
+      "tz": {
+        "type": "String"
+      }
+    }
+  },
+  "supportKpiNew": "New",
+  "supportKpiResolved": "Resolved",
+  "supportKpiOpen": "Open now",
+  "supportKpiOpenHint": "not resolved yet",
+  "supportKpiFirstReply": "First reply",
+  "supportKpiResolution": "Resolution",
+  "supportKpiMedianOf": "median of {n}",
+  "@supportKpiMedianOf": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportKpiSla": "First reply SLA",
+  "supportKpiSlaNone": "no SLA in this range",
+  "supportKpiSlaHint": "{met} of {all} in time",
+  "@supportKpiSlaHint": {
+    "placeholders": {
+      "met": {
+        "type": "int"
+      },
+      "all": {
+        "type": "int"
+      }
+    }
+  },
+  "supportKpiCsat": "Satisfaction",
+  "supportKpiCsatNone": "no ratings yet",
+  "supportKpiCsatHint": "{pct} satisfied · {n} of {sent} answered",
+  "@supportKpiCsatHint": {
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      },
+      "sent": {
+        "type": "int"
+      }
+    }
+  },
+  "supportReportEmpty": "Nothing in this range yet.",
+  "supportReportDaily": "Conversations per day",
+  "supportShowChart": "Show as chart",
+  "supportShowTable": "Show as table",
+  "supportReportHeatmap": "When customers write",
+  "supportReportHeatmapHint": "Customer messages by weekday and hour",
+  "supportReportCsat": "Ratings",
+  "supportReportAgents": "Agents",
+  "supportReportInboxes": "Channels",
+  "supportReportLabels": "Labels",
+  "supportDay": "Day",
+  "supportName": "Name",
+  "supportHeatCell": "{day} {hour}:00 · {n} messages",
+  "@supportHeatCell": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "hour": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportHeatLess": "Less",
+  "supportHeatMore": "More",
+  "supportMembersHint": "Who works in this support workspace, and what each may do",
+  "supportChannelsHint": "Where customers can write to you",
+  "supportCannedHint": "Texts used often: write / in the reply box to use one",
+  "supportCsatHint": "Ask customers for a rating when their conversation is resolved",
+  "supportUnsaved": "Unsaved changes",
+  "supportUnsavedLeave": "The changes on this page have not been saved. Leave without saving?",
+  "supportDiscard": "Leave without saving",
+  "supportSaved": "Saved",
+  "supportChannelsBroken": "{n, plural, one{1 channel has a problem} other{{n} channels have a problem}}",
+  "@supportChannelsBroken": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "supportGroupTeam": "Team",
+  "supportGroupContact": "Contact",
+  "supportGroupAuto": "Automation",
+  "supportGroupInsight": "Insight",
+  "supportInviteSent": "{user} was invited",
+  "@supportInviteSent": {
+    "placeholders": {
+      "user": {
+        "type": "String"
+      }
+    }
+  },
+  "supportInviteHelp": "They must have an account on this server. They join once they accept.",
+  "supportRemoveMember": "Remove from workspace",
+  "supportRemoveMemberBody": "Remove {name}? Their conversations become unassigned.",
+  "@supportRemoveMemberBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportRolesTitle": "What each role may do",
+  "supportRoleHelp": "{role, select, viewer{Reads conversations, cannot write or change anything} agent{Answers customers, assigns and resolves conversations} admin{Also manages members, channels, rules and settings} owner{Also appoints admins and can delete channels} other{}}",
+  "@supportRoleHelp": {
+    "placeholders": {
+      "role": {
+        "type": "String"
+      }
+    }
+  },
+  "supportAvailability": "{a, select, online{Available} busy{Busy} away{Away} other{{a}}}",
+  "@supportAvailability": {
+    "placeholders": {
+      "a": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCannedEmpty": "No canned replies yet. Add the answers you write again and again: shipping, returns, opening hours…",
+  "supportEditCanned": "Edit canned reply",
+  "supportDeleteCanned": "Delete canned reply",
+  "supportDeleteCannedBody": "Delete /{short}? Rules that send it will skip that step.",
+  "@supportDeleteCannedBody": {
+    "placeholders": {
+      "short": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCannedShortHelp": "Letters, digits, - and _",
+  "supportTeamsEmpty": "No teams yet. Group agents (returns, billing…) and rules can send conversations to them.",
+  "supportChannelsEmpty": "No channels yet. Add the first one and your customers' messages arrive here.",
+  "supportChooseChannel": "Which channel?",
+  "supportChannelAbout": "{kind, select, whatsapp{Your WhatsApp Business number, through Meta} instagram{Direct messages of your business account} messenger{Messages to your Facebook page} telegram{A bot your customers write to} email{Your support address, over IMAP and SMTP} widget{A chat button on your website} api{Your own app or another channel} other{}}",
+  "@supportChannelAbout": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "supportShowSecret": "Show",
+  "supportHideSecret": "Hide",
+  "supportImapHelp": "Incoming mail is read from here.",
+  "supportTimezoneHelp": "Business hours, reports and deadlines use it.",
+  "supportHoursHelp": "Outside these hours customers get the out-of-hours reply.",
+  "supportHoursAlways": "Off: you count as always open.",
+  "supportHoursNone": "Open at least one day, or turn business hours off.",
+  "supportHoursOrder": "{day}: the end must be after the start.",
+  "@supportHoursOrder": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      }
+    }
+  },
+  "supportWeekdaysLong": "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday",
+  "supportHolidaysHint": "Closed all day on these dates.",
+  "supportAddHoliday": "Add a day",
+  "supportAutoReplyHint": "For example: We are closed right now; we will reply on weekdays between 09:00 and 18:00.",
+  "supportSlaRange": "Between 1 minute and 365 days.",
+  "supportUnitMinutes": "min",
+  "supportUnitHours": "hours",
+  "supportUnitDays": "days",
+  "supportSwitchWs": "Switch workspace",
+  "supportSendKeys": "Ctrl + Enter to send",
+  "supportDetails": "Customer details",
+  "supportConversation": "Conversation",
+  "supportAssignee": "Assignee",
+  "supportStarted": "Started",
+  "supportCopied": "Copied: {what}",
+  "@supportCopied": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "supportNoLabels": "No labels yet",
+  "supportMetaCalled": "In Meta: {name}",
+  "@supportMetaCalled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "supportReplyHintShort": "Write to the customer…"
 }

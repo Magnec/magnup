@@ -2,6 +2,7 @@
 // while you are connected, and the panel at the top of a voice room's window.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -183,7 +184,7 @@ class VoiceBar extends StatelessWidget {
                       ? l10n.voiceOnHold
                       : v.callProblem.isNotEmpty
                           ? callProblemText(v.callProblem)
-                          : (v.inCall ? l10n.voiceCallWith(v.callPeer ?? '', server) : '${v.room} · $server'))
+                          : (v.inCall ? l10n.voiceCallWith(app.personName(v.callPeer ?? ''), server) : '${v.room} · $server'))
                   : (v.error ?? ''),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -227,7 +228,10 @@ class VoiceBar extends StatelessWidget {
 
 /// Signal bars for the call; tap for details.
 class QualityIcon extends StatelessWidget {
-  const QualityIcon({super.key, required this.quality, this.onTap, this.size = 18});
+  const QualityIcon({super.key, required this.quality, this.onTap, this.size = 18, this.tap});
+
+  /// The area a finger can hit, when it is larger than the bars (phones).
+  final double? tap;
   final VoiceQuality quality;
   final VoidCallback? onTap;
   final double size;
@@ -248,9 +252,9 @@ class QualityIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
         child: SizedBox(
-          width: size + 4,
-          height: size + 4,
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          width: tap ?? size + 4,
+          height: tap ?? size + 4,
+          child: Center(child: SizedBox(height: size + 4, child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
             for (var i = 0; i < 3; i++)
               Container(
                 width: size / 6,
@@ -258,7 +262,7 @@ class QualityIcon extends StatelessWidget {
                 margin: EdgeInsets.only(left: i == 0 ? 0 : size / 12, bottom: 2),
                 decoration: BoxDecoration(color: i < level ? color : MagnupColors.border, borderRadius: BorderRadius.circular(1)),
               ),
-          ]),
+          ]))),
         ),
       ),
     );
@@ -374,6 +378,30 @@ class VoiceRoomPanel extends StatelessWidget {
     return v.participants(s.info.id, b.name).any((p) => p['camera'] == true || p['screen'] == true);
   }
 
+  /// A phone on its side: too low for the app's bars, a call and the chat together.
+  static bool shortScreen(BuildContext context) {
+    final z = MediaQuery.sizeOf(context);
+    return z.height < 500 && z.width > z.height;
+  }
+
+  /// The open window has a call or pictures, and the phone is on its side: they take the
+  /// whole screen (until "show chat", [AppState.voiceBeside]).
+  static bool fillsScreen(BuildContext context, AppState app) {
+    if (app.voiceBeside || !shortScreen(context)) return false;
+    final s = app.current, b = app.currentBuffer;
+    if (s == null || b == null || !s.isMagnup || app.selectedBuffer.startsWith('~')) return false;
+    return callIn(app, s, b) || (b.voiceRoom && stageActive(app, s, b));
+  }
+
+  /// The running one-to-one call belongs to this private chat.
+  static bool callIn(AppState app, AccountSession s, Buffer b) =>
+      s.isMagnup &&
+      !b.isChannel &&
+      !b.isServer &&
+      app.voice.inCall &&
+      app.voice.accountId == s.info.id &&
+      (app.voice.callPeer ?? '').toLowerCase() == b.name.toLowerCase();
+
   /// Someone in the room shares a screen.
   static bool screenShared(AppState app, AccountSession s, Buffer b) =>
       app.voice.inRoom(s.info.id, b.name) && app.voice.participants(s.info.id, b.name).any((p) => p['screen'] == true);
@@ -387,6 +415,16 @@ class VoiceRoomPanel extends StatelessWidget {
     final here = v.inRoom(session.info.id, roomName);
     final stage = callRoom != null || stageActive(app, session, buffer);
     final controls = _RoomControls(session: session, buffer: buffer, here: here, stage: stage, call: callRoom != null);
+    final short = shortScreen(context);
+    if (stage && short && app.voiceBeside) {
+      // The chat was asked for: only the buttons stay.
+      return Container(
+        color: const Color(0xFF090D18),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+        alignment: Alignment.center,
+        child: controls,
+      );
+    }
     if (stage) {
       if (callRoom != null && parts.length < 2) {
         // The other person is still connecting: show them anyway.
@@ -401,39 +439,40 @@ class VoiceRoomPanel extends StatelessWidget {
       }
       return _stageBox(parts, controls);
     }
-    final phone = MediaQuery.sizeOf(context).width < 600;
-    Widget people(BuildContext context) => parts.isEmpty
-        ? Text(l10n.voiceRoomEmpty, textAlign: phone ? TextAlign.center : TextAlign.start, style: TextStyle(color: MagnupColors.muted))
-        : _peopleView(context, parts, roomName);
-    if (phone) {
-      return Container(
-        margin: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-        padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-        decoration: BoxDecoration(
-          color: MagnupColors.panel2,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: here ? MagnupColors.online.withValues(alpha: 0.5) : MagnupColors.border),
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Center(child: people(context)),
-          const SizedBox(height: 16),
-          SizedBox(width: double.infinity, child: Center(child: controls)),
-        ]),
-      );
-    }
+    // From the window: the page's scaffold has already taken the keyboard off MediaQuery.
+    final keyboard = View.of(context).viewInsets.bottom;
+    // Many people scroll inside the panel: the buttons and the messages stay in sight.
+    final people = ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: short || keyboard > 0 ? 88 : math.max(96, MediaQuery.sizeOf(context).height * 0.3)),
+      child: SingleChildScrollView(
+        child: parts.isEmpty ? Text(l10n.voiceRoomEmpty, style: TextStyle(color: MagnupColors.muted)) : _peopleView(context, parts, roomName),
+      ),
+    );
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+      padding: short ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8) : const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: MagnupColors.panel2,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: here ? MagnupColors.online.withValues(alpha: 0.5) : MagnupColors.border),
       ),
-      child: Row(children: [
-        Expanded(child: people(context)),
-        const SizedBox(width: 12),
-        controls,
-      ]),
+      child: LayoutBuilder(builder: (context, box) {
+        // Typing on a phone: the buttons only.
+        if (keyboard > 0 && box.maxWidth < 560) return SizedBox(width: double.infinity, child: Center(child: controls));
+        // Side by side only where the names keep some room beside the buttons.
+        if (box.maxWidth >= 560 || (short && box.maxWidth >= 400)) {
+          return Row(children: [
+            Expanded(child: people),
+            const SizedBox(width: 12),
+            if (short) ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.62), child: controls) else controls,
+          ]);
+        }
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          people,
+          const SizedBox(height: 14),
+          SizedBox(width: double.infinity, child: Center(child: controls)),
+        ]);
+      }),
     );
   }
 
@@ -443,7 +482,7 @@ class VoiceRoomPanel extends StatelessWidget {
                     onSecondaryTap: () => showParticipantMenu(context, session, buffer, roomName, p),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Stack(clipBehavior: Clip.none, children: [
-                        _SpeakingRing(speaking: p['speaking'] == true, child: NickAvatar(nick: p['user'] as String? ?? '', size: 46, accountId: session.info.id)),
+                        _SpeakingRing(speaking: p['speaking'] == true, child: NickAvatar(nick: AppScope.of(context).personName(p['user'] as String? ?? ''), size: 46, accountId: session.info.id, stranger: '${p['user']}'.startsWith('visitor~'))),
                         if (p['muted'] == true)
                           Positioned(
                             right: -2,
@@ -478,7 +517,10 @@ class VoiceRoomPanel extends StatelessWidget {
                       const SizedBox(height: 5),
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         if (p['hand'] == true) ...[Icon(Icons.back_hand, size: 13, color: MagnupColors.warning), const SizedBox(width: 3)],
-                        Text(p['user'] as String? ?? '', style: const TextStyle(fontSize: 12.5)),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 84),
+                          child: Text(AppScope.of(context).personName(p['user'] as String? ?? ''), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                        ),
                       ]),
                     ]),
                   ));
@@ -526,7 +568,7 @@ Widget _stageBoxIn(BuildContext context, List<Map<String, dynamic>> parts, Widge
           const Positioned(top: 8, left: 0, right: 0, child: Center(child: ReconnectingChip())),
         ]),
       ),
-      const SizedBox(height: 10),
+      SizedBox(height: VoiceRoomPanel.shortScreen(context) ? 6 : 10),
       controls,
     ]),
   );
@@ -797,7 +839,7 @@ class _RoomControls extends StatelessWidget {
     final v = app.voice;
     if (!here && call) {
       return Row(mainAxisSize: MainAxisSize.min, children: [
-        Text(l10n.voiceConnecting, style: TextStyle(color: MagnupColors.muted)),
+        Flexible(child: Text(l10n.voiceConnecting, style: TextStyle(color: MagnupColors.muted))),
         const SizedBox(width: 12),
         _RoundButton(icon: Icons.call_end_rounded, tooltip: l10n.commonClose, danger: true, filled: true, onTap: app.hangUp),
       ]);
@@ -823,12 +865,14 @@ class _RoomControls extends StatelessWidget {
 
     final me = v.participants(session.info.id, buffer.name).where((p) => (p['user'] as String?)?.toLowerCase() == (session.nick ?? '').toLowerCase()).firstOrNull;
     final listener = buffer.kind == 'stage' && me != null && me['speaker'] != true;
+    final short = VoiceRoomPanel.shortScreen(context);
+    final full = short ? !app.voiceBeside : app.voiceFocus;
     final buttons = <Widget>[
       // Phones: the sidebar's voice bar is hidden in the drawer, so its parts live here.
       if (phone && ready && !v.reconnecting)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: QualityIcon(quality: v.quality, size: 20, onTap: () => showVoiceQuality(context)),
+          child: QualityIcon(quality: v.quality, size: 20, tap: 44, onTap: () => showVoiceQuality(context)),
         ),
       if (listener)
         _RoundButton(
@@ -920,14 +964,19 @@ class _RoomControls extends StatelessWidget {
       if (stage)
         _RoundButton(
           secondary: true,
-          icon: app.voiceFocus ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-          tooltip: app.voiceFocus ? l10n.voiceShowChat : l10n.voiceFocusStage,
+          icon: full ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+          tooltip: full ? l10n.voiceShowChat : l10n.voiceFocusStage,
           onTap: () {
-            app.voiceFocus = !app.voiceFocus;
+            // On its side a phone shows the call alone unless the chat was asked for.
+            if (short) {
+              app.voiceBeside = !app.voiceBeside;
+            } else {
+              app.voiceFocus = !app.voiceFocus;
+            }
             app.changed();
           },
         ),
-      if (!phone) const SizedBox(width: 6),
+      if (!phone && !short) const SizedBox(width: 6),
       _RoundButton(
         key: const ValueKey('call-hangup'),
         icon: Icons.call_end_rounded,
@@ -941,7 +990,7 @@ class _RoomControls extends StatelessWidget {
     final menuOnly = [
       _RoundButton(icon: Icons.troubleshoot_rounded, tooltip: l10n.voiceDiagTitle, secondary: true, onTap: () => showVoiceDiagnostics(context)),
     ];
-    if (!phone) {
+    if (!phone && !short) {
       // Before the gap in front of hang up.
       return Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
         ...buttons.take(buttons.length - 2),
@@ -952,9 +1001,9 @@ class _RoomControls extends StatelessWidget {
     // 4.2.1: on a narrow phone all of them did not fit in one row and the last ones, hang
     // up included, were cut off. What does not fit goes into a "more" menu; hang up stays.
     return LayoutBuilder(builder: (context, box) {
-      double width(List<Widget> l) => l.fold(0.0, (a, b) => a + (b is _RoundButton || b is _MoreButton ? 52.0 : 28.0));
+      double width(List<Widget> l) => l.length * _RoundButton.space;
       Widget row(List<Widget> l) => width(l) <= box.maxWidth
-          ? Row(mainAxisSize: MainAxisSize.max, mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: l)
+          ? Row(mainAxisSize: phone && box.maxWidth.isFinite ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: l)
           : FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: l));
       final all = [...buttons]..insert(buttons.length - 1, _MoreButton(items: menuOnly));
       if (!box.maxWidth.isFinite || width(all) <= box.maxWidth) return row(all);
@@ -974,7 +1023,7 @@ class _MoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: PopupMenuButton<int>(
         key: const ValueKey('call-more'),
         tooltip: l10n.voiceMore,
@@ -995,7 +1044,7 @@ class _MoreButton extends StatelessWidget {
         child: Material(
           color: MagnupColors.text.withValues(alpha: 0.06),
           shape: const CircleBorder(),
-          child: SizedBox(width: 44, height: 44, child: Icon(Icons.more_horiz_rounded, size: 21, color: MagnupColors.text)),
+          child: SizedBox(width: 48, height: 48, child: Icon(Icons.more_horiz_rounded, size: 21, color: MagnupColors.text)),
         ),
       ),
     );
@@ -1004,6 +1053,9 @@ class _MoreButton extends StatelessWidget {
 
 class _RoundButton extends StatelessWidget {
   const _RoundButton({super.key, required this.icon, required this.tooltip, this.onTap, this.active = false, this.danger = false, this.filled = false, this.secondary = false});
+
+  /// The width one takes in a row.
+  static const space = 52.0;
 
   /// May go into the "more" menu when a phone's row is too narrow.
   final bool secondary;
@@ -1025,7 +1077,7 @@ class _RoundButton extends StatelessWidget {
                 : MagnupColors.text.withValues(alpha: 0.06);
     final fg = filled ? Colors.white : (danger ? MagnupColors.danger : MagnupColors.text);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Tooltip(
         message: tooltip,
         child: Material(
@@ -1035,8 +1087,8 @@ class _RoundButton extends StatelessWidget {
             customBorder: const CircleBorder(),
             onTap: onTap,
             child: SizedBox(
-              width: 44,
-              height: 44,
+              width: 48,
+              height: 48,
               child: Icon(icon, size: 21, color: onTap == null ? fg.withValues(alpha: 0.35) : fg),
             ),
           ),
@@ -1131,7 +1183,8 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = AppScope.of(context).voice;
-    final user = p['user'] as String? ?? '';
+    final id = p['user'] as String? ?? '';
+    final user = AppScope.of(context).personName(id);
     final feed = v.feedOf(p, kind);
     final speaking = p['speaking'] == true && kind == 'camera';
     final muted = p['muted'] == true;
@@ -1152,7 +1205,7 @@ class _Tile extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, c) => Opacity(
                 opacity: connecting ? 0.5 : 1,
-                child: NickAvatar(nick: user, size: (c.maxHeight * 0.42).clamp(28, 96)),
+                child: NickAvatar(nick: user, size: (c.maxHeight * 0.42).clamp(28, 96), stranger: user != id),
               ),
             ),
           ),
@@ -1164,17 +1217,18 @@ class _Tile extends StatelessWidget {
           ),
         Positioned(
           left: 8,
+          right: 8,
           bottom: 8,
-          child: Container(
+          child: Align(alignment: Alignment.bottomLeft, child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(7)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (kind == 'screen') ...[Icon(Icons.screen_share_rounded, size: 13, color: MagnupColors.online), const SizedBox(width: 5)],
-              Text(kind == 'screen' ? l10n.voiceTileScreen(user) : user, style: TextStyle(fontSize: big ? 13.5 : 12, color: Colors.white, fontWeight: FontWeight.w600)),
+              Flexible(child: Text(kind == 'screen' ? l10n.voiceTileScreen(user) : user, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: big ? 13.5 : 12, color: Colors.white, fontWeight: FontWeight.w600))),
               if (muted && kind == 'camera') ...[const SizedBox(width: 5), Icon(Icons.mic_off_rounded, size: 13, color: MagnupColors.danger)],
               if (kind == 'camera' && p['quality'] != null && p['quality'] != 'good') ...[const SizedBox(width: 5), PeerQualityIcon(user: user, quality: p['quality'] as String?, size: 13)],
             ]),
-          ),
+          )),
         ),
       ]),
     );
@@ -1291,7 +1345,7 @@ class _PickerHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(2, 14, 2, 10),
-        child: Text(text.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
+        child: Text(upperCase(text), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
       );
 }
 
@@ -1376,11 +1430,11 @@ class CallLayer extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
                 child: Row(children: [
-                  _PulsingAvatar(nick: c.peer, accountId: c.accountId, size: 48),
+                  _PulsingAvatar(nick: c.shown, accountId: c.accountId, size: 48),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      Text(c.peer, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                      Text(c.shown, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 2),
                       Text(
                         c.incoming
@@ -1476,7 +1530,8 @@ class _IncomingCallScreen extends StatelessWidget {
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                            // A long username stays in one piece rather than breaking mid-word.
+                            style: TextStyle(fontSize: c.peer.length > 18 ? 20 : 28, fontWeight: FontWeight.w800),
                           ),
                         ]),
                       ),
@@ -1581,7 +1636,7 @@ class _AnswerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Tooltip(
         message: tooltip,
         child: Material(
@@ -1590,7 +1645,7 @@ class _AnswerButton extends StatelessWidget {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onTap,
-            child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 21, color: Colors.white)),
+            child: SizedBox(width: 48, height: 48, child: Icon(icon, size: 21, color: Colors.white)),
           ),
         ),
       ),
@@ -1770,7 +1825,7 @@ class PipLayer extends StatelessWidget {
         remote.where((f) => f.kind == 'screen').firstOrNull ??
         remote.firstOrNull ??
         v.feeds.values.firstOrNull;
-    final name = pick?.user ?? v.callPeer ?? v.room ?? '';
+    final name = app.personName(pick?.user ?? v.callPeer ?? v.room ?? '');
     return Positioned.fill(
       child: ColoredBox(
         color: Colors.black,

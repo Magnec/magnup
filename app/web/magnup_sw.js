@@ -96,6 +96,22 @@ async function onPush(data) {
     }
     return;
   }
+  // A customer's message in a support workspace (5.0): one notification per conversation,
+  // a click opens it on the Support page.
+  if (data.type === 'support') {
+    if (await appFocused()) return;
+    const conv = Number(data.conversation);
+    if (!Number.isFinite(conv)) return;
+    return self.registration.showNotification(data.from || '', {
+      body: data.text || '',
+      icon: icon(),
+      badge: icon(),
+      tag: 's:' + account + ':' + conv,
+      renotify: true,
+      timestamp: Number(data.ts) || Date.now(),
+      data: { payload: payloadOf({ a: account, b: '~support', m: 'c' + conv }) },
+    });
+  }
   if (data.type === 'msg') {
     if (await appFocused()) return;
     const dm = data.dm === true;

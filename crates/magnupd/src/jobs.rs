@@ -111,6 +111,7 @@ pub fn tick(app: &Arc<App>, minute: u64) {
                 tracing::warn!("denetim kaydı temizlenemedi: {e}");
             }
             crate::api::push::prune(&c);
+            crate::api::bridges::prune(&c);
         });
         // Avatar files no account uses, IRC pictures past their days (4.1).
         step("eski resimler", &|| crate::http::sweep_pictures(app));

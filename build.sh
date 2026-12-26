@@ -15,7 +15,7 @@ PKG="$OUT/pkgroot"
 
 if [[ "${1:-}" == "--deps" ]]; then
   sudo apt-get update
-  sudo apt-get install -y build-essential clang cmake ninja-build pkg-config \
+  sudo apt-get install -y build-essential patchelf clang cmake ninja-build pkg-config \
     libgtk-3-dev libsecret-1-dev liblzma-dev dpkg-dev libwebkit2gtk-4.1-dev
 fi
 
@@ -23,6 +23,9 @@ for tool in cargo flutter dpkg-deb; do
   command -v "$tool" >/dev/null || { echo "ERROR: '$tool' not found. See docs/ILK-TUR.md"; exit 1; }
 done
 
+# No folder of the machine that builds goes into the program. Flutter still writes the path of
+# this checkout into libapp.so and the plugins: build a release from a neutral path.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$ROOT=/magnup"
 echo "==> Building the Rust core"
 (cd "$ROOT" && cargo build --release -p magnup-ffi)
 
@@ -57,7 +60,14 @@ else
 fi
 
 BUNDLE="$ROOT/app/build/linux/x64/release/bundle"
-cp "$ROOT/target/release/libmagnup_ffi.so" "$BUNDLE/lib/"
+cp "${CARGO_TARGET_DIR:-$ROOT/target}/release/libmagnup_ffi.so" "$BUNDLE/lib/"
+
+# The plugins carry the library folders of the machine that built them (RUNPATH): somebody
+# with such a folder could have their own library loaded. Only the app's own folder stays.
+command -v patchelf >/dev/null || { echo "ERROR: 'patchelf' not found (sudo apt install patchelf)"; exit 1; }
+for so in "$BUNDLE"/lib/*.so; do
+  if [[ -n "$(patchelf --print-rpath "$so" 2>/dev/null)" ]]; then patchelf --set-rpath '$ORIGIN' "$so"; fi
+done
 
 echo "==> Preparing the .deb package"
 rm -rf "$PKG"

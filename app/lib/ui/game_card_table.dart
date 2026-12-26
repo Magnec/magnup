@@ -168,7 +168,7 @@ class _Geo {
       cw = (h * 0.2).clamp(42.0, 78.0);
     } else if (phone) {
       // Pişti holds four cards: they can be big.
-      cw = kind == 'pisti' ? (w * 0.2).clamp(44.0, 84.0) : (w * 0.155).clamp(44.0, 66.0);
+      cw = kind == 'pisti' ? math.min(w * 0.2, h * 0.145).clamp(44.0, 84.0) : (w * 0.155).clamp(44.0, 66.0);
     } else {
       cw = math.min(w / 10.5, h / 5.6).clamp(54.0, 100.0);
     }
@@ -180,8 +180,12 @@ class _Geo {
     ccw = cw * (phone ? 0.92 : 0.86);
     cch = ccw * PlayingCard.ratio;
     cx = felt.center.dx;
-    final topBand = felt.top + (phone && !short ? 56 : 10) + oh;
-    cy = (topBand + handTop - lift) / 2;
+    final topBand = felt.top + (phone && !short ? topGap + 2 : 10) + oh;
+    // The taken cards lie smaller where room is short; on an upright phone mine have a
+    // strip of their own between the deck and my hand.
+    taken0 = phone || short ? 0.6 : 0.8;
+    final strip = kind == 'pisti' && phone && !short ? cch * taken0 + 26 : 0.0;
+    cy = (topBand + handTop - lift - strip) / 2;
   }
 
   final Size size;
@@ -189,7 +193,13 @@ class _Geo {
   final String kind;
   late final bool phone, short;
   late final double rim, cw, ch, lift, handTop, ow, oh, ccw, cch, cx, cy;
+
+  /// How large the taken cards are, against the cards in the middle.
+  late final double taken0;
   late final Rect table, felt;
+
+  /// On an upright phone the top fan starts below the buttons, and in batak below the bid.
+  double get topGap => kind == 'batak' ? 70 : 54;
 
   _Pos pos(int rel) {
     if (n == 2) return rel == 0 ? _Pos.bottom : _Pos.top;
@@ -200,7 +210,7 @@ class _Geo {
   Offset anchor(_Pos p) => switch (p) {
         _Pos.bottom => Offset(cx, handTop + ch / 2),
         // On a phone the top fan stays clear of the buttons in the corners.
-        _Pos.top => Offset(cx, felt.top + (phone && !short ? 54 : 8) + oh / 2),
+        _Pos.top => Offset(cx, felt.top + (phone && !short ? topGap : 8) + oh / 2),
         _Pos.right => Offset(felt.right - 8 - oh / 2, short ? cy + 12 : cy),
         _Pos.left => Offset(felt.left + 8 + oh / 2, short ? cy + 12 : cy),
       };
@@ -235,7 +245,12 @@ class _Geo {
 
   /// Where a side's taken cards lie in pişti: mine at the bottom left, theirs top right.
   Offset taken(bool mine) {
-    if (!mine) return Offset(felt.right - 14 - cch / 2, felt.top + (phone && !short ? 110 : 58) + cch * 0.4);
+    final half = cch * taken0 / 2;
+    if (short && !mine) return Offset(felt.right - 8 - oh - 60, felt.top + 48 + half);
+    if (phone && !short) {
+      return mine ? Offset(felt.left + 54, handTop - lift - 24 - half) : Offset(felt.right - 54, felt.top + 54 + half);
+    }
+    if (!mine) return Offset(felt.right - 14 - cch / 2, felt.top + 58 + cch * 0.4);
     // Beside my hand when there is room, else above its left end.
     final handLeft = handX(0, 4);
     return handLeft - felt.left > cch + 30 ? Offset(felt.left + 14 + cch / 2, handTop + ch / 2) : Offset(felt.left + 14 + cch / 2, handTop - lift - cch * 0.5);
@@ -636,7 +651,7 @@ class _CardTableBoardState extends State<CardTableBoard> with SingleTickerProvid
     for (var i = 0; i < cards.length; i++) {
       final c = cards[i];
       final from = (_v.kind == 'pisti' ? g.pile : (c.seat >= 0 ? g.slot(_posOf(c.seat)) : g.pile)) + c.offset;
-      _fly(_Flight(id: face ? c.id : null, from: from, to: to, start: now + i * 25, dur: 360, fromW: g.ccw, toW: small ? g.ow * 0.8 : g.ccw * 0.8, fromA: c.angle, toA: 0, fade: small));
+      _fly(_Flight(id: face ? c.id : null, from: from, to: to, start: now + i * 25, dur: 360, fromW: g.ccw, toW: small ? g.ow * 0.8 : g.ccw * g.taken0, fromA: c.angle, toA: 0, fade: small));
     }
     if (mounted) setState(() {});
   }
@@ -829,15 +844,15 @@ class _CardTableBoardState extends State<CardTableBoard> with SingleTickerProvid
       final layers = (taken[sd] / 6).ceil().clamp(1, 5);
       for (var k = 0; k < layers; k++) {
         out.add(Positioned(
-          left: at.dx - g.ccw * 0.4 - k,
-          top: at.dy - g.cch * 0.4 - k,
-          child: Transform.rotate(angle: 0.25 + k * 0.05, child: PlayingCard(id: null, width: g.ccw * 0.8, shadow: 0.25)),
+          left: at.dx - g.ccw * g.taken0 / 2 - k,
+          top: at.dy - g.cch * g.taken0 / 2 - k,
+          child: Transform.rotate(angle: 0.25 + k * 0.05, child: PlayingCard(id: null, width: g.ccw * g.taken0, shadow: 0.25)),
         ));
       }
       out.add(Positioned(
         left: at.dx - 50,
         width: 100,
-        top: at.dy + g.cch * 0.42 + 2,
+        top: at.dy + g.cch * (g.taken0 / 2 + 0.02) + 2,
         child: Center(child: _Chip(text: '${l10n.plCards(taken[sd])}${(pc.elementAtOrNull(sd) ?? 0) > 0 ? ' · ${l10n.plPisti(pc[sd])}' : ''}', small: true, gold: (pc.elementAtOrNull(sd) ?? 0) > 0)),
       ));
     }
@@ -993,8 +1008,9 @@ class _CardTableBoardState extends State<CardTableBoard> with SingleTickerProvid
       case 'batak':
         chips.add(_Chip(text: l10n.chipBatakHand(hn, gg['hands_total'] ?? 8, gg['mode'] == 'koz' ? l10n.optKozBatak : l10n.optBidding, v.teams ? ', ${l10n.optTeams}' : '')));
         final d = _shownDeclarer;
-        if (d != null && gg['mode'] != 'koz') chips.add(_Chip(text: l10n.chipBid(_shownBid ?? '', v.name(d))));
+        // The trump first: it is short and shares the first line on a phone.
         if (_shownTrump != null) chips.add(_Chip(text: l10n.kingTrump, suit: _shownTrump, gold: true));
+        if (d != null && gg['mode'] != 'koz') chips.add(_Chip(text: l10n.chipBid(_shownBid ?? '', v.name(d))));
       case 'king':
         chips.add(_Chip(text: l10n.chipKingHand(hn)));
         final ct = _shownContract;
@@ -1006,7 +1022,8 @@ class _CardTableBoardState extends State<CardTableBoard> with SingleTickerProvid
     return Positioned(
       left: g.felt.left + 8,
       top: g.felt.top + 8,
-      width: g.phone ? g.felt.width * 0.36 : g.felt.width * 0.3,
+      // Up to the buttons on the right (about 40 px each).
+      width: g.phone && !g.short ? g.felt.width - (v.kind == 'pisti' ? 100 : 142) : g.felt.width * 0.3,
       child: Wrap(spacing: 6, runSpacing: 6, children: chips),
     );
   }
@@ -1055,10 +1072,18 @@ class _CardTableBoardState extends State<CardTableBoard> with SingleTickerProvid
             bottom: g.size.height - g.handTop + g.lift + 10,
             child: _Compact(compact: false, child: Center(child: child)),
           );
-    if (phase == 'scored' && v.playing) return at(_ScoredPanel(v: v, since: _scoredAt, sent: _sentNext || (v.g['ready'] as List? ?? const []).contains(v.you), onNext: v.you == null ? null : () {
+    // Between two hands the felt is empty: the scores may use all of it.
+    Widget whole(Widget child, double width) => Positioned(
+          left: g.cx - width / 2,
+          width: width,
+          top: g.felt.top + 4,
+          bottom: g.size.height - g.felt.bottom + 4,
+          child: _Compact(compact: g.short, child: Center(child: child)),
+        );
+    if (phase == 'scored' && v.playing) return whole(_ScoredPanel(v: v, since: _scoredAt, sent: _sentNext || (v.g['ready'] as List? ?? const []).contains(v.you), onNext: v.you == null ? null : () {
       setState(() => _sentNext = true);
       _send({'next': true});
-    }), width: math.min(g.felt.width - 16, 520));
+    }), math.min(g.felt.width - 16, 520));
     if (!v.playing) return null;
     final who = v.name(asInt(v.t['turn']));
     if (v.myTurn) {
@@ -1207,7 +1232,10 @@ class _Compact extends InheritedWidget {
 
 /// A glass panel in the middle of the felt.
 class _Panel extends StatelessWidget {
-  const _Panel({required this.title, this.sub, required this.child});
+  const _Panel({required this.title, this.sub, required this.child, this.fill = false});
+
+  /// The child gives way when the height is short (it scrolls inside).
+  final bool fill;
   final String title;
   final String? sub;
   final Widget child;
@@ -1235,7 +1263,7 @@ class _Panel extends StatelessWidget {
               Text(sub!, textAlign: TextAlign.center, style: const TextStyle(color: GameMat.mutedOnRoom, fontSize: 12.5, height: 1.3)),
             ],
             SizedBox(height: compact ? 6 : 10),
-            child,
+            fill ? Flexible(child: child) : child,
           ]),
         ),
       );
@@ -1446,7 +1474,8 @@ class _ScoredPanel extends StatelessWidget {
     final scores = _ints(v.g['scores']);
     final rows = <TableRow>[];
     TextStyle st({bool bold = false, Color? color}) => TextStyle(color: color ?? GameMat.textOnRoom, fontWeight: bold ? FontWeight.w800 : FontWeight.w500, fontSize: 13, fontFeatures: tabular);
-    Widget cell(String s, {bool bold = false, Color? color, TextAlign align = TextAlign.right}) => Padding(padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4), child: Text(s, textAlign: align, style: st(bold: bold, color: color)));
+    final compact = _Compact.of(context);
+    Widget cell(String s, {bool bold = false, Color? color, TextAlign align = TextAlign.right}) => Padding(padding: EdgeInsets.symmetric(vertical: compact ? 1 : 4, horizontal: 4), child: Text(s, textAlign: align, style: st(bold: bold, color: color)));
     String signed(int x) => x > 0 ? '+$x' : '$x';
     Color sc(int x) => x > 0 ? const Color(0xFF7BD88F) : (x < 0 ? const Color(0xFFFF8A8C) : GameMat.mutedOnRoom);
     final sides = scores.length;
@@ -1459,12 +1488,12 @@ class _ScoredPanel extends StatelessWidget {
       }
     } else {
       final tricks = _ints(last['tricks']);
-      rows.add(TableRow(children: [cell('', align: TextAlign.left), cell(l10n.o101ColHand, bold: true), cell(l10n.cardThisHand, bold: true), cell(l10n.cardTotal, bold: true)]));
+      rows.add(TableRow(children: [cell('', align: TextAlign.left), if (v.kind != 'king') cell(l10n.o101ColHand, bold: true), cell(l10n.cardThisHand, bold: true), cell(l10n.cardTotal, bold: true)]));
       for (var sd = 0; sd < sides; sd++) {
         final t = v.kind == 'batak' && v.teams ? (tricks.elementAtOrNull(sd) ?? 0) + (tricks.elementAtOrNull(sd + 2) ?? 0) : (tricks.elementAtOrNull(sd) ?? 0);
         rows.add(TableRow(children: [
           cell(label(sd), align: TextAlign.left),
-          cell(v.kind == 'king' ? '' : '$t'),
+          if (v.kind != 'king') cell('$t'),
           cell(signed(pts.elementAtOrNull(sd) ?? 0), bold: true, color: sc(pts.elementAtOrNull(sd) ?? 0)),
           cell('${scores.elementAtOrNull(sd) ?? 0}', bold: true),
         ]));
@@ -1481,13 +1510,15 @@ class _ScoredPanel extends StatelessWidget {
     };
     return _Panel(
       title: title,
+      fill: true,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Table(
-          columnWidths: {0: const FlexColumnWidth(1.6), for (var i = 1; i <= (v.kind == 'pisti' ? sides : 3); i++) i: const FlexColumnWidth(1)},
+        // The table scrolls when it must; "go on" below it always shows.
+        Flexible(child: SingleChildScrollView(child: Table(
+          columnWidths: {0: const FlexColumnWidth(1.6), for (var i = 1; i <= (v.kind == 'pisti' ? sides : (v.kind == 'king' ? 2 : 3)); i++) i: const FlexColumnWidth(1)},
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           children: rows,
-        ),
-        const SizedBox(height: 10),
+        ))),
+        SizedBox(height: compact ? 6 : 10),
         Ticking(
           every: const Duration(milliseconds: 200),
           builder: (_) {

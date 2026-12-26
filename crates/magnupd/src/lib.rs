@@ -33,6 +33,12 @@ pub(crate) mod voice_diag;
 pub mod games;
 pub mod webapp;
 pub mod webpush;
+pub mod support_secrets;
+pub mod omni;
+pub mod widget;
+pub mod meta_hooks;
+pub mod omni_bridges;
+pub mod support_sla;
 pub mod ws;
 
 use std::net::IpAddr;
@@ -49,6 +55,15 @@ pub struct App {
     pub cfg: Config,
     pub db: db::Db,
     pub hub: hub::Hub,
+    /// Site-widget visitors connected now (support centre, 5.0).
+    pub widget: widget::Hub,
+    /// The support centre's webhooks going out, and its API keys' limits (5.0 K5e).
+    pub support_hooks: api::support::hooks::State,
+    pub support_api: api::support::rest::State,
+    /// What the support centre's assistant is doing now (5.0 K6).
+    pub support_ai: api::support::ai::State,
+    /// What waits for magnup-omni to do on other networks (5.0 K7).
+    pub bridges: api::bridges::State,
     pub voice: voice::Voice,
     /// Secret for TURN credentials; random per data directory.
     pub turn_secret: String,
@@ -147,6 +162,11 @@ impl App {
             cfg,
             db: std::sync::Mutex::new(conn),
             hub: hub::Hub::default(),
+            widget: widget::Hub::default(),
+            support_hooks: Default::default(),
+            support_api: Default::default(),
+            support_ai: Default::default(),
+            bridges: Default::default(),
             voice,
             turn_secret,
             settings: RwLock::new(st),
@@ -196,6 +216,24 @@ impl App {
                 minute += 1;
             }
         });
+        // Support centre (5.0): missed SLA deadlines, every 30 s.
+        if self.cfg.support.enabled {
+            tokio::spawn(api::support::hooks::run(self.clone()));
+            let app = self.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+                every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    every.tick().await;
+                    let a = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        support_sla::tick(&a);
+                        api::support::ai::tick(&a);
+                    })
+                    .await;
+                }
+            });
+        }
         // Game timers (quiz) and tidying, every second.
         let app = self.clone();
         tokio::spawn(async move {
@@ -329,6 +367,14 @@ impl App {
         for f in ["public_channels", "channel_hide", "saved", "media", "stats", "e2ee_channels"] {
             features.push(f.into());
         }
+        // The support centre (5.0, karar 0062, PROTOCOL §41), only where it is turned on.
+        if self.cfg.support.enabled {
+            features.push("support".into());
+        }
+        // Bridges to other networks (5.0 K7, PROTOCOL §42), where the owner named any.
+        if !api::bridges::networks(self).is_empty() {
+            features.push("bridges".into());
+        }
         let st = self.settings.read().unwrap();
         let base = self.public_url();
         let media = |f: &Option<String>| f.as_ref().map(|f| format!("{base}/media/b/{f}"));
@@ -384,6 +430,14 @@ pub fn router(app: Arc<App>) -> axum::Router {
     axum::Router::new()
         .route("/ws", get(ws::handler))
         .route("/ws/game", get(ws::game_handler))
+        .route("/support/widget.js", get(widget::script))
+        .route("/support/widget/ws", get(widget::handler))
+        .route("/support/hooks/meta/{key}", get(meta_hooks::verify).post(meta_hooks::receive))
+        .route(
+            "/support/csat/{token}",
+            get(api::support::csat::page).post(api::support::csat::submit).layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
+        )
+        .merge(api::support::rest::router())
         .route("/api/info", get(http::info))
         .route("/sdk/magnup-oyun.js", get(http::game_sdk))
         .route("/sdk/magnup.js", get(http::bot_sdk_js))

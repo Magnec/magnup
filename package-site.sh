@@ -25,6 +25,7 @@ mkdir -p "target/$OUT/www/sdk" && cp sdk/python/magnup.py sdk/js/magnup.js "targ
 # The one-line installer: curl -fsSL https://magnup.com/install | sh
 cp packaging/server/install.sh "target/$OUT/www/install"
 cp "$BIN" "target/$OUT/www/download/magnupd-linux-amd64"
+for p in magnup-omni magnup-wa-bridge; do cp "$(dirname "$BIN")/$p" "target/$OUT/www/download/$p-linux-amd64"; done
 cp "$DEB" "target/$OUT/www/download/"
 # Source code (AGPL-3.0, decision 0049): archive of the last commit, magnup.com/license#source
 if [[ -n "$(git status --porcelain)" ]]; then echo "    warning: uncommitted changes are not in the source archive"; fi
@@ -70,7 +71,7 @@ json.dump({"version": ver, "chat": "chat.magnup.com", "notes": "https://magnup.c
           open(os.path.join(d, "versions.json"), "w"), ensure_ascii=False)
 PY
 cargo build --release -p magnup-push
-cp target/release/magnup-push "target/$OUT/" && strip "target/$OUT/magnup-push" || true
+cp "${CARGO_TARGET_DIR:-target}/release/magnup-push" "target/$OUT/" && strip "target/$OUT/magnup-push" || true
 cp site/Caddyfile site/install-site.sh site/README.md "target/$OUT/"
 tar -C target -czf "$OUT.tar.gz" "$OUT"
 sha256sum "$OUT.tar.gz" > "$OUT.tar.gz.sha256"

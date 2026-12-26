@@ -12,7 +12,7 @@ pub type MemberRow = (i64, String, String, Option<i64>);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 37;
+const SCHEMA_VERSION: i64 = 38;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1192,6 +1192,497 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
                  UPDATE channels SET e2ee_epoch = e2ee_epoch + 1
                  WHERE e2ee_id IS NOT NULL AND id IN (SELECT channel_id FROM members WHERE user_id = OLD.user_id);
              END;",
+        )?;
+    }
+    // 38 (5.0, karar 0062, docs/OMNICHANNEL.md §5, PROTOCOL §41): the support centre's
+    // foundation. Every table carries `workspace_id`, and every query in
+    // `api_support.rs` is scoped by it (one business never sees another's data). Removing a
+    // workspace removes everything in it; removing an account removes its memberships and
+    // keeps its past messages and assignments without the name (SET NULL).
+    if version < 38 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sp_workspaces (
+                 id INTEGER PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 created INTEGER NOT NULL,
+                 settings TEXT NOT NULL DEFAULT '{}'
+             );
+             CREATE TABLE IF NOT EXISTS sp_members (
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'agent', 'viewer')),
+                 availability TEXT NOT NULL DEFAULT 'online' CHECK (availability IN ('online', 'busy', 'away')),
+                 added INTEGER NOT NULL,
+                 last_auto INTEGER,
+                 PRIMARY KEY (workspace_id, user_id)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS sp_members_user ON sp_members (user_id);
+             CREATE TABLE IF NOT EXISTS sp_invites (
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'agent', 'viewer')),
+                 invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 created INTEGER NOT NULL,
+                 PRIMARY KEY (workspace_id, user_id)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS sp_invites_user ON sp_invites (user_id);
+             CREATE TABLE IF NOT EXISTS sp_teams (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 created INTEGER NOT NULL
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS sp_teams_name ON sp_teams (workspace_id, name COLLATE NOCASE);
+             CREATE TABLE IF NOT EXISTS sp_team_members (
+                 team_id INTEGER NOT NULL REFERENCES sp_teams(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 PRIMARY KEY (team_id, user_id)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS sp_inboxes (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 kind TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 team_id INTEGER REFERENCES sp_teams(id) ON DELETE SET NULL,
+                 enabled INTEGER NOT NULL DEFAULT 1,
+                 settings TEXT NOT NULL DEFAULT '{}',
+                 -- The channel's secrets (bot token, mail passwords): AES-256-GCM with the
+                 -- server's support key, bound to this inbox's id. Never sent to an app.
+                 secrets TEXT,
+                 -- What magnup-omni last reported: {ok, error, info, at}.
+                 status TEXT NOT NULL DEFAULT '{}',
+                 -- WhatsApp: the approved message templates magnup-omni last read from Meta.
+                 templates TEXT NOT NULL DEFAULT '[]',
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_inboxes_ws ON sp_inboxes (workspace_id);
+             CREATE TABLE IF NOT EXISTS sp_contacts (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL DEFAULT '',
+                 email TEXT NOT NULL DEFAULT '',
+                 phone TEXT NOT NULL DEFAULT '',
+                 lang TEXT NOT NULL DEFAULT '',
+                 attrs TEXT NOT NULL DEFAULT '{}',
+                 blocked INTEGER NOT NULL DEFAULT 0,
+                 created INTEGER NOT NULL,
+                 updated INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_contacts_ws ON sp_contacts (workspace_id, updated);
+             CREATE INDEX IF NOT EXISTS sp_contacts_email ON sp_contacts (workspace_id, email COLLATE NOCASE) WHERE email <> '';
+             CREATE TABLE IF NOT EXISTS sp_contact_ids (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 contact_id INTEGER NOT NULL REFERENCES sp_contacts(id) ON DELETE CASCADE,
+                 inbox_id INTEGER NOT NULL REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 external_id TEXT NOT NULL,
+                 UNIQUE (inbox_id, external_id)
+             );
+             CREATE INDEX IF NOT EXISTS sp_contact_ids_contact ON sp_contact_ids (contact_id);
+             CREATE TABLE IF NOT EXISTS sp_conversations (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 inbox_id INTEGER NOT NULL REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 contact_id INTEGER NOT NULL REFERENCES sp_contacts(id) ON DELETE CASCADE,
+                 status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'pending', 'snoozed', 'resolved')),
+                 priority TEXT NOT NULL DEFAULT 'none' CHECK (priority IN ('none', 'low', 'medium', 'high', 'urgent')),
+                 assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 team_id INTEGER REFERENCES sp_teams(id) ON DELETE SET NULL,
+                 subject TEXT NOT NULL DEFAULT '',
+                 snooze_until INTEGER,
+                 created INTEGER NOT NULL,
+                 updated INTEGER NOT NULL,
+                 last_incoming INTEGER,
+                 first_reply_at INTEGER,
+                 resolved_at INTEGER,
+                 -- SLA deadlines (support_sla.rs) and which were missed (1 first, 2 next, 4 resolution).
+                 sla_first_due INTEGER,
+                 sla_next_due INTEGER,
+                 sla_resolve_due INTEGER,
+                 sla_breached INTEGER NOT NULL DEFAULT 0,
+                 -- Which deadlines ever applied (same bits): reports' SLA compliance.
+                 sla_tracked INTEGER NOT NULL DEFAULT 0,
+                 -- The bot: `on` while it answers, `off` once a person is in (for good).
+                 bot TEXT CHECK (bot IS NULL OR bot IN ('on', 'off'))
+             );
+             CREATE INDEX IF NOT EXISTS sp_conv_bot ON sp_conversations (updated) WHERE bot = 'on' AND status = 'open';
+             CREATE INDEX IF NOT EXISTS sp_conv_created ON sp_conversations (workspace_id, created);
+             CREATE INDEX IF NOT EXISTS sp_conv_resolved ON sp_conversations (workspace_id, resolved_at) WHERE resolved_at IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS sp_conv_sla ON sp_conversations (sla_first_due, sla_next_due, sla_resolve_due) WHERE status <> 'resolved';
+             CREATE INDEX IF NOT EXISTS sp_conv_ws ON sp_conversations (workspace_id, status, updated);
+             CREATE INDEX IF NOT EXISTS sp_conv_assignee ON sp_conversations (workspace_id, assignee_id, updated);
+             CREATE INDEX IF NOT EXISTS sp_conv_contact ON sp_conversations (contact_id, inbox_id, status);
+             CREATE TABLE IF NOT EXISTS sp_conv_labels (
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 label TEXT NOT NULL COLLATE NOCASE,
+                 PRIMARY KEY (conversation_id, label)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS sp_conv_labels_label ON sp_conv_labels (label);
+             CREATE TABLE IF NOT EXISTS sp_messages (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 inbox_id INTEGER NOT NULL REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 kind TEXT NOT NULL CHECK (kind IN ('in', 'out', 'note', 'system')),
+                 author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 body TEXT NOT NULL,
+                 external_id TEXT,
+                 delivery TEXT CHECK (delivery IS NULL OR delivery IN ('queued', 'sending', 'sent', 'delivered', 'read', 'failed')),
+                 -- When magnup-omni took a reply to send (`sending`); a stale claim is queued again.
+                 claimed_at INTEGER,
+                 error TEXT,
+                 -- A WhatsApp template reply: {name, language, params}; `body` holds its text.
+                 template TEXT,
+                 -- Sent by the workspace itself (out-of-hours reply), not by an agent.
+                 auto INTEGER NOT NULL DEFAULT 0,
+                 -- Written through the API: the key's name, and the caller's Idempotency-Key.
+                 via TEXT,
+                 idem TEXT,
+                 -- The bot's answer, and the articles it is from.
+                 bot INTEGER NOT NULL DEFAULT 0,
+                 articles TEXT,
+                 created INTEGER NOT NULL
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS sp_messages_idem ON sp_messages (workspace_id, idem) WHERE idem IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS sp_messages_outbox ON sp_messages (delivery) WHERE delivery IN ('queued', 'sending');
+             CREATE INDEX IF NOT EXISTS sp_messages_conv ON sp_messages (conversation_id, id);
+             CREATE INDEX IF NOT EXISTS sp_messages_in ON sp_messages (workspace_id, created) WHERE kind = 'in';
+             CREATE UNIQUE INDEX IF NOT EXISTS sp_messages_ext ON sp_messages (inbox_id, external_id) WHERE external_id IS NOT NULL;
+             CREATE TABLE IF NOT EXISTS sp_canned (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 short TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 created INTEGER NOT NULL
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS sp_canned_short ON sp_canned (workspace_id, short COLLATE NOCASE);
+             CREATE TABLE IF NOT EXISTS sp_reads (
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 last_read INTEGER NOT NULL,
+                 PRIMARY KEY (conversation_id, user_id)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS sp_push_pending (
+                 device_id INTEGER NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE,
+                 message_id INTEGER NOT NULL REFERENCES sp_messages(id) ON DELETE CASCADE,
+                 ts INTEGER NOT NULL,
+                 PRIMARY KEY (device_id, message_id)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS sp_audit (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 action TEXT NOT NULL,
+                 detail TEXT NOT NULL DEFAULT '{}',
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_audit_ws ON sp_audit (workspace_id, id);
+             CREATE TABLE IF NOT EXISTS sp_rules (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 enabled INTEGER NOT NULL DEFAULT 1,
+                 trigger TEXT NOT NULL,
+                 match_any INTEGER NOT NULL DEFAULT 0,
+                 conditions TEXT NOT NULL DEFAULT '[]',
+                 actions TEXT NOT NULL,
+                 stop INTEGER NOT NULL DEFAULT 0,
+                 position INTEGER NOT NULL DEFAULT 0,
+                 runs INTEGER NOT NULL DEFAULT 0,
+                 last_run INTEGER,
+                 created INTEGER NOT NULL,
+                 updated INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_rules_ws ON sp_rules (workspace_id, trigger, position);
+             CREATE TABLE IF NOT EXISTS sp_rule_runs (
+                 id INTEGER PRIMARY KEY,
+                 rule_id INTEGER NOT NULL REFERENCES sp_rules(id) ON DELETE CASCADE,
+                 conversation_id INTEGER REFERENCES sp_conversations(id) ON DELETE SET NULL,
+                 at INTEGER NOT NULL,
+                 result TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_rule_runs_rule ON sp_rule_runs (rule_id, id);
+             CREATE INDEX IF NOT EXISTS sp_rule_runs_conv ON sp_rule_runs (rule_id, conversation_id, at);
+             CREATE TABLE IF NOT EXISTS sp_csat (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 conversation_id INTEGER NOT NULL UNIQUE REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 inbox_id INTEGER NOT NULL,
+                 contact_id INTEGER NOT NULL,
+                 assignee_id INTEGER,
+                 team_id INTEGER,
+                 message_id INTEGER,
+                 token_hash TEXT NOT NULL UNIQUE,
+                 rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+                 comment TEXT NOT NULL DEFAULT '',
+                 created INTEGER NOT NULL,
+                 answered INTEGER
+             );
+             CREATE INDEX IF NOT EXISTS sp_csat_contact ON sp_csat (contact_id, inbox_id, created);
+             CREATE INDEX IF NOT EXISTS sp_csat_ws ON sp_csat (workspace_id, created);
+             CREATE INDEX IF NOT EXISTS sp_csat_msg ON sp_csat (message_id);
+             CREATE TABLE IF NOT EXISTS sp_ai (
+                 workspace_id INTEGER PRIMARY KEY REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 url TEXT NOT NULL,
+                 model TEXT NOT NULL,
+                 secret TEXT,
+                 enabled INTEGER NOT NULL DEFAULT 0,
+                 mask INTEGER NOT NULL DEFAULT 1,
+                 monthly INTEGER NOT NULL,
+                 bot TEXT NOT NULL DEFAULT '{}',
+                 last_at INTEGER,
+                 last_error TEXT
+             );
+             CREATE TABLE IF NOT EXISTS sp_ai_usage (
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 month INTEGER NOT NULL,
+                 calls INTEGER NOT NULL DEFAULT 0,
+                 tokens_in INTEGER NOT NULL DEFAULT 0,
+                 tokens_out INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (workspace_id, month)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS sp_articles (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 title TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 enabled INTEGER NOT NULL DEFAULT 1,
+                 updated INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_articles_ws ON sp_articles (workspace_id);
+             CREATE VIRTUAL TABLE IF NOT EXISTS sp_articles_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
+             CREATE TRIGGER IF NOT EXISTS sp_articles_gone AFTER DELETE ON sp_articles
+             BEGIN DELETE FROM sp_articles_fts WHERE rowid = OLD.id; END;
+             -- Bridges (5.0 K7, docs/KOPRULER.md): people's accounts on other networks...
+             CREATE TABLE IF NOT EXISTS br_accounts (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 network TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 config TEXT NOT NULL DEFAULT '{}',
+                 session TEXT,
+                 state TEXT NOT NULL,
+                 step TEXT,
+                 error TEXT,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS br_accounts_user ON br_accounts (user_id);
+             -- Accounts to be signed out on their network. Filled whichever way one goes (its
+             -- owner's account may be deleted), and kept until magnup-omni has done it.
+             CREATE TABLE IF NOT EXISTS br_gone (
+                 account_id INTEGER PRIMARY KEY,
+                 network TEXT NOT NULL,
+                 config TEXT NOT NULL,
+                 session TEXT,
+                 created INTEGER NOT NULL,
+                 claimed_at INTEGER
+             );
+             CREATE TRIGGER IF NOT EXISTS br_account_gone AFTER DELETE ON br_accounts
+             BEGIN
+                 INSERT OR REPLACE INTO br_gone (account_id, network, config, session, created) VALUES (OLD.id, OLD.network, OLD.config, OLD.session, CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+             END;
+             CREATE TABLE IF NOT EXISTS br_rooms (
+                 id INTEGER PRIMARY KEY,
+                 account_id INTEGER NOT NULL REFERENCES br_accounts(id) ON DELETE CASCADE,
+                 external_id TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 kind TEXT NOT NULL CHECK (kind IN ('dm', 'group')),
+                 muted INTEGER NOT NULL DEFAULT 0,
+                 locked INTEGER NOT NULL DEFAULT 0,
+                 last_read INTEGER NOT NULL DEFAULT 0,
+                 last_at INTEGER,
+                 UNIQUE (account_id, external_id)
+             );
+             CREATE TABLE IF NOT EXISTS br_messages (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 room_id INTEGER NOT NULL REFERENCES br_rooms(id) ON DELETE CASCADE,
+                 external_id TEXT,
+                 author TEXT NOT NULL,
+                 mine INTEGER NOT NULL,
+                 body TEXT NOT NULL,
+                 delivery TEXT,
+                 error TEXT,
+                 claimed_at INTEGER,
+                 ts INTEGER NOT NULL,
+                 edited INTEGER NOT NULL DEFAULT 0,
+                 deleted INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS br_messages_ext ON br_messages (room_id, external_id) WHERE external_id IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS br_messages_room ON br_messages (room_id, ts, id);
+             CREATE INDEX IF NOT EXISTS br_messages_unread ON br_messages (room_id, id) WHERE mine = 0;
+             CREATE INDEX IF NOT EXISTS br_messages_out ON br_messages (delivery) WHERE delivery IN ('queued', 'sending');
+             -- ... and channels that mirror one elsewhere through a bot.
+             CREATE TABLE IF NOT EXISTS br_bots (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 network TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 secret TEXT NOT NULL,
+                 state TEXT NOT NULL,
+                 error TEXT,
+                 url TEXT,
+                 channels TEXT NOT NULL DEFAULT '[]',
+                 created INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS br_links (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 bot_id INTEGER NOT NULL REFERENCES br_bots(id) ON DELETE CASCADE,
+                 channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                 external_id TEXT NOT NULL,
+                 external_name TEXT NOT NULL,
+                 webhook_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS br_links_channel ON br_links (channel_id);
+             CREATE INDEX IF NOT EXISTS br_links_bot ON br_links (bot_id);
+             CREATE TRIGGER IF NOT EXISTS br_link_gone AFTER DELETE ON br_links
+             BEGIN
+                 DELETE FROM members WHERE user_id = OLD.webhook_user AND channel_id = OLD.channel_id;
+             END;
+             CREATE TABLE IF NOT EXISTS br_link_map (
+                 link_id INTEGER NOT NULL REFERENCES br_links(id) ON DELETE CASCADE,
+                 message_id INTEGER NOT NULL,
+                 external_id TEXT NOT NULL,
+                 created INTEGER NOT NULL,
+                 PRIMARY KEY (link_id, external_id)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS br_link_map_message ON br_link_map (message_id);
+             CREATE TABLE IF NOT EXISTS br_link_out (
+                 id INTEGER PRIMARY KEY,
+                 link_id INTEGER NOT NULL REFERENCES br_links(id) ON DELETE CASCADE,
+                 message_id INTEGER NOT NULL,
+                 op TEXT NOT NULL,
+                 claimed_at INTEGER,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS br_link_out_link ON br_link_out (link_id);
+             -- In the database itself, so that no way of writing, changing or removing a message
+             -- (purges, disappearing messages) can forget a linked channel. A link never hears
+             -- its own messages; threads stay here.
+             CREATE TRIGGER IF NOT EXISTS br_said AFTER INSERT ON messages
+             WHEN NEW.channel_id IS NOT NULL AND NEW.thread IS NULL
+             BEGIN
+                 INSERT INTO br_link_out (link_id, message_id, op, created) SELECT id, NEW.id, 'new', NEW.ts FROM br_links WHERE channel_id = NEW.channel_id AND webhook_user <> NEW.from_id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS br_changed AFTER UPDATE OF text, deleted ON messages
+             WHEN NEW.channel_id IS NOT NULL AND (NEW.text IS NOT OLD.text OR NEW.deleted IS NOT OLD.deleted)
+             BEGIN
+                 INSERT INTO br_link_out (link_id, message_id, op, created) SELECT l.id, NEW.id, CASE WHEN NEW.deleted THEN 'delete' ELSE 'edit' END, CAST(strftime('%s', 'now') AS INTEGER) * 1000
+                     FROM br_links l WHERE l.channel_id = NEW.channel_id AND l.webhook_user <> NEW.from_id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS br_gone AFTER DELETE ON messages
+             WHEN OLD.channel_id IS NOT NULL AND OLD.deleted = 0
+             BEGIN
+                 INSERT INTO br_link_out (link_id, message_id, op, created) SELECT l.id, OLD.id, 'delete', CAST(strftime('%s', 'now') AS INTEGER) * 1000
+                     FROM br_links l WHERE l.channel_id = OLD.channel_id AND l.webhook_user <> OLD.from_id;
+             END;
+             CREATE TABLE IF NOT EXISTS sp_webhooks (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 url TEXT NOT NULL,
+                 events TEXT NOT NULL,
+                 secret TEXT NOT NULL,
+                 enabled INTEGER NOT NULL DEFAULT 1,
+                 -- Why it was turned off by the server: `gone` or `failing`.
+                 disabled TEXT,
+                 failing_since INTEGER,
+                 last_at INTEGER,
+                 last_status INTEGER,
+                 last_error TEXT,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_webhooks_ws ON sp_webhooks (workspace_id);
+             CREATE TABLE IF NOT EXISTS sp_webhook_queue (
+                 id INTEGER PRIMARY KEY,
+                 webhook_id INTEGER NOT NULL REFERENCES sp_webhooks(id) ON DELETE CASCADE,
+                 conversation_id INTEGER REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 event TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'sent', 'failed')),
+                 attempts INTEGER NOT NULL DEFAULT 0,
+                 http_status INTEGER,
+                 error TEXT,
+                 next_at INTEGER,
+                 done_at INTEGER,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_webhook_queue_due ON sp_webhook_queue (webhook_id, next_at) WHERE status = 'waiting';
+             CREATE INDEX IF NOT EXISTS sp_webhook_queue_hook ON sp_webhook_queue (webhook_id, id);
+             CREATE INDEX IF NOT EXISTS sp_webhook_queue_conv ON sp_webhook_queue (conversation_id);
+             CREATE TABLE IF NOT EXISTS sp_api_keys (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 -- The key acts as this member, with their role at the time of the call.
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+                 token_hash TEXT NOT NULL UNIQUE,
+                 hint TEXT NOT NULL,
+                 expires INTEGER,
+                 last_used INTEGER,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_api_keys_ws ON sp_api_keys (workspace_id);
+             -- A workspace is never left without an owner, whichever way its last one goes (their
+             -- account may be deleted): the next in rank becomes it; with nobody left, its
+             -- customers' data goes too.
+             CREATE TRIGGER IF NOT EXISTS sp_owner_left AFTER DELETE ON sp_members
+             WHEN OLD.role = 'owner' AND EXISTS (SELECT 1 FROM sp_workspaces WHERE id = OLD.workspace_id)
+              AND NOT EXISTS (SELECT 1 FROM sp_members WHERE workspace_id = OLD.workspace_id AND role = 'owner')
+             BEGIN
+                 UPDATE sp_members SET role = 'owner' WHERE workspace_id = OLD.workspace_id AND user_id =
+                     (SELECT user_id FROM sp_members WHERE workspace_id = OLD.workspace_id ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END, added LIMIT 1);
+                 DELETE FROM sp_workspaces WHERE id = OLD.workspace_id AND NOT EXISTS (SELECT 1 FROM sp_members WHERE workspace_id = OLD.workspace_id);
+             END;
+             CREATE TRIGGER IF NOT EXISTS sp_member_left AFTER DELETE ON sp_members
+             BEGIN
+                 DELETE FROM sp_api_keys WHERE user_id = OLD.user_id AND workspace_id = OLD.workspace_id;
+                 DELETE FROM sp_team_members WHERE user_id = OLD.user_id
+                     AND team_id IN (SELECT id FROM sp_teams WHERE workspace_id = OLD.workspace_id);
+                 UPDATE sp_conversations SET assignee_id = NULL
+                     WHERE workspace_id = OLD.workspace_id AND assignee_id = OLD.user_id;
+                 DELETE FROM sp_reads WHERE user_id = OLD.user_id
+                     AND conversation_id IN (SELECT id FROM sp_conversations WHERE workspace_id = OLD.workspace_id);
+             END;
+             -- A second wall behind the code: a row can only point at rows of its own
+             -- workspace, and only a member can be assigned or put in a team.
+             CREATE TRIGGER IF NOT EXISTS sp_inbox_ws BEFORE INSERT ON sp_inboxes
+             WHEN NEW.team_id IS NOT NULL AND (SELECT workspace_id FROM sp_teams WHERE id = NEW.team_id) IS NOT NEW.workspace_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_inbox_ws_u BEFORE UPDATE OF team_id, workspace_id ON sp_inboxes
+             WHEN NEW.team_id IS NOT NULL AND (SELECT workspace_id FROM sp_teams WHERE id = NEW.team_id) IS NOT NEW.workspace_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_team_member_ws BEFORE INSERT ON sp_team_members
+             WHEN NOT EXISTS (SELECT 1 FROM sp_members m JOIN sp_teams t ON t.workspace_id = m.workspace_id
+                              WHERE t.id = NEW.team_id AND m.user_id = NEW.user_id)
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_contact_id_ws BEFORE INSERT ON sp_contact_ids
+             WHEN (SELECT workspace_id FROM sp_contacts WHERE id = NEW.contact_id) IS NOT NEW.workspace_id
+               OR (SELECT workspace_id FROM sp_inboxes WHERE id = NEW.inbox_id) IS NOT NEW.workspace_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_contact_id_ws_u BEFORE UPDATE ON sp_contact_ids
+             WHEN (SELECT workspace_id FROM sp_contacts WHERE id = NEW.contact_id) IS NOT NEW.workspace_id
+               OR (SELECT workspace_id FROM sp_inboxes WHERE id = NEW.inbox_id) IS NOT NEW.workspace_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_conv_ws BEFORE INSERT ON sp_conversations
+             WHEN (SELECT workspace_id FROM sp_inboxes WHERE id = NEW.inbox_id) IS NOT NEW.workspace_id
+               OR (SELECT workspace_id FROM sp_contacts WHERE id = NEW.contact_id) IS NOT NEW.workspace_id
+               OR (NEW.team_id IS NOT NULL AND (SELECT workspace_id FROM sp_teams WHERE id = NEW.team_id) IS NOT NEW.workspace_id)
+               OR (NEW.assignee_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sp_members WHERE workspace_id = NEW.workspace_id AND user_id = NEW.assignee_id))
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_conv_ws_u BEFORE UPDATE OF workspace_id, inbox_id, contact_id, team_id, assignee_id ON sp_conversations
+             WHEN (SELECT workspace_id FROM sp_inboxes WHERE id = NEW.inbox_id) IS NOT NEW.workspace_id
+               OR (SELECT workspace_id FROM sp_contacts WHERE id = NEW.contact_id) IS NOT NEW.workspace_id
+               OR (NEW.team_id IS NOT NULL AND (SELECT workspace_id FROM sp_teams WHERE id = NEW.team_id) IS NOT NEW.workspace_id)
+               OR (NEW.assignee_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sp_members WHERE workspace_id = NEW.workspace_id AND user_id = NEW.assignee_id))
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_message_ws BEFORE INSERT ON sp_messages
+             WHEN (SELECT workspace_id FROM sp_conversations WHERE id = NEW.conversation_id) IS NOT NEW.workspace_id
+               OR (SELECT inbox_id FROM sp_conversations WHERE id = NEW.conversation_id) IS NOT NEW.inbox_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_message_frozen BEFORE UPDATE OF workspace_id, conversation_id, inbox_id ON sp_messages
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;",
         )?;
     }
     // 4.1: the account signing key's signature over the first-stage end-to-end key

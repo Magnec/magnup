@@ -1148,7 +1148,8 @@ class _OkeyBoardState extends State<OkeyBoard> {
       out.add(Positioned.fromRect(key: const ValueKey('chip'), 
         rect: g.chip,
         child: IgnorePointer(
-          child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
             child: Semantics(
               label: 'Okey: ${okeyColorNames[oc]} ${s.okey!['n']}',
               child: Container(
@@ -1301,6 +1302,8 @@ class _OkeyBoardState extends State<OkeyBoard> {
     if (_s.you == null || _s.status != 'playing' && _s.hand.isEmpty) return const [];
     final sel = _sel;
     final sorts = _SortButtons(onSort: _sort, compact: g.phone, vertical: g.side, iconsOnly: !g.side && canDiscard && g.bar!.width < 440);
+    // Beside the longer sort names there may be no room for hidden buttons.
+    final roomForActions = g.side || canDiscard || g.bar!.width >= 440;
     final actions = AnimatedOpacity(
       opacity: canDiscard ? 1 : 0,
       duration: GameMotion.of(context, GameMotion.turn),
@@ -1339,10 +1342,13 @@ class _OkeyBoardState extends State<OkeyBoard> {
     return [
       Positioned.fromRect(key: const ValueKey('bar'), 
         rect: b,
-        child: Row(children: [
-          sorts,
-          const Spacer(),
-          actions,
+        // Each shrinks inside its share; the sort names get more of a wide table.
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Flexible(flex: b.width < 440 ? 1 : 3, child: FittedBox(fit: BoxFit.scaleDown, child: sorts)),
+          if (roomForActions) ...[
+            const SizedBox(width: 8),
+            Flexible(flex: b.width < 440 ? 1 : 2, child: FittedBox(fit: BoxFit.scaleDown, child: SizedBox(height: b.height, child: actions))),
+          ],
         ]),
       ),
     ];

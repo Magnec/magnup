@@ -37,6 +37,68 @@ pub struct Config {
     /// modified source.**
     #[serde(default = "default_source_url")]
     pub source_url: String,
+    /// The support centre (5.0, karar 0062, docs/OMNICHANNEL.md).
+    #[serde(default)]
+    pub support: SupportConfig,
+    /// Bridges to other networks (5.0, karar 0062, docs/KOPRULER.md).
+    #[serde(default)]
+    pub bridges: BridgesConfig,
+}
+
+/// `[bridges]`: none unless the server's owner names them. They are run by magnup-omni
+/// (`[support] omni_listen`, `omni_token`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct BridgesConfig {
+    /// Any of `telegram`, `matrix`, `slack`, `discord`, `whatsapp`. WhatsApp allows no bridge:
+    /// numbers can be banned; each person confirms that before connecting.
+    pub networks: Vec<String>,
+    /// From https://my.telegram.org: Telegram needs them of every app.
+    pub telegram_api_id: i64,
+    pub telegram_api_hash: String,
+    /// How much history is brought when an account is connected.
+    pub history_days: i64,
+}
+
+impl Default for BridgesConfig {
+    fn default() -> Self {
+        BridgesConfig { networks: vec![], telegram_api_id: 0, telegram_api_hash: String::new(), history_days: 7 }
+    }
+}
+
+impl BridgesConfig {
+    pub fn on(&self) -> bool {
+        !self.networks.is_empty()
+    }
+}
+
+/// `[support]`: off unless the server's owner turns it on.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SupportConfig {
+    pub enabled: bool,
+    /// Who may open a workspace: "admins" (people with the Admin permission and the owner)
+    /// or "everyone" (any verified account; the official server).
+    pub create: String,
+    /// With `create = "everyone"`: the most workspaces one account may own.
+    pub max_owned: i64,
+    /// The internal API for magnup-omni (src/omni.rs): its own listener, empty = off.
+    /// A loopback address unless `omni_remote`.
+    pub omni_listen: String,
+    pub omni_token: String,
+    pub omni_remote: bool,
+    /// May workspaces connect an assistant (an OpenAI-compatible service, with a key of their
+    /// own)? Off here: nobody can.
+    pub ai: bool,
+    /// Addresses inside the network workspaces may use for it, as written in their settings: a
+    /// model on this machine, e.g. `["http://127.0.0.1:11434/v1"]`. Others must be public https.
+    pub ai_private_urls: Vec<String>,
+}
+
+impl Default for SupportConfig {
+    fn default() -> Self {
+        SupportConfig { enabled: false, create: "admins".into(), max_owned: 3, omni_listen: String::new(), omni_token: String::new(), omni_remote: false, ai: true, ai_private_urls: vec![] }
+    }
 }
 
 pub const DEFAULT_SOURCE_URL: &str = "https://github.com/Magnec/magnup";
@@ -193,6 +255,8 @@ impl Default for Config {
             directory: DirectoryConfig::default(),
             bots: BotsConfig::default(),
             source_url: default_source_url(),
+            support: SupportConfig::default(),
+            bridges: BridgesConfig::default(),
         }
     }
 }

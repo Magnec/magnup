@@ -263,7 +263,7 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(text.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MagnupColors.muted, letterSpacing: 0.6)),
+        child: Text(upperCase(text), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MagnupColors.muted, letterSpacing: 0.6)),
       );
 }
 

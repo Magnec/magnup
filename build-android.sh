@@ -26,6 +26,8 @@ for tool in cargo cargo-ndk flutter java; do
 done
 [[ -d "$ANDROID_NDK_HOME" ]] || { echo "ERROR: NDK missing: $ANDROID_NDK_HOME (sdkmanager \"ndk;$NDK_VER\")"; exit 1; }
 
+# No folder of the machine that builds goes into the program.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$ROOT=/magnup"
 echo "==> Rust core (arm64, armv7, x86_64)"
 JNI="$ROOT/app/android/app/src/main/jniLibs"
 rm -rf "$JNI"

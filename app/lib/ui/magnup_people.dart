@@ -11,6 +11,7 @@ import 'messages.dart' show dayLabel;
 import 'moderation_ui.dart';
 import 'privacy_ui.dart' show canSetDisappear, privacyFacts, showDisappearPicker;
 import 'scope.dart';
+import 'support_ui.dart' show ChannelBridges;
 import 'theme.dart';
 import 'write_picker.dart';
 import 'widgets.dart';
@@ -737,6 +738,7 @@ class _ChannelSettingsState extends State<_ChannelSettings> {
                       Text(b.writeMode == 'everyone' ? l10n.writeEveryoneHelp2 : cannotWriteText(s, b), style: TextStyle(color: MagnupColors.muted, fontSize: 13)),
                     Divider(color: MagnupColors.border),
                   ],
+                  if (manage && b.kind == 'text' && app.bridgesAvailable(s)) ChannelBridges(key: ValueKey(b.name), session: s, channel: b.name),
                   if (b.kind == 'forum')
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -1093,7 +1095,7 @@ class _PermissionOverridesState extends State<PermissionOverrides> {
           ),
           for (final g in groups.entries) ...[
             const SizedBox(height: 14),
-            Text(g.key.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
+            Text(upperCase(g.key), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
             for (final d in g.value)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1163,7 +1165,7 @@ class _Heading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
-        child: Text(text.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
+        child: Text(upperCase(text), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: MagnupColors.muted)),
       );
 }
 

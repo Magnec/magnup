@@ -432,7 +432,7 @@ class _Okey101BoardState extends State<Okey101Board> {
       final table = Rect.fromLTRB(m, m, w - m, (s.you == null ? h - m : rack.top - barH - 6));
       final shown = _dragId != null && _dragSlot != null ? placeAt(_pos, _dragId!, _dragSlot!, _cols, tiers: _tiers) : _pos;
       final kids = <Widget>[
-        Positioned.fromRect(rect: table, child: _felt(s, phone, table.size, side: short)),
+        Positioned.fromRect(rect: table, child: _felt(s, phone, table.size, side: short || table.height < 200)),
         if (s.you != null) ...[
           Positioned(left: m, right: m, top: rack.top - barH - 4, height: barH, child: _bar(s, phone)),
           Positioned.fromRect(rect: rack, child: _rackBack(rack, tiers, tileH, ledge, padX, slotAt)),
@@ -688,7 +688,12 @@ class _Okey101BoardState extends State<Okey101Board> {
                 : Column(children: [top, promptText, Expanded(child: body)]),
           ),
         ),
-        if ((s.phase == 'hand_end' || s.status == 'done') && s.lastHand != null) Positioned.fill(child: Center(child: _handEnd(s, phone))),
+        if ((s.phase == 'hand_end' || s.status == 'done') && s.lastHand != null) Positioned.fill(
+            child: LayoutBuilder(
+              // A phone on its side: smaller rather than cut off.
+              builder: (context, b) => FittedBox(fit: BoxFit.scaleDown, child: SizedBox(width: b.maxWidth.clamp(300.0, 544.0), child: _handEnd(s, phone))),
+            ),
+          ),
       ]),
     );
   }
@@ -723,7 +728,7 @@ class _Okey101BoardState extends State<Okey101Board> {
       if (s.openedNow) return (l10n.o101OpenedNow, true);
       return (l10n.o101Arrange, true);
     }
-    return ('${s.name(s.turn)} oynuyor…', false);
+    return (l10n.okeyPlaying(s.name(s.turn)), false);
   }
 
   /// The table's rules in a line: "Eşli · Katlamalı · Okey değiştirme · Gösterge".
@@ -810,7 +815,7 @@ class _Okey101BoardState extends State<Okey101Board> {
             rows: [
               for (final (k, h) in s.past.indexed) DataRow(cells: [DataCell(Text('${k + 1}')), for (var i = 0; i < s.n; i++) DataCell(Text('${h.elementAtOrNull(i) ?? 0}'))]),
               if (s.phase != 'hand_end' && s.status == 'playing')
-                DataRow(cells: [DataCell(Text('${s.handNo} (ceza)')), for (var i = 0; i < s.n; i++) DataCell(Text('${s.penalties.elementAtOrNull(i) ?? 0}'))]),
+                DataRow(cells: [DataCell(Text(l10n.o101PenaltyRow(s.handNo))), for (var i = 0; i < s.n; i++) DataCell(Text('${s.penalties.elementAtOrNull(i) ?? 0}'))]),
               if (s.phase != 'hand_end' && s.status == 'playing' && s.bonus.any((b) => b != 0))
                 DataRow(cells: [DataCell(Text(l10n.o101IndicatorRow(s.handNo))), for (var i = 0; i < s.n; i++) DataCell(Text('${s.bonus.elementAtOrNull(i) ?? 0}'))]),
               DataRow(cells: [
@@ -846,14 +851,28 @@ class _Okey101BoardState extends State<Okey101Board> {
       _SortBar(onSort: _sort, compact: phone),
       const SizedBox(width: 8),
       Expanded(
+        flex: 2,
         child: Text(info,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: p.ok && opened == null ? GameMat.gold : GameMat.mutedOnRoom, fontWeight: FontWeight.w700, fontSize: phone ? 12 : 13.5, fontFeatures: tabular)),
       ),
-      _Btn(label: label, icon: Icons.playlist_add_check_rounded, primary: p.ok && _canPlay, compact: phone, onTap: _canPlay && p.ok ? _meld : null),
       const SizedBox(width: 6),
-      _Btn(label: l10n.okeyDiscardBtn, icon: Icons.south_east_rounded, compact: phone, onTap: _canPlay && _sel != null ? () => _discard(_sel!) : null),
+      // The buttons shrink before they leave the screen (small phones, longer languages).
+      Expanded(
+        flex: 3,
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _Btn(label: label, icon: Icons.playlist_add_check_rounded, primary: p.ok && _canPlay, compact: phone, onTap: _canPlay && p.ok ? _meld : null),
+              const SizedBox(width: 6),
+              _Btn(label: l10n.okeyDiscardBtn, icon: Icons.south_east_rounded, compact: phone, onTap: _canPlay && _sel != null ? () => _discard(_sel!) : null),
+            ]),
+          ),
+        ),
+      ),
     ]);
   }
 
@@ -1207,7 +1226,8 @@ class Okey101Preview extends StatelessWidget {
           Widget row(List<(int, int)> ts) => Row(mainAxisSize: MainAxisSize.min, children: [
                 for (final (k, t) in ts.indexed) Padding(padding: const EdgeInsets.only(right: 1.5), child: OkeyTile(tile: {'id': k, 'c': t.$1, 'n': t.$2}, width: tw, shadow: 0.6)),
               ]);
-          return Center(
+          return FittedBox(
+            fit: BoxFit.scaleDown,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
                 row(const [(3, 9), (3, 10), (3, 11), (3, 12)]),

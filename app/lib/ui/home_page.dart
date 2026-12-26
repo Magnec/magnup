@@ -24,6 +24,7 @@ import 'server_dialog.dart';
 import 'settings_page.dart';
 import 'server_rail.dart';
 import 'theme.dart';
+import 'voice_ui.dart';
 import 'top_bar.dart';
 import '../l10n/l10n.dart';
 
@@ -108,7 +109,29 @@ class _HomePageState extends State<HomePage> {
           if (app.current?.isMagnup ?? false) app.toggleSearch(true);
         },
       },
-      child: _layout(context, app),
+      // A call on a phone turned on its side covers the app (its bars would leave the call a
+      // strip); the page under it stays built, so nothing typed is lost.
+      child: Stack(children: [
+        _layout(context, app),
+        if (VoiceRoomPanel.fillsScreen(context, app))
+          Positioned.fill(
+            child: Material(
+              color: const Color(0xFF090D18),
+              child: SafeArea(
+                child: Column(children: [
+                  Expanded(
+                    child: VoiceRoomPanel(
+                      session: app.current!,
+                      buffer: app.currentBuffer!,
+                      callRoom: VoiceRoomPanel.callIn(app, app.current!, app.currentBuffer!) ? app.voice.room : null,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ]),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 

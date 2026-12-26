@@ -27,41 +27,50 @@ Future<String?> chooseServerKind(BuildContext context) {
             borderRadius: BorderRadius.circular(14),
             onTap: () => Navigator.pop(ctx, kind),
             child: Container(
-              width: 250,
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: recommended ? MagnupColors.accent : MagnupColors.border, width: recommended ? 1.6 : 1),
                 color: recommended ? MagnupColors.accent.withValues(alpha: 0.06) : null,
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Icon(icon, color: MagnupColors.accent, size: 26),
-                  const Spacer(),
-                  if (recommended)
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: MagnupColors.accent, borderRadius: BorderRadius.circular(20)),
-                        child: Text(l10n.addRecommended, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                ]),
-                const SizedBox(height: 12),
-                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                Text(body, style: TextStyle(color: MagnupColors.muted, fontSize: 13, height: 1.35)),
+              child: Row(children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(color: MagnupColors.accent.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(12)),
+                  child: Icon(icon, color: MagnupColors.accent, size: 23),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      if (recommended)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(color: MagnupColors.accent, borderRadius: BorderRadius.circular(20)),
+                          child: Text(l10n.addRecommended, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.onAccent, fontSize: 11, fontWeight: FontWeight.w700)),
+                        ),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text(body, style: TextStyle(color: MagnupColors.muted, fontSize: 13, height: 1.35)),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_right, color: MagnupColors.muted),
               ]),
             ),
           );
       return AlertDialog(
         title: Text(l10n.railAddServer),
         scrollable: true,
-        content: SizedBox(width: 514, child: Wrap(spacing: 14, runSpacing: 14, children: [
+        content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           card('magnup', Icons.forum_rounded, l10n.addMagnupServer,
               l10n.addMagnupSub,
               recommended: true),
+          const SizedBox(height: 10),
           card('irc', Icons.tag_rounded, l10n.railIrcNetwork, l10n.addIrcSub),
+          const SizedBox(height: 10),
           card('discover', Icons.explore_outlined, l10n.discTitle, l10n.addDiscoverSub),
         ])),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel))],

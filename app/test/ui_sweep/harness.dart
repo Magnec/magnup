@@ -5,9 +5,12 @@
 // close, confirm) that is off screen, covered, or smaller than a finger on a phone.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magnup/core/app_state.dart';
@@ -49,9 +52,12 @@ enum Lang { tr, en, pseudoRtl }
 
 /// What a case puts on screen.
 class SweepCase {
-  SweepCase(this.name, {required this.app, this.page, this.open, this.actions = const [], this.full = true, this.wrap = true, this.after, this.readable = const []});
+  SweepCase(this.name, {required this.app, this.page, this.open, this.actions = const [], this.full = true, this.wrap = true, this.after, this.readable = const [], this.sideShot = false});
 
   final String name;
+
+  /// SWEEP_SHOTS also draws it on a phone on its side.
+  final bool sideShot;
   final AppState Function() app;
 
   /// A page to show, or [open] to call on a blank page (a dialog, a sheet, a menu).
@@ -266,7 +272,92 @@ Iterable<(Device, double)> configs(SweepCase c, Lang lang) sync* {
   }
 }
 
+/// SWEEP_SHOTS=folder writes a picture of every case instead of checking it, to look at the
+/// screens with one's own eyes: desktop (dark and light) and phone, in Turkish.
+final String? _shots = Platform.environment['SWEEP_SHOTS'];
+
+Future<void> _shoot(WidgetTester tester, SweepCase c, int no) async {
+  Directory(_shots!).createSync(recursive: true);
+  setLang(Lang.tr);
+  const pc = Size(1280, 800), phone = Size(390, 844);
+  for (final (kind, size, palette, platform) in [('masa', pc, themeNight, TargetPlatform.linux), ('gunduz', pc, themeDay, TargetPlatform.linux), ('tel', phone, themeNight, TargetPlatform.android), if (c.sideShot) ('yan', const Size(844, 390), themeNight, TargetPlatform.android)]) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    debugDefaultTargetPlatformOverride = platform;
+    MagnupColors.palette = palette;
+    final app = c.app();
+    final key = GlobalKey();
+    final old = FlutterError.onError;
+    FlutterError.onError = (_) {};
+    try {
+      await tester.pumpWidget(RepaintBoundary(
+        key: key,
+        child: AppScope(
+          state: app,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: magnupTheme(),
+            localizationsDelegates: const [AppLocalizations.delegate, ...GlobalMaterialLocalizations.delegates],
+            supportedLocales: L10n.supported,
+            locale: const Locale('tr'),
+            home: c.page != null
+                ? (c.wrap ? Scaffold(body: c.page!(app)) : c.page!(app))
+                : Scaffold(
+                    body: Align(
+                      alignment: AlignmentDirectional.topEnd,
+                      child: SizedBox.square(
+                        dimension: 48,
+                        child: Builder(builder: (context) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) => c.open!(context, app).ignore());
+                          return const SizedBox.expand();
+                        }),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ));
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      if (c.after != null) {
+        await c.after!(tester);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      final name = c.name.replaceAll(RegExp(r'[^\wçğıöşüÇĞİÖŞÜ]+'), '-');
+      await tester.runAsync(() async {
+        final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+        final png = await img.toByteData(format: ui.ImageByteFormat.png);
+        File('$_shots/${no.toString().padLeft(2, '0')}-$name-$kind.png').writeAsBytesSync(png!.buffer.asUint8List());
+      });
+    } finally {
+      FlutterError.onError = old;
+      debugDefaultTargetPlatformOverride = null;
+    }
+    await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 31));
+    }
+  }
+  MagnupColors.palette = themeNight;
+  tester.view.reset();
+}
+
+Future<void> _iconFont() async {
+  final sdk = Platform.environment['FLUTTER_ROOT'] ?? '/tmp/flutter-sdk';
+  final f = File('$sdk/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
+  if (f.existsSync()) await (FontLoader('MaterialIcons')..addFont(f.readAsBytes().then((b) => ByteData.sublistView(b)))).load();
+}
+
 void sweep(List<SweepCase> cases) {
+  if (_shots != null) {
+    setUpAll(_iconFont);
+    for (final (i, c) in cases.indexed) {
+      testWidgets(c.name, (tester) => _shoot(tester, c, i));
+    }
+    return;
+  }
   for (final c in cases) {
     for (final lang in Lang.values) {
       testWidgets('${c.name} (${lang.name})', (tester) async {

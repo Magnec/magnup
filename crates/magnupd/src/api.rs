@@ -51,6 +51,10 @@ pub(crate) mod public_ch;
 mod saved;
 #[path = "api_media.rs"]
 mod media;
+#[path = "api_support.rs"]
+pub mod support;
+#[path = "api_bridges.rs"]
+pub mod bridges;
 use crate::db::{self, CachedQuery, Conv};
 use crate::hub::event;
 use crate::util::{self, now_ms};
@@ -209,6 +213,27 @@ pub async fn handle_frame(app: &Arc<App>, conn: &mut Conn, text: &str) {
     if crate::i18n::may_hold_marker(text) {
         crate::i18n::sanitize_value(&mut req.p);
     }
+    // The support centre's assistant waits for a model: its answer comes from a task of its
+    // own, or everything else on this connection would wait with it.
+    if support::ai::waits(&req.m) && conn.hello && conn.game_only.is_none() && conn.requests.take() {
+        if let Ok(me) = conn.me().cloned() {
+            let (app, id, to) = (app.clone(), req.id, conn.id);
+            tokio::spawn(async move {
+                let r = match store::check_scope(&app, &me, &req.m, &req.p) {
+                    Ok(()) => support::ai::handle(&app, &me, &req.m, &req.p).await,
+                    Err(e) => Err(e),
+                };
+                if let Some(id) = id {
+                    let reply = match r {
+                        Ok(r) => json!({"re": id, "ok": true, "r": r}),
+                        Err(e) => json!({"re": id, "ok": false, "err": error_json(&e)}),
+                    };
+                    app.hub.send_conn(to, &reply.to_string());
+                }
+            });
+            return;
+        }
+    }
     let result = if !conn.requests.take() {
         Err(ApiError::new(code::RATE_LIMITED, tx!("error.slow_down")))
     } else {
@@ -349,6 +374,10 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         // 4.2: public channels for everyone, hiding one, saved messages, the media tab.
         "channel.hide" => public_ch::hide(app, conn, p),
         _ if m.starts_with("saved.") => saved::handle(app, conn, m, p),
+        // The support centre (5.0, karar 0062). Replies share the message rate limit.
+        "support.msg.send" if !conn.messages.take() => Err(ApiError::new(code::RATE_LIMITED, tx!("error.sending_too_fast"))),
+        _ if m.starts_with("support.") => support::handle(app, conn, m, p),
+        _ if m.starts_with("bridge.") => bridges::handle(app, conn, m, p),
         "media.list" => media::list(app, conn, p),
         "channel.topic" => channel_topic(app, conn, p),
         "channel.role" => channel_role(app, conn, p),
@@ -1776,7 +1805,7 @@ fn channel_mute(app: &App, conn: &Conn, p: &Value) -> R {
 
 // ------------------------------------------------------------------ messages
 
-const MAX_TEXT: usize = 4000;
+pub(crate) const MAX_TEXT: usize = 4000;
 
 /// A message from a webhook (or another server-side sender) into a channel it belongs to;
 /// `extra` carries cards (karar 0047).
@@ -1802,6 +1831,24 @@ pub fn post_from_server_extra(app: &App, user: i64, channel: i64, text: &str, ex
     push::on_message(app, &c, &row, &users);
     inbox::on_message(app, &c, &row, &users);
     Ok(id)
+}
+
+/// A linked channel's message changed elsewhere (`omni_bridges.rs`): `user` is the link's own
+/// account, and only its messages change.
+pub(crate) fn bridge_edit(app: &App, id: i64, user: i64, text: &str) -> Result<(), ApiError> {
+    check_text(text, false)?;
+    let c = app.db.lock().unwrap();
+    let Some(m) = db::message_by_id(&c, id)?.filter(|m| m.from_id == user && !m.deleted) else { return Ok(()) };
+    let now = now_ms();
+    db::edit_message(&c, id, text, now)?;
+    broadcast_conv(app, &c, m.conv, None, |t| event("message.edited", json!({"id": id, "target": t, "text": text, "edited": now})))
+}
+
+pub(crate) fn bridge_delete(app: &App, id: i64, user: i64) -> Result<(), ApiError> {
+    let c = app.db.lock().unwrap();
+    let Some(m) = db::message_by_id(&c, id)?.filter(|m| m.from_id == user && !m.deleted) else { return Ok(()) };
+    db::delete_message(&c, id)?;
+    broadcast_conv(app, &c, m.conv, None, |t| event("message.deleted", json!({"id": id, "target": t, "by": m.from})))
 }
 
 /// A message from the server's own account into a channel (tournament announcements):

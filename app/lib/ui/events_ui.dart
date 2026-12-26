@@ -116,7 +116,7 @@ class EventsView extends StatelessWidget {
 
   Widget _head(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
-        child: Text(t.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MagnupColors.muted, letterSpacing: 0.8)),
+        child: Text(upperCase(t), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MagnupColors.muted, letterSpacing: 0.8)),
       );
 }
 
@@ -163,7 +163,7 @@ class EventCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 6),
               decoration: BoxDecoration(color: MagnupColors.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
               child: Column(children: [
-                Text(l10n.monthShort('${starts.month}').toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: MagnupColors.accent)),
+                Text(upperCase(l10n.monthShort('${starts.month}')), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: MagnupColors.accent)),
                 Text('${starts.day}', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, height: 1.1)),
               ]),
             ),

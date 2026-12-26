@@ -118,7 +118,7 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
     final folded = _collapsed.contains(key);
     final unread = list.any((b) => b.unread > 0);
     out.add(_Header(
-      title: c.name.toUpperCase(),
+      title: upperCase(c.name),
       folded: folded,
       dot: folded && unread,
       onToggle: () {
@@ -144,7 +144,7 @@ List<Widget> magnupChannelSections(BuildContext context, AccountSession s, bool 
     final key = s.info.id;
     final open = _hiddenOpen.contains(key);
     out.add(_Header(
-      title: l10n.sideHiddenChannels(hidden.length).toUpperCase(),
+      title: upperCase(l10n.sideHiddenChannels(hidden.length)),
       folded: !open,
       onToggle: () {
         open ? _hiddenOpen.remove(key) : _hiddenOpen.add(key);

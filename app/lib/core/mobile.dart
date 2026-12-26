@@ -564,6 +564,21 @@ Future<void> _fetchOne(HttpClient client, String account, Map<String, dynamic> c
     final server = (j['server'] as String?) ?? (c['name'] as String? ?? '');
     var shown = 0;
     for (final it in (j['items'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().take(50)) {
+      // A customer's message in a support workspace (5.0): one notification per
+      // conversation, opening it; its ids never meet a chat message's.
+      if (it['type'] == 'support') {
+        final conv = it['conversation'];
+        if (conv is! num) continue;
+        await _bgNotifier.show(
+          id: 0x40000000 | (conv.toInt() & 0x3fffffff),
+          title: it['from'] as String? ?? '',
+          body: it['text'] as String? ?? '',
+          notificationDetails: details(NotificationRouter.groupOf(account), tag: NotificationRouter.groupOf(account)),
+          payload: NotifTarget(account: account, buffer: '~support', msgid: 'c${conv.toInt()}').encode(),
+        );
+        shown++;
+        continue;
+      }
       final dm = it['dm'] == true;
       final target = it['target'] as String? ?? '';
       final from = it['from'] as String? ?? '';

@@ -1987,3 +1987,179 @@ async fn voice_diag_counts_and_keeps_others_private() {
     // Nor about another room.
     assert_eq!(a.code("voice.diag", json!({"room": "#baska"})).await, "bad_request");
 }
+
+/// A site visitor's widget socket.
+struct Tab(tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, Vec<Value>, Vec<String>);
+
+impl Tab {
+    async fn open(s: &Srv, key: &str, token: Option<&str>) -> (Tab, Value) {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut req = format!("{}/support/widget/ws?key={key}", s.base.replace("http://", "ws://")).into_client_request().unwrap();
+        req.headers_mut().insert("origin", "https://dukkan.example.com".parse().unwrap());
+        let mut t = Tab(tokio_tungstenite::connect_async(req).await.unwrap().0, vec![], vec![]);
+        t.send(json!({"t": "hello", "visitor": token, "calls": true, "name": "Ziyaretçi Ayşe"})).await;
+        let w = t.until("welcome", |_| true).await;
+        (t, w)
+    }
+
+    async fn send(&mut self, v: Value) {
+        self.0.send(Message::Text(v.to_string().into())).await.unwrap();
+    }
+
+    async fn until(&mut self, t: &str, f: impl Fn(&Value) -> bool) -> Value {
+        if let Some(i) = self.1.iter().position(|v| v["t"] == t && f(v)) {
+            return self.1.remove(i);
+        }
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(10), self.0.next()).await.unwrap_or_else(|_| panic!("no {t}: {:?}", self.1)).unwrap().unwrap();
+            let Message::Text(x) = m else { continue };
+            self.2.push(x.to_string());
+            let v: Value = serde_json::from_str(&x).unwrap();
+            if v["t"] == t && f(&v) {
+                return v;
+            }
+            self.1.push(v);
+        }
+    }
+
+    async fn call(&mut self, state: &str) -> Value {
+        self.until("call", |v| v["state"] == state).await
+    }
+}
+
+/// K3e: an agent calls a site's visitor, who has no account: both hear each other; the visitor
+/// can ask for it; it ends when either leaves; the visitor learns nothing of the agent's
+/// account, and only the workspace's agents can do it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_and_a_site_visitor() {
+    let s = start_voice(|c| {
+        c.support.enabled = true;
+        c.voice.resume_seconds = 1;
+    })
+    .await;
+    let mut a = login(&s.base, &s.app, "deniz_gizli").await;
+    let mut other = login(&s.base, &s.app, "yabanci").await;
+    let ws = a.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = a.ok("support.inbox.create", json!({"ws": ws, "kind": "widget", "name": "Site", "config": {"origins": ["https://dukkan.example.com"]}})).await["id"].as_i64().unwrap();
+    let list = a.ok("support.inbox.list", json!({"ws": ws})).await;
+    let key = list["inboxes"][0]["config"]["key"].as_str().unwrap().to_string();
+    let (mut v, w) = Tab::open(&s, &key, None).await;
+    assert_eq!(w["config"]["calls"], false, "off until turned on");
+    let token = w["visitor"].as_str().unwrap().to_string();
+    v.send(json!({"t": "msg", "id": 1, "text": "merhaba"})).await;
+    v.until("ack", |_| true).await;
+    let conv = a.ok("support.conv.list", json!({"ws": ws, "status": "open"})).await["conversations"][0]["id"].as_i64().unwrap();
+    let to = json!({"ws": ws, "conversation": conv, "video": false});
+    assert_eq!(a.code("call.start", to.clone()).await, "bad_request");
+    drop(v);
+    a.ok("support.inbox.update", json!({"ws": ws, "inbox": inbox, "config": {"origins": ["https://dukkan.example.com"], "calls": true}})).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(a.code("call.start", to.clone()).await, "not_found", "nobody is there");
+    let (mut v, w) = Tab::open(&s, &key, Some(&token)).await;
+    assert_eq!(w["config"]["calls"], true);
+    let (mut v2, _) = Tab::open(&s, &key, Some(&token)).await;
+    assert_eq!(other.code("call.start", to.clone()).await, "not_found", "not a member");
+
+    // Rings in both tabs; one answers, the other stops.
+    let c = a.ok("call.start", to.clone()).await;
+    assert_eq!((&c["guest"]["name"], &c["guest"]["conversation"]), (&json!("Ziyaretçi Ayşe"), &json!(conv)));
+    let (id, room) = (c["id"].as_u64().unwrap(), c["room"].as_str().unwrap().to_string());
+    assert_eq!(v.call("ringing").await["name"], "Site");
+    v2.call("ringing").await;
+    assert_eq!(a.code("call.start", to.clone()).await, "conflict");
+    // Not another call's number, and not before it is answered.
+    v.send(json!({"t": "call.accept", "id": id + 7})).await;
+    assert_eq!(v.call("ended").await["reason"], "gone");
+    let (rtc_a, offer_a) = spawn_rtc();
+    let (rtc_v, offer_v) = spawn_rtc();
+    a.ok("voice.join", json!({"room": room})).await;
+    v.send(json!({"t": "call.accept", "id": id})).await;
+    v.call("active").await;
+    assert_eq!(v2.call("ended").await["reason"], "elsewhere");
+    let st = a.take_events("call.state").await;
+    assert!(st.iter().any(|x| x["state"] == "active"));
+    let ans = a.ok("voice.offer", json!({"room": room, "sdp": offer_a})).await;
+    rtc_a.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    // The tab that did not answer cannot take part.
+    v2.send(json!({"t": "rtc.join", "id": id})).await;
+    assert_eq!(v2.call("ended").await["reason"], "gone");
+    v.send(json!({"t": "rtc.join", "id": id})).await;
+    v.until("rtc.join", |_| true).await;
+    v.send(json!({"t": "rtc.offer", "id": id, "sdp": offer_v, "tracks": {}})).await;
+    let ans = v.until("rtc.answer", |_| true).await;
+    rtc_v.offers.send(ans["sdp"].as_str().unwrap().to_string()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let heard = || rtc_a.received.load(Ordering::SeqCst) > 20 && rtc_v.received.load(Ordering::SeqCst) > 20;
+    while Instant::now() < deadline && !heard() {
+        for off in a.take_events("voice.offer").await {
+            assert_eq!(off["tracks"].as_object().unwrap().values().next().unwrap()["user"], format!("visitor~{id}"));
+            rtc_a.offers.send(off["sdp"].as_str().unwrap().to_string()).unwrap();
+        }
+        while let Ok(x) = rtc_a.answers.try_recv() {
+            a.ok("voice.answer", json!({"room": room, "sdp": x})).await;
+        }
+        while let Ok(Some(Ok(Message::Text(t)))) = tokio::time::timeout(Duration::from_millis(20), v.0.next()).await {
+            v.2.push(t.to_string());
+            let f: Value = serde_json::from_str(&t).unwrap();
+            if f["t"] == "rtc.offer" {
+                rtc_v.offers.send(f["sdp"].as_str().unwrap().to_string()).unwrap();
+            }
+            v.1.push(f);
+        }
+        while let Ok(x) = rtc_v.answers.try_recv() {
+            v.send(json!({"t": "rtc.answer", "id": id, "sdp": x})).await;
+        }
+    }
+    assert!(heard(), "agent {} visitor {}", rtc_a.received.load(Ordering::SeqCst), rtc_v.received.load(Ordering::SeqCst));
+
+    // The visitor's page loses its socket and comes back: the call goes on.
+    v.0.close(None).await.unwrap();
+    let mut old = std::mem::take(&mut v.2);
+    let (mut v, _) = Tab::open(&s, &key, Some(&token)).await;
+    v.send(json!({"t": "call.back", "id": id})).await;
+    v.until("call.agent", |_| true).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(a.take_events("call.state").await.iter().filter(|x| x["state"] == "ended").count(), 0);
+    v.send(json!({"t": "rtc.media", "id": id, "muted": true, "camera": false})).await;
+    // The visitor hangs up: over for the agent, and a line in the conversation.
+    v.send(json!({"t": "call.end", "id": id})).await;
+    v.call("ended").await;
+    let end = wait_event(&mut a, "call.state").await;
+    assert_eq!((&end["state"], &end["reason"]), (&json!("ended"), &json!("ended")));
+    let line = |s: &Srv| -> Value {
+        let t: String = s.app.db.lock().unwrap().query_row("SELECT body FROM sp_messages WHERE kind = 'system' ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+        serde_json::from_str(&t).unwrap()
+    };
+    assert_eq!((&line(&s)["event"], &line(&s)["state"], &line(&s)["by"]), (&json!("call"), &json!("ended"), &json!("deniz_gizli")));
+
+    // The visitor asks; the agent answers, and it is on at once.
+    v.send(json!({"t": "call.ask", "video": true})).await;
+    v.call("waiting").await;
+    let ask = wait_event(&mut a, "support.call.asked").await;
+    // The end of the last call's request is told of too.
+    let ask = if ask["over"] == true { wait_event(&mut a, "support.call.asked").await } else { ask };
+    assert_eq!((&ask["conversation"], &ask["name"], &ask["video"]), (&json!(conv), &json!("Ziyaretçi Ayşe"), &json!(true)));
+    let id = a.ok("call.start", json!({"ws": ws, "conversation": conv, "video": true})).await["id"].as_u64().unwrap();
+    v.call("active").await;
+    // Closing the page ends it after a moment.
+    old.append(&mut v.2);
+    v.0.close(None).await.unwrap();
+    drop(v);
+    loop {
+        let e = wait_event(&mut a, "call.state").await;
+        if e["id"] == id && e["state"] == "ended" {
+            break;
+        }
+    }
+
+    // With no agent here, a visitor hears so.
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (mut v, _) = Tab::open(&s, &key, Some(&token)).await;
+    v.send(json!({"t": "call.ask"})).await;
+    v.call("nobody").await;
+    old.append(&mut v.2);
+    assert!(!old.iter().any(|f| f.contains("deniz_gizli")), "the agent's username reached the visitor");
+    let used: i64 = s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM voice_sessions", [], |r| r.get(0)).unwrap();
+    assert_eq!(used, 0);
+}

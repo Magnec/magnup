@@ -168,7 +168,7 @@ class _TemplatePickerState extends State<_TemplatePicker> {
   Widget _head(String text, {Widget? action}) => Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 12, 4),
         child: Row(children: [
-          Expanded(child: Text(text.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MagnupColors.muted, letterSpacing: 0.7))),
+          Expanded(child: Text(upperCase(text), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MagnupColors.muted, letterSpacing: 0.7))),
           if (action != null) action,
         ]),
       );

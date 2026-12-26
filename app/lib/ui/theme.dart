@@ -492,6 +492,8 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
   final p = MagnupColors.palette;
   final brightness = p.dark ? Brightness.dark : Brightness.light;
   final radius = BorderRadius.circular(10);
+  // A selected chip, a tonal button: the accent laid thinly over the panel.
+  final tint = Color.alphaBlend(p.accent.withValues(alpha: p.dark ? 0.20 : 0.13), p.panel);
   final base = ThemeData(
     brightness: brightness,
     useMaterial3: true,
@@ -505,6 +507,20 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
       secondary: p.accent,
       onSurface: p.text,
       outline: p.border,
+      // The rest from the palette too: what Material derives from the seed (brownish from a
+      // coral accent) would show in chips, helper texts, tables and tonal buttons.
+      onSurfaceVariant: p.muted,
+      outlineVariant: p.border,
+      secondaryContainer: tint,
+      onSecondaryContainer: p.text,
+      primaryContainer: tint,
+      onPrimaryContainer: p.text,
+      surfaceContainerLowest: p.bg,
+      surfaceContainerLow: p.panel,
+      surfaceContainer: p.panel2,
+      surfaceContainerHigh: p.panel2,
+      surfaceContainerHighest: p.panel2,
+      error: p.danger,
     ),
   );
   return base.copyWith(
@@ -519,6 +535,8 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       backgroundColor: p.panel,
       surfaceTintColor: Colors.transparent,
+      // A page inside a dialog would paint over its round corners.
+      clipBehavior: Clip.antiAlias,
       elevation: 16,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: p.border)),
       titleTextStyle: TextStyle(fontFamily: fontFamily, fontSize: 20, fontWeight: FontWeight.w700, color: p.text),
@@ -591,12 +609,33 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
         selectedForegroundColor: p.text,
         foregroundColor: p.muted,
         side: BorderSide(color: p.border),
+        shape: RoundedRectangleBorder(borderRadius: radius),
       ),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.onAccent : p.muted),
       trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.panel2),
       trackOutlineColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.border),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: p.panel2,
+      selectedColor: tint,
+      disabledColor: p.panel2,
+      checkmarkColor: p.accent,
+      deleteIconColor: p.muted,
+      iconTheme: IconThemeData(color: p.muted, size: 16),
+      labelStyle: TextStyle(fontFamily: fontFamily, fontSize: 13, fontWeight: FontWeight.w600, color: p.text),
+      side: WidgetStateBorderSide.resolveWith((s) => BorderSide(color: s.contains(WidgetState.selected) ? p.accent.withValues(alpha: 0.55) : p.border)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      side: BorderSide(color: p.muted, width: 1.6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      checkColor: WidgetStatePropertyAll(p.onAccent),
+    ),
+    dataTableTheme: DataTableThemeData(
+      headingTextStyle: TextStyle(fontFamily: fontFamily, fontSize: 12.5, fontWeight: FontWeight.w600, color: p.muted),
+      dataTextStyle: TextStyle(fontFamily: fontFamily, fontSize: 13.5, color: p.text),
     ),
     sliderTheme: SliderThemeData(activeTrackColor: p.accent, thumbColor: p.accent, inactiveTrackColor: p.border),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
@@ -626,6 +665,10 @@ ThemeData magnupTheme({String? fontFamily = 'Manrope'}) {
       filled: true,
       fillColor: p.panel2,
       hintStyle: TextStyle(color: p.muted),
+      labelStyle: TextStyle(color: p.muted),
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+          (s) => TextStyle(color: s.contains(WidgetState.error) ? p.danger : (s.contains(WidgetState.focused) ? p.accent : p.muted), fontWeight: FontWeight.w600)),
+      helperStyle: TextStyle(color: p.muted, fontSize: 12.5, height: 1.35),
       border: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: p.border)),
       enabledBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: p.border)),
       focusedBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: p.accent, width: 1.6)),

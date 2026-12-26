@@ -1141,3 +1141,108 @@ mod table_tests {
     }
 }
 
+
+/// Real tables for the app's screen tests (app/test/ui_sweep_games_test.dart): every built-in
+/// game waiting, in the middle and over, as the people at the table see it. Run by hand when
+/// a game's view changes:
+///   cargo test -p magnupd --lib games_for_the_app -- --ignored
+#[cfg(test)]
+mod app_fixtures {
+    use super::*;
+
+    /// One table with people in every seat; `steps` moves by the computer's rules, then on
+    /// until it is seat 0's turn, or until the game is in the phase `until`.
+    fn play(kind: &str, seats: usize, spec: ClockSpec, options: Value, steps: Option<usize>, until: Option<&str>) -> Table {
+        let now = crate::util::now_ms();
+        let k = super::kind(kind).unwrap();
+        let mut t = Table::new(7, kind, &k.name(), k.min, seats, "#oyun", (10, "deniz".into()), options, now);
+        for (i, n) in ["ece_yilmaz", "mert", "zeynep_uzun_isim"].iter().enumerate().take(seats - 1) {
+            t.seats[i + 1] = Seat::Person(11 + i as i64, n.to_string());
+        }
+        t.spec = spec;
+        t.seat_ratings = vec![1284.0, 1251.0, 1198.0, 1320.0][..seats].iter().map(|r| Some(*r as i64 as _)).collect();
+        t.rng = test_rng(5);
+        t.say(11, "ece_yilmaz", "iyi oyunlar", now).unwrap();
+        t.say(10, "deniz", "iyi oyunlar, kolay gelsin", now).unwrap();
+        let Some(steps) = steps else {
+            t.seats[1] = Seat::Empty;
+            return t;
+        };
+        t.start(false, now).unwrap();
+        let opening = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3", "g8f6", "d2d4", "e5d4", "c3d4", "c5b4", "c1d2", "b4d2", "b1d2", "d7d5", "e4d5", "f6d5"];
+        for i in 0..steps + 60 {
+            let g = t.game.as_mut().unwrap();
+            let here = match until {
+                Some(p) => g.view(Some(0))["phase"] == p,
+                // Everyone rolls once: seat 0's turn does not come again.
+                None => i >= steps && (g.waiting().contains(&0) || kind == "dice"),
+            };
+            if here || g.outcome().is_some() {
+                break;
+            }
+            let Some(s) = g.waiting().into_iter().next_back() else {
+                g.tick(now + 60_000 * (i as i64 + 1), &mut t.rng);
+                continue;
+            };
+            match kind {
+                "chess" => {
+                    let Some(m) = opening.get(i) else { break };
+                    g.play(s, &json!({"from": &m[..2], "to": &m[2..]}), &mut t.rng).unwrap();
+                }
+                "quiz" => g.play(s, &json!({"answer": (s + i) % 4}), &mut t.rng).unwrap(),
+                _ => {
+                    if !g.bot_move(s, &mut t.rng) {
+                        // Between two hands of a card game everyone says "go on".
+                        let _ = g.play(s, &json!({"next": true}), &mut t.rng);
+                    }
+                }
+            }
+        }
+        t.check_end();
+        let turn = t.turn();
+        t.start_clock(now);
+        if let Clock::Chess { left, running, .. } = &mut t.clock {
+            (left[0], left[1], *running) = (412_000, 367_000, turn);
+        }
+        t
+    }
+
+    #[test]
+    #[ignore = "writes the app's test data"]
+    fn games_for_the_app() {
+        let turn = ClockSpec { chess: None, per_move: 45_000 };
+        let clock = ClockSpec { chess: Some((600_000, 5_000)), per_move: 0 };
+        let mut out = serde_json::Map::new();
+        for (kind, seats, spec, options, mid) in [
+            ("xox", 2, turn, json!({}), 4),
+            ("rps", 2, turn, json!({}), 3),
+            ("dice", 4, turn, json!({}), 2),
+            ("quiz", 4, ClockSpec::default(), json!({"count": 5}), 5),
+            ("chess", 2, clock, json!({}), 18),
+            ("tavla", 2, turn, json!({}), 30),
+            ("okey", 4, turn, json!({}), 22),
+            ("okey101", 4, turn, json!({}), 26),
+            ("dama", 2, turn, json!({}), 24),
+            ("pisti", 4, turn, json!({}), 22),
+            ("batak", 4, turn, json!({}), 24),
+            ("king", 4, turn, json!({}), 14),
+        ] {
+            let mut moments = vec![("waiting", None, None), ("start", Some(0), None), ("playing", Some(mid), None), ("done", Some(4000), None)];
+            if matches!(kind, "pisti" | "batak" | "king") {
+                moments.push(("scored", Some(400), Some("scored")));
+            }
+            for (name, steps, until) in moments {
+                let mut t = play(kind, seats, spec, options.clone(), steps, until);
+                if name == "done" && t.status != Status::Done {
+                    t.force_end(vec![0], tx!("game.reason.withdrew", user = "ece_yilmaz"), crate::util::now_ms());
+                }
+                let frame = t.view_for(10).to_string();
+                let text = crate::i18n::render_frame(&frame, crate::i18n::Lang::from_tag("tr"));
+                out.insert(format!("{kind}/{name}"), serde_json::from_str(&text).unwrap());
+            }
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/test/fixtures/game_tables.json");
+        std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_string(&Value::Object(out)).unwrap() + "\n").unwrap();
+    }
+}

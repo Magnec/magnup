@@ -50,10 +50,12 @@ Future<void> showPollDialog(BuildContext context, AccountSession s, Buffer b) as
                 title: Text(l10n.pollAnon),
                 subtitle: Text(l10n.pollAnonSub, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
               ),
-              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
-                Text(l10n.pollDuration),
-                DropdownButton<int>(
-                  value: hours,
+              const SizedBox(height: 8),
+              // Like the other forms' lists (an event's length, its place).
+              DropdownButtonFormField<int>(
+                  initialValue: hours,
+                  isExpanded: true,
+                  decoration: InputDecoration(labelText: l10n.pollDuration),
                   onChanged: (v) => set(() => hours = v ?? 24),
                   items: [
                     DropdownMenuItem(value: 1, child: Text(l10n.durHours(1))),
@@ -63,8 +65,7 @@ Future<void> showPollDialog(BuildContext context, AccountSession s, Buffer b) as
                     DropdownMenuItem(value: 72, child: Text(l10n.durDays(3))),
                     DropdownMenuItem(value: 168, child: Text(l10n.durWeeks(1))),
                   ],
-                ),
-              ]),
+              ),
             ]),
           ),
         ),

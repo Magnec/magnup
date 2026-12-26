@@ -163,6 +163,7 @@ class _MessageListState extends State<MessageList> {
     return chat.contains(prev.kind) &&
         chat.contains(cur.kind) &&
         prev.from == cur.from &&
+        bridgeOf(prev)?.name == bridgeOf(cur)?.name &&
         cur.replyTo == null &&
         _sameDay(prev.time, cur.time) &&
         cur.time.difference(prev.time).inMinutes.abs() < 5;
@@ -491,6 +492,8 @@ class _LineViewState extends State<LineView> {
         ? [for (final sp in line.spans) sp.withText(sp.text.replaceAll(Palette.codePattern, '').trimRight())]
         : line.spans;
 
+    // Said on another network in a linked channel (5.0 K7): under that person's name.
+    final there = bridgeOf(line);
     final body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (!widget.grouped)
         Padding(
@@ -500,13 +503,14 @@ class _LineViewState extends State<LineView> {
               child: _nickTarget(
                 from,
                 Text(
-                  line.kind == LineKind.notice ? '-$from-' : (deletedAccount.hasMatch(from) ? l10n.msgsDeletedUser : from),
+                  line.kind == LineKind.notice ? '-$from-' : (there?.name ?? (deletedAccount.hasMatch(from) ? l10n.msgsDeletedUser : from)),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: nickColor),
                 ),
               ),
             ),
-            if (cb.bots.contains(from.toLowerCase())) ...[const SizedBox(width: 6), const BotTag()],
+            if (there != null) ...[const SizedBox(width: 6), BridgeTag(network: there.network)]
+            else if (cb.bots.contains(from.toLowerCase())) ...[const SizedBox(width: 6), const BotTag()],
             if (widget.role != null && widget.role != 'Member') ...[
               const SizedBox(width: 6),
               RoleIcon(role: widget.role!, size: 15),
@@ -612,7 +616,7 @@ class _LineViewState extends State<LineView> {
                           child: Text(hhmm(line.time), style: TextStyle(fontSize: 11, color: MagnupColors.muted)),
                         )
                       : null)
-                  : _nickTarget(from, NickAvatar(nick: from, size: 42)),
+                  : _nickTarget(from, NickAvatar(nick: there?.name ?? from, size: 42, stranger: there != null)),
             ),
             const SizedBox(width: 14),
             Expanded(child: body),
@@ -860,7 +864,7 @@ class _ReplyQuote extends StatelessWidget {
         if (r == null)
           Text(l10n.msgsReplyMissing, style: TextStyle(fontSize: 13, color: MagnupColors.muted, fontStyle: FontStyle.italic))
         else ...[
-          Text(r.from ?? '', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: MagnupColors.nick(r.from ?? ''))),
+          Text(bridgeOf(r)?.name ?? r.from ?? '', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: MagnupColors.nick(r.from ?? ''))),
           const SizedBox(width: 6),
           Flexible(
             child: Text(r.text,
@@ -1159,7 +1163,7 @@ class _EmojiPopoverState extends State<_EmojiPopover> {
 
   Widget _head(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
-        child: Text(t.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MagnupColors.muted, letterSpacing: 0.6)),
+        child: Text(upperCase(t), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MagnupColors.muted, letterSpacing: 0.6)),
       );
 
   @override

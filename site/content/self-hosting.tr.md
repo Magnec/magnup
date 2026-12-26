@@ -84,6 +84,23 @@ Uygulama kapalıyken bildirimler için sunucun uyandırma sinyallerini Magnup'ı
 iletir. Panelde **Ayarlar → Telefon bildirimleri**. Sinyaller mesaj içeriği taşımaz. Boş bırakırsan
 yalnızca UnifiedPush kullanan telefonlar bildirim alır.
 
+## Destek merkezi ve köprüler
+
+5.0 ile gelir, ikisi de kapalı kurulur. Açmak için `/etc/magnupd/magnupd.toml` dosyasında:
+
+```toml
+[support]
+enabled = true          # müşterilerle yazışma: site balonu, e-posta, Telegram, WhatsApp Business…
+
+[bridges]
+networks = ["telegram", "matrix", "slack", "discord"]   # kullanıcıların kendi hesapları ve kanal eşleme
+```
+
+Sonra `systemctl restart magnupd magnup-omni`. Destek açılınca uygulamada, yöneticinin kenar
+çubuğunda **Destek** görünür ve ilk çalışma alanı oradan kurulur. Telegram köprüsü ayrıca
+[my.telegram.org](https://my.telegram.org) adresinden alınan `telegram_api_id` ve `telegram_api_hash`
+ister. WhatsApp kişisel hesap köprüsünü (`"whatsapp"`) WhatsApp yasaklar, numara kapatılabilir.
+
 ## Güncelleme
 
 Aynı komutu yeniden çalıştır; ayarlar ve veriler korunur, veritabanı gerekirse kendiliğinden yükseltilir:

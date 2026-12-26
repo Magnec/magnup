@@ -4,6 +4,7 @@
 // and the table's voice. The server referees; this screen shows and proposes.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -313,10 +314,17 @@ class _GameScreenState extends State<GameScreen> {
       chatUnread: _chatUnread,
     );
 
+    // The table is a picture: its labels grow with the text size only as far as the board
+    // keeps its room (chat, rules and dialogs follow the full size).
+    final outer = MediaQuery.of(context);
     return Scaffold(
       backgroundColor: GameMat.roomEdge,
+      // The keyboard (table chat) covers the table instead of squeezing it.
+      resizeToAvoidBottomInset: false,
       body: GameRoom(
-        child: SafeArea(
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: short ? 1.1 : (phone ? 1.2 : 1.3),
+          child: SafeArea(
           child: Stack(children: [
             Column(children: [
               _TopBar(
@@ -336,8 +344,8 @@ class _GameScreenState extends State<GameScreen> {
                   Expanded(child: table),
                   if (wide && _panelOpen)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 4, 12, 12),
-                      child: SizedBox(width: 340, child: GlassPanel(child: panel)),
+                      padding: EdgeInsets.fromLTRB(0, 4, 12, 12 + math.max(0, outer.viewInsets.bottom - 64)),
+                      child: SizedBox(width: 340, child: MediaQuery(data: outer, child: GlassPanel(child: panel))),
                     ),
                 ]),
               ),
@@ -365,6 +373,7 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ),
           ]),
+          ),
         ),
       ),
     );
@@ -387,7 +396,8 @@ class _GameScreenState extends State<GameScreen> {
       backgroundColor: const Color(0xF21A130E),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SizedBox(
-        height: MediaQuery.sizeOf(ctx).height * 0.72,
+        // The keyboard lifts the sheet instead of eating it.
+        height: math.min(MediaQuery.sizeOf(ctx).height * 0.72 + MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.sizeOf(ctx).height - 40),
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
           child: AnimatedBuilder(
@@ -539,11 +549,12 @@ class _TopBar extends StatelessWidget {
           child: Center(child: gameIconWidget(t['kind'] as String? ?? '', color: GameMat.gold, size: 20)),
         ),
         const SizedBox(width: 10),
-        Flexible(
+        // Takes the rest of the bar, so the buttons stand at its end.
+        Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(gameName(t), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GameMat.textOnRoom, fontWeight: FontWeight.w800, fontSize: 17)),
             Text(
-              [placeText, if (time != null) time, if (watchers > 0) '$watchers izleyici'].join('  ·  '),
+              [placeText, if (time != null) time, if (watchers > 0) l10n.gWatchers(watchers)].join('  ·  '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: GameMat.mutedOnRoom, fontSize: 12),
@@ -551,9 +562,7 @@ class _TopBar extends StatelessWidget {
           ]),
         ),
         if (middle != null)
-          Expanded(flex: 2, child: Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: middle)))
-        else
-          const Spacer(),
+          Expanded(flex: 2, child: Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: middle))),
         if (!phone)
           _BarButton(
             icon: panelOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined,
@@ -663,12 +672,15 @@ class _TableArea extends StatelessWidget {
 
     final turnPill = _TurnPill(t: t);
     // My plate with the turn pill beside it (never over the board's edge).
-    Widget minePlate() => Row(mainAxisSize: MainAxisSize.min, children: [
-          if (!phone) const SizedBox(width: 162),
-          Flexible(child: plate(me)),
-          const SizedBox(width: 12),
-          SizedBox(width: 150, child: Align(alignment: Alignment.centerLeft, child: turnPill)),
-        ]);
+    Widget minePlate() => LayoutBuilder(builder: (context, box) {
+          final pill = math.min(150.0, box.maxWidth * 0.36);
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            if (!phone) SizedBox(width: pill + 12),
+            Flexible(child: plate(me)),
+            const SizedBox(width: 12),
+            SizedBox(width: pill, child: Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, child: turnPill))),
+          ]);
+        });
 
     if (waiting) {
       return Padding(padding: const EdgeInsets.all(12), child: board);
@@ -694,7 +706,7 @@ class _TableArea extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 5),
                     child: SizedBox(
                       height: n > 2 ? 48 : 60,
-                      child: FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown, child: SizedBox(width: 200, child: plate(o))),
+                      child: FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown, child: SizedBox(width: kind == 'chess' ? 240 : 200, child: plate(o))),
                     ),
                   ),
                 turnPill,
@@ -746,11 +758,11 @@ class _TableArea extends StatelessWidget {
           const SizedBox(height: 8),
           Expanded(
             child: Row(children: [
-              plate(left, vertical: true),
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: plate(left, vertical: true)),
               const SizedBox(width: 10),
               Expanded(child: board),
               const SizedBox(width: 10),
-              plate(right, vertical: true),
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: plate(right, vertical: true)),
             ]),
           ),
           const SizedBox(height: 8),
@@ -899,12 +911,15 @@ class _WaitingRoom extends StatelessWidget {
     final elo = (t['elo'] as List<dynamic>? ?? const []);
     final time = t['time'] as String?;
     final cat = (t['options'] as Map?)?['category'] as String? ?? cardOptionsLabel(t);
+    // Low screens (a phone on its side): no picture, smaller seats, so "start" is in sight.
+    final height = MediaQuery.sizeOf(context).height;
+    final low = height < 500;
     return Center(
       child: SingleChildScrollView(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
+          constraints: BoxConstraints(maxWidth: low ? 720 : 640),
           child: Container(
-            padding: const EdgeInsets.all(24),
+            padding: EdgeInsets.all(low ? 14 : 24),
             decoration: BoxDecoration(
               gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF2C2017), Color(0xFF1C140F)]),
               borderRadius: BorderRadius.circular(22),
@@ -912,24 +927,25 @@ class _WaitingRoom extends StatelessWidget {
               boxShadow: tableShadow,
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ClipRRect(
+              if (!low) ClipRRect(
                 borderRadius: BorderRadius.circular(14),
                 child: SizedBox(
-                  height: 120,
+                  height: height < 700 ? 84 : 120,
                   child: Stack(children: [
                     Positioned.fill(child: CustomPaint(painter: gameBackdrop(t['kind'] as String? ?? ''))),
                     Positioned.fill(child: Padding(padding: const EdgeInsets.all(12), child: gameArt(t['kind'] as String? ?? ''))),
                   ]),
                 ),
               ),
-              const SizedBox(height: 16),
-              Text(l10n.gTableOf(gameName(t)), style: const TextStyle(color: GameMat.textOnRoom, fontSize: 22, fontWeight: FontWeight.w800)),
+              if (!low) const SizedBox(height: 16),
+              Text(l10n.gTableOf(gameName(t)), textAlign: TextAlign.center, style: TextStyle(color: GameMat.textOnRoom, fontSize: low ? 18 : 22, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(
                 [if (time != null) l10n.gTimeIs(time), if (cat != null) cat, l10n.gPlayersCount(filled, seats.length)].join('  ·  '),
+                textAlign: TextAlign.center,
                 style: const TextStyle(color: GameMat.mutedOnRoom),
               ),
-              const SizedBox(height: 22),
+              SizedBox(height: low ? 12 : 22),
               Wrap(alignment: WrapAlignment.center, spacing: 14, runSpacing: 14, children: [
                 for (var i = 0; i < seats.length; i++)
                   _SeatCard(
@@ -937,10 +953,11 @@ class _WaitingRoom extends StatelessWidget {
                     rating: i < elo.length ? asInt(elo[i]) : null,
                     host: i == 0,
                     me: i == you,
+                    low: low,
                     onSit: seats[i] == null && you == null ? () => call('game.join', {'seat': i}) : null,
                   ),
               ]),
-              const SizedBox(height: 24),
+              SizedBox(height: low ? 12 : 24),
               if (host) ...[
                 if (filled >= min || canBots)
                   FilledButton.icon(
@@ -954,6 +971,7 @@ class _WaitingRoom extends StatelessWidget {
                   filled < min
                       ? (canBots ? l10n.gWaitingBots : l10n.gWaitingMinPlayers(min))
                       : (seats.length == 2 ? l10n.gAutoStart : l10n.gStartWhenReady),
+                  textAlign: TextAlign.center,
                   style: const TextStyle(color: GameMat.mutedOnRoom),
                 ),
               ] else if (you == null) ...[
@@ -1058,7 +1076,10 @@ class _TourneyWaiting extends StatelessWidget {
 }
 
 class _SeatCard extends StatelessWidget {
-  const _SeatCard({required this.name, required this.rating, required this.host, required this.me, this.onSit});
+  const _SeatCard({required this.name, required this.rating, required this.host, required this.me, this.onSit, this.low = false});
+
+  /// Smaller, on a low screen.
+  final bool low;
   final String? name;
   final int? rating;
   final bool host, me;
@@ -1070,7 +1091,9 @@ class _SeatCard extends StatelessWidget {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       width: 132,
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
+      // Every seat as tall as a taken one, so the row is even.
+      constraints: BoxConstraints(minHeight: low ? 116 : 154),
+      padding: EdgeInsets.symmetric(vertical: low ? 9 : 16, horizontal: 10),
       decoration: BoxDecoration(
         color: empty ? Colors.white.withValues(alpha: 0.03) : Colors.white.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(16),
@@ -1079,13 +1102,13 @@ class _SeatCard extends StatelessWidget {
       child: Column(children: [
         empty
             ? Container(
-                width: 52,
-                height: 52,
+                width: low ? 40 : 52,
+                height: low ? 40 : 52,
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: GameMat.mutedOnRoom.withValues(alpha: 0.5), width: 1.5)),
                 child: const Icon(Icons.add_rounded, color: GameMat.mutedOnRoom),
               )
-            : NickAvatar(nick: name!, size: 52),
-        const SizedBox(height: 10),
+            : NickAvatar(nick: name!, size: low ? 40 : 52),
+        SizedBox(height: low ? 6 : 10),
         Text(empty ? l10n.gameEmptySeat : name!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: empty ? GameMat.mutedOnRoom : GameMat.textOnRoom, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         if (!empty && rating != null) RankBadge(rating: rating!, compact: true),
@@ -1141,6 +1164,8 @@ class _SidePanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 8, 4, 0),
         child: Row(children: [
+          // Long names and large text: the tabs slide, the close button stays.
+          Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
           for (var i = 0; i < tabs.length; i++)
             Padding(
               padding: const EdgeInsets.only(right: 4),
@@ -1154,7 +1179,7 @@ class _SidePanel extends StatelessWidget {
                 ),
               ),
             ),
-          const Spacer(),
+          ]))),
           IconButton(tooltip: l10n.commonClose, onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 18, color: GameMat.mutedOnRoom)),
         ]),
       ),
@@ -1242,11 +1267,7 @@ class _BottomBar extends StatelessWidget {
     final seats = seatsOf(t).map((x) => x?.toLowerCase()).toSet();
     // Spectators may listen; only players speak (karar 0044).
     final listener = you == null;
-    return Padding(
-      padding: inline ? EdgeInsets.zero : EdgeInsets.fromLTRB(phone ? 8 : 16, 2, phone ? 8 : 16, phone ? 8 : 12),
-      child: Row(mainAxisSize: inline ? MainAxisSize.min : MainAxisSize.max, children: [
-        if (you != null) ReactionBar(onReact: onReact, compact: phone) else Flexible(child: Text(l10n.okeyWatchingShort, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GameMat.mutedOnRoom))),
-        if (inline) const SizedBox(width: 10) else const Spacer(),
+    final voice = <Widget>[
         // Who is in the table's voice, a green ring around whoever speaks (karar 0048 §E).
         if (people.isNotEmpty)
           Padding(
@@ -1298,6 +1319,13 @@ class _BottomBar extends StatelessWidget {
               ),
           ]),
         ],
+    ];
+    return Padding(
+      padding: inline ? EdgeInsets.zero : EdgeInsets.fromLTRB(phone ? 8 : 16, 2, phone ? 8 : 16, phone ? 8 : 12),
+      child: Row(mainAxisSize: inline ? MainAxisSize.min : MainAxisSize.max, children: [
+        if (you != null) ReactionBar(onReact: onReact, compact: phone) else Flexible(child: Text(l10n.okeyWatchingShort, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GameMat.mutedOnRoom))),
+        SizedBox(width: inline ? 10 : 8),
+        if (inline) ...voice else Expanded(child: Row(mainAxisAlignment: MainAxisAlignment.end, children: voice)),
       ]),
     );
   }

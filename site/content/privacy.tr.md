@@ -60,6 +60,12 @@ verilere erişemez.
   ve bot kataloğunu da tutar. Listeye katılan sunucunun adı, adresi, açıklaması ve üye sayıları;
   kataloğa gönderilen botun bilgileri herkese açıktır. Bir sunucuyu şikâyet edenin ve kataloğa
   bot gönderenin IP adresi, kötüye kullanımı önlemek için kayıtla birlikte saklanır.
+- **Destek merkezi:** bir işletme destek alanı açtıysa müşterilerinin adı, e-postası, telefonu,
+  yazışmaları ve değerlendirmeleri o alanda saklanır; yalnızca alanın üyeleri görür. İşletme yapay zekâ
+  yardımcısını açtıysa yazışma, işletmenin seçtiği yapay zekâ servisine gönderilir. Bu verilerin
+  sorumlusu işletmedir.
+- **Köprüler:** sunucu açtıysa ve sen kendi hesabını bağladıysan o hesabın oturumu (şifreli olarak)
+  ve sohbetlerinin son mesajları saklanır; bağlantıyı kaldırınca silinir.
 - **Teknik kayıtlar:** sunucunun hata ve işletim kayıtları. Kötüye kullanımı önlemek için giriş
   denemeleri IP adresine göre bellekte kısa süre sayılır ve diske yazılmaz.
 

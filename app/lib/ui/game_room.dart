@@ -254,7 +254,7 @@ class PlayerPlate extends StatelessWidget {
       crossAxisAlignment: vertical ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
+        LayoutBuilder(builder: (context, box) => Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(
             child: Text(
               name ?? l10n.gameEmptySeat,
@@ -263,7 +263,8 @@ class PlayerPlate extends StatelessWidget {
               style: TextStyle(color: name == null ? GameMat.mutedOnRoom : GameMat.textOnRoom, fontWeight: FontWeight.w700, fontSize: compact ? 13 : 15),
             ),
           ),
-          if (mine) ...[
+          // Beside a clock on a phone the name needs the room (my plate is the lower one).
+          if (mine && !(hasChess && compact) && box.maxWidth > 84) ...[
             const SizedBox(width: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -271,7 +272,7 @@ class PlayerPlate extends StatelessWidget {
               child: Text(l10n.youSubject, style: const TextStyle(color: GameMat.gold, fontSize: 10.5, fontWeight: FontWeight.w700)),
             ),
           ],
-        ]),
+        ])),
         const SizedBox(height: 2),
         if (bot)
           Text(l10n.gComputer, style: TextStyle(color: const Color(0xFF9CC3FF).withValues(alpha: 0.9), fontSize: 11.5))
@@ -697,10 +698,11 @@ class _GameChatState extends State<GameChat> {
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
         child: Row(children: [
+          Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
           _Seg(label: l10n.gameTabTable, on: tab == 0, onTap: () => setState(() => _tab = 0)),
           const SizedBox(width: 6),
           _Seg(label: spec.isNotEmpty && sees && tab != 1 ? l10n.gameTabSpecN(spec.length) : l10n.gameTabSpec, on: tab == 1, onTap: () => setState(() => _tab = 1)),
-          const Spacer(),
+          ]))),
           if (tab == 1 && player && sees)
             TextButton(
               onPressed: _switching ? null : () => _showSpectators(false),
@@ -840,6 +842,92 @@ class _ResultCurtainState extends State<ResultCurtain> with TickerProviderStateM
     final accent = won ? GameMat.gold : (lost ? const Color(0xFFB7AA98) : const Color(0xFF9CC3FF));
     final scores = (o['scores'] as List<dynamic>? ?? const []);
 
+    final screen = MediaQuery.sizeOf(context);
+    final low = screen.height < 480 && screen.width > 560;
+    final result = Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(won ? Icons.emoji_events_rounded : (draw ? Icons.handshake_outlined : Icons.flag_outlined), size: 54, color: accent),
+      const SizedBox(height: 10),
+      Text(title, textAlign: TextAlign.center, style: TextStyle(color: accent, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
+      const SizedBox(height: 6),
+      Text(o['reason'] as String? ?? '', textAlign: TextAlign.center, style: const TextStyle(color: GameMat.mutedOnRoom, fontSize: 15)),
+      if (myRating != null) ...[
+        const SizedBox(height: 18),
+        AnimatedBuilder(
+          animation: _count,
+          builder: (_, __) {
+            final b = asInt(myRating['before']) ?? 0, a = asInt(myRating['after']) ?? 0;
+            final v = (b + (a - b) * Curves.easeOut.transform(_count.value)).round();
+            final d = a - b;
+            return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              RankBadge(rating: v),
+              const SizedBox(width: 10),
+              Text(d >= 0 ? '+$d' : '$d', style: TextStyle(color: d >= 0 ? const Color(0xFF63D58E) : const Color(0xFFFF8A8C), fontWeight: FontWeight.w800, fontSize: 16, fontFeatures: tabular)),
+            ]);
+          },
+        ),
+        if (rankOf(asInt(myRating['after']) ?? 0) != rankOf(asInt(myRating['before']) ?? 0))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              (asInt(myRating['after']) ?? 0) > (asInt(myRating['before']) ?? 0) ? l10n.gameRankUp(rankName(asInt(myRating['after']) ?? 0)) : l10n.gameRankDown(rankName(asInt(myRating['after']) ?? 0)),
+              style: TextStyle(color: rankColors[rankOf(asInt(myRating['after']) ?? 0)], fontWeight: FontWeight.w700),
+            ),
+          ),
+      ],
+      if (scores.isNotEmpty && scores.length == seats.length) ...[
+        const SizedBox(height: 16),
+        for (final i in (List<int>.generate(seats.length, (i) => i)..sort((a, b) => (asInt(scores[b]) ?? 0).compareTo(asInt(scores[a]) ?? 0))))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(children: [
+              SizedBox(width: 22, child: Text(winners.contains(i) ? '🏆' : '', style: const TextStyle(fontSize: 14))),
+              Expanded(child: Text(seats[i] ?? '', style: TextStyle(color: i == you ? GameMat.gold : GameMat.textOnRoom, fontWeight: FontWeight.w600))),
+              Text('${scores[i]}', style: const TextStyle(color: GameMat.textOnRoom, fontWeight: FontWeight.w700, fontFeatures: tabular)),
+            ]),
+          ),
+      ],
+    ]);
+    final next = Column(mainAxisSize: MainAxisSize.min, children: [
+      if (you != null && !closed) ...[
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: asked ? null : widget.onRematch,
+            style: FilledButton.styleFrom(backgroundColor: GameMat.gold, foregroundColor: const Color(0xFF2A1D14), padding: const EdgeInsets.symmetric(vertical: 14), disabledBackgroundColor: GameMat.gold.withValues(alpha: 0.35)),
+            icon: const Icon(Icons.replay_rounded),
+            label: Text(asked ? l10n.gameWaitingOpponent : (others.isNotEmpty ? l10n.gameAcceptRematch : l10n.gameRematch), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          ),
+        ),
+        if (others.isNotEmpty && !asked)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(l10n.gameWantsRematch(others.map((x) => x < seats.length ? seats[x] : '').join(', ')), style: const TextStyle(color: GameMat.gold, fontSize: 12.5)),
+          ),
+        const SizedBox(height: 8),
+      ],
+      Row(children: [
+        if (widget.onReplay != null)
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: widget.onReplay,
+              style: OutlinedButton.styleFrom(foregroundColor: GameMat.textOnRoom, side: const BorderSide(color: GameMat.glassBorder), padding: const EdgeInsets.symmetric(vertical: 12)),
+              icon: const Icon(Icons.slow_motion_video_rounded, size: 18),
+              label: Text(l10n.gameWatchReplay),
+            ),
+          ),
+        if (widget.onReplay != null) const SizedBox(width: 8),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: widget.onNewTable,
+            style: OutlinedButton.styleFrom(foregroundColor: GameMat.textOnRoom, side: const BorderSide(color: GameMat.glassBorder), padding: const EdgeInsets.symmetric(vertical: 12)),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(l10n.gameNewTable),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 4),
+      TextButton(onPressed: widget.onLeave, child: Text(l10n.gameLeaveTable, style: const TextStyle(color: GameMat.mutedOnRoom))),
+    ]);
     return Stack(children: [
       FadeTransition(opacity: _in, child: GestureDetector(onTap: widget.onClose, child: Container(color: Colors.black.withValues(alpha: 0.55)))),
       if (won) const Positioned.fill(child: IgnorePointer(child: Confetti())),
@@ -849,99 +937,29 @@ class _ResultCurtainState extends State<ResultCurtain> with TickerProviderStateM
           child: FadeTransition(
             opacity: _in,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: BoxConstraints(maxWidth: low ? 700 : 420),
               child: Container(
-                margin: const EdgeInsets.all(20),
-                padding: const EdgeInsets.fromLTRB(26, 26, 26, 20),
+                margin: EdgeInsets.all(low ? 10 : 20),
+                padding: low ? const EdgeInsets.all(18) : const EdgeInsets.fromLTRB(26, 26, 26, 20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF2E2118), Color(0xFF1A120D)]),
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(color: accent.withValues(alpha: 0.45)),
                   boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.18), blurRadius: 40), ...tableShadow],
                 ),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(won ? Icons.emoji_events_rounded : (draw ? Icons.handshake_outlined : Icons.flag_outlined), size: 54, color: accent),
-                  const SizedBox(height: 10),
-                  Text(title, textAlign: TextAlign.center, style: TextStyle(color: accent, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
-                  const SizedBox(height: 6),
-                  Text(o['reason'] as String? ?? '', textAlign: TextAlign.center, style: const TextStyle(color: GameMat.mutedOnRoom, fontSize: 15)),
-                  if (myRating != null) ...[
-                    const SizedBox(height: 18),
-                    AnimatedBuilder(
-                      animation: _count,
-                      builder: (_, __) {
-                        final b = asInt(myRating['before']) ?? 0, a = asInt(myRating['after']) ?? 0;
-                        final v = (b + (a - b) * Curves.easeOut.transform(_count.value)).round();
-                        final d = a - b;
-                        return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          RankBadge(rating: v),
-                          const SizedBox(width: 10),
-                          Text(d >= 0 ? '+$d' : '$d', style: TextStyle(color: d >= 0 ? const Color(0xFF63D58E) : const Color(0xFFFF8A8C), fontWeight: FontWeight.w800, fontSize: 16, fontFeatures: tabular)),
-                        ]);
-                      },
-                    ),
-                    if (rankOf(asInt(myRating['after']) ?? 0) != rankOf(asInt(myRating['before']) ?? 0))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          (asInt(myRating['after']) ?? 0) > (asInt(myRating['before']) ?? 0) ? l10n.gameRankUp(rankName(asInt(myRating['after']) ?? 0)) : l10n.gameRankDown(rankName(asInt(myRating['after']) ?? 0)),
-                          style: TextStyle(color: rankColors[rankOf(asInt(myRating['after']) ?? 0)], fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                  if (scores.isNotEmpty && scores.length == seats.length) ...[
-                    const SizedBox(height: 16),
-                    for (final i in (List<int>.generate(seats.length, (i) => i)..sort((a, b) => (asInt(scores[b]) ?? 0).compareTo(asInt(scores[a]) ?? 0))))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Row(children: [
-                          SizedBox(width: 22, child: Text(winners.contains(i) ? '🏆' : '', style: const TextStyle(fontSize: 14))),
-                          Expanded(child: Text(seats[i] ?? '', style: TextStyle(color: i == you ? GameMat.gold : GameMat.textOnRoom, fontWeight: FontWeight.w600))),
-                          Text('${scores[i]}', style: const TextStyle(color: GameMat.textOnRoom, fontWeight: FontWeight.w700, fontFeatures: tabular)),
-                        ]),
-                      ),
-                  ],
-                  const SizedBox(height: 22),
-                  if (you != null && !closed) ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: asked ? null : widget.onRematch,
-                        style: FilledButton.styleFrom(backgroundColor: GameMat.gold, foregroundColor: const Color(0xFF2A1D14), padding: const EdgeInsets.symmetric(vertical: 14), disabledBackgroundColor: GameMat.gold.withValues(alpha: 0.35)),
-                        icon: const Icon(Icons.replay_rounded),
-                        label: Text(asked ? l10n.gameWaitingOpponent : (others.isNotEmpty ? l10n.gameAcceptRematch : l10n.gameRematch), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                      ),
-                    ),
-                    if (others.isNotEmpty && !asked)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(l10n.gameWantsRematch(others.map((x) => x < seats.length ? seats[x] : '').join(', ')), style: const TextStyle(color: GameMat.gold, fontSize: 12.5)),
-                      ),
-                    const SizedBox(height: 8),
-                  ],
-                  Row(children: [
-                    if (widget.onReplay != null)
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: widget.onReplay,
-                          style: OutlinedButton.styleFrom(foregroundColor: GameMat.textOnRoom, side: const BorderSide(color: GameMat.glassBorder), padding: const EdgeInsets.symmetric(vertical: 12)),
-                          icon: const Icon(Icons.slow_motion_video_rounded, size: 18),
-                          label: Text(l10n.gameWatchReplay),
-                        ),
-                      ),
-                    if (widget.onReplay != null) const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: widget.onNewTable,
-                        style: OutlinedButton.styleFrom(foregroundColor: GameMat.textOnRoom, side: const BorderSide(color: GameMat.glassBorder), padding: const EdgeInsets.symmetric(vertical: 12)),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: Text(l10n.gameNewTable),
-                      ),
-                    ),
-                  ]),
-                  const SizedBox(height: 4),
-                  TextButton(onPressed: widget.onLeave, child: Text(l10n.gameLeaveTable, style: const TextStyle(color: GameMat.mutedOnRoom))),
-                ]),
+                child: low
+                    // A phone on its side: the result on the left, what to do next on the right.
+                    ? Row(mainAxisSize: MainAxisSize.min, children: [
+                        Expanded(child: SingleChildScrollView(child: result)),
+                        const SizedBox(width: 20),
+                        SizedBox(width: 250, child: SingleChildScrollView(child: next)),
+                      ])
+                    // The scores scroll when they must; the buttons always show.
+                    : Column(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(child: SingleChildScrollView(child: result)),
+                        const SizedBox(height: 22),
+                        next,
+                      ]),
               ),
             ),
           ),

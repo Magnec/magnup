@@ -8,10 +8,11 @@ members = [
     "crates/magnup-proto",
     "crates/magnupd",
     "crates/magnup-push",
+    "crates/magnup-omni",
 ]
 
 [workspace.package]
-version = "4.2.3"
+version = "5.0.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/magnup/magnup"

@@ -231,6 +231,15 @@ async fn serve(cfg: Config) -> Result<(), String> {
     magnupd::voice::start(&app).await;
     magnupd::turn::start(&app);
     magnupd::turn::start_tls(&app);
+    // The support centre's internal API for magnup-omni (karar 0062): its own listener.
+    if (app.cfg.support.enabled || app.cfg.bridges.on()) && !app.cfg.support.omni_listen.is_empty() {
+        match magnupd::omni::listen_addr(&app.cfg.support) {
+            Ok(addr) => {
+                tokio::spawn(magnupd::omni::serve(app.clone(), addr));
+            }
+            Err(e) => tracing::error!("omni iç API'si açılmadı: {e}"),
+        }
+    }
     let router = magnupd::router(app.clone());
     let st = app.settings();
     tracing::info!("magnupd {} — {} ({})", magnupd::VERSION, app.public_url(), magnup_proto::PROTOCOL);

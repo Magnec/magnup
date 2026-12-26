@@ -1278,7 +1278,7 @@ class _CreateTourneyState extends State<_CreateTourney> {
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8, top: 16),
-        child: Text(text.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: MagnupColors.muted)),
+        child: Text(upperCase(text), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: MagnupColors.muted)),
       );
 
   Future<void> _pickDate() async {
