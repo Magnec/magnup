@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The support page of the real web app against a local magnupd: a visitor writes with a photo,
 the agent finds the conversation by its words, sends a file and a note back, looks at the
-customer's record, and resolves with the keyboard.
+customer's record, and resolves with the keyboard. The team is asked in a channel (5.1).
 
     python3 tools/e2e/webui_support.py [--web app/build/web] [--shots DIR]
 """
@@ -37,7 +37,8 @@ def main():
         print(("  ok   " if cond else "  FAIL ") + what, more, flush=True)
 
     try:
-        tok = srv.accounts(["deniz"])["deniz"]
+        toks = srv.accounts(["deniz", "ali"])
+        tok = toks["deniz"]
         site = Site()
         site.base = srv.base
         with sync_playwright() as pw:
@@ -47,6 +48,13 @@ def main():
             helper.goto(srv.base + "/e2e/client.html")
             helper.evaluate("([b,t]) => E2E.login(b, t, 'deniz')", [srv.base, tok])
             req = lambda m, p: helper.evaluate("([m,p]) => E2E.ok(m,p)", [m, p])
+            # Ali works in the storeroom: in the chat, not in Support.
+            req("channel.join", {"name": "#depo"})
+            ali = b.new_context().new_page()
+            ali.goto(srv.base + "/e2e/client.html")
+            ali.evaluate("([b,t]) => E2E.login(b, t, 'ali')", [srv.base, toks["ali"]])
+            areq = lambda m, p: ali.evaluate("([m,p]) => E2E.ok(m,p)", [m, p])
+            areq("channel.join", {"name": "#depo"})
             ws = req("support.ws.create", {"name": "Dükkan"})["workspace"]["id"]
             origin = f"http://127.0.0.1:{site.port}"
             req("support.inbox.create", {"ws": ws, "kind": "widget", "name": "Site", "config": {"origins": [origin], "greeting": "Merhaba!"}})
@@ -122,6 +130,32 @@ def main():
             v.wait_for_timeout(500)
             shot("4-yanit")
 
+            # The team is asked in a chat channel, with the customer's photo; the answer comes back.
+            tap("Ekibe sor")
+            page.wait_for_timeout(600)
+            page.keyboard.type("Bu lambadan var mı?")
+            tap("bozuk.png")
+            shot("5-ekibe-sor")
+            tap("Sor")
+            page.wait_for_timeout(1500)
+            q = areq("msg.history", {"target": "#depo"})["messages"][-1]
+            check("the question is in the channel, with the photo", (q["from"], q["text"], [f["name"] for f in q["attachments"]]) == ("deniz", "Bu lambadan var mı?", ["bozuk.png"]), str(q)[:200])
+            areq("msg.send", {"target": "#depo", "text": "Rafta 3 tane var", "thread": q["id"]})
+            page.wait_for_timeout(1500)
+            shot("6-ekip-yaniti")
+            there = " ".join(labels(page))
+            check("the answer is a note in the conversation", "Rafta 3 tane var" in there and "#depo yanıtı" in there)
+            check("the customer sees none of it", "Rafta" not in v.locator(".list").inner_text() and "lambadan" not in v.locator(".list").inner_text())
+            tap("Kanalda aç")
+            page.wait_for_timeout(2000)
+            shot("7-kanal")
+            check("its channel opens, saying where answers go", "iç not olarak kaydedilir" in " ".join(labels(page)))
+            tap("Konuşmayı aç")
+            page.wait_for_timeout(1500)
+            shot("8-geri")
+            check("and back, without the thread beside it", "#depo yanıtı" in " ".join(labels(page)) and "Dizide yanıtla" not in " ".join(labels(page)) and find(page, ["Dizide yanıtla"]) is None)
+            page.locator("textarea, input").last.click()
+
             # The keyboard: out of the box, resolve.
             page.keyboard.press("Escape")
             page.wait_for_timeout(300)
@@ -134,7 +168,7 @@ def main():
             tap("Liste işlemleri")
             tap("Müşteriler")
             page.wait_for_timeout(1000)
-            shot("5-musteriler")
+            shot("9-musteriler")
             check("no script errors", not errors, str(errors[:3]))
             b.close()
     finally:

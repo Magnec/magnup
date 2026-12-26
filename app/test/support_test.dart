@@ -1243,6 +1243,7 @@ void main() {
       final (a, s) = app();
       await tester.runAsync(() => a.supportLoad(s));
       a.select('a', '#depo');
+      a.openThread = ThreadState(accountId: 'a', buffer: '#depo', rootId: '9');
       Future<void> card(int ws) async {
         await tester.pumpWidget(AppScope(state: a, child: MaterialApp(locale: const Locale('tr'), localizationsDelegates: AppLocalizations.localizationsDelegates, supportedLocales: AppLocalizations.supportedLocales, home: Scaffold(body: SupportAskCard(ask: {'ws': ws, 'conversation': 2})))));
         await tester.pump();
@@ -1254,7 +1255,7 @@ void main() {
       await card(7);
       await tester.tap(find.text('Konuşmayı aç'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      expect((a.selectedBuffer, s.support.openConv), ('~support', 2));
+      expect((a.selectedBuffer, s.support.openConv, a.openThread), ('~support', 2, null));
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 40));
     });

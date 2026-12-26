@@ -253,6 +253,7 @@ extension MagnupSupport on AppState {
 
   /// From a question in a channel to the customer's conversation, whichever workspace it is in.
   Future<void> supportShowIn(AccountSession s, int ws, int conv) async {
+    openThread = null; // the question's thread: the answers are notes there
     select(s.info.id, '~support');
     if (s.support.wsId != ws) {
       s.support.pendingOpen = conv;
