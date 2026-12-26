@@ -146,11 +146,109 @@ impl Magnupd {
         self.call("/omni/v1/templates", Some(json!({"inbox": inbox, "templates": templates}))).await.map(|_| ())
     }
 
+    /// Hands over a file a customer sent. None: not taken (a program, too big, no room).
+    /// `medium`: the one [`Magnupd::media`] named, which it then belongs to.
+    pub async fn put_file(&self, inbox: i64, name: &str, mime: &str, bytes: Vec<u8>, medium: Option<i64>) -> Result<Option<String>, String> {
+        let name = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let mime = if mime.is_ascii() && !mime.is_empty() && !mime.contains(|c: char| c.is_control()) { mime } else { "application/octet-stream" };
+        let mut req = self.http.post(format!("{}/omni/v1/files/{inbox}", self.base)).timeout(Duration::from_secs(120)).header("x-filename", name).header("content-type", mime).body(bytes);
+        if let Some(m) = medium {
+            req = req.header("x-media", m.to_string());
+        }
+        let r = req.bearer_auth(&self.token).send().await.map_err(clean_err)?;
+        if !r.status().is_success() {
+            return Err(format!("magnupd files: {}", r.status()));
+        }
+        Ok(r.json::<Value>().await.map_err(clean_err)?["file"].as_str().map(str::to_string))
+    }
+
+    /// A file a reply carries.
+    pub async fn get_file(&self, id: &str) -> Result<Vec<u8>, String> {
+        let r = self.http.get(format!("{}/omni/v1/files/{id}", self.base)).timeout(Duration::from_secs(120)).bearer_auth(&self.token).send().await.map_err(clean_err)?;
+        if !r.status().is_success() {
+            return Err(format!("magnupd files: {}", r.status()));
+        }
+        Ok(r.bytes().await.map_err(clean_err)?.to_vec())
+    }
+
+    /// Media that came only by name (Meta), to be fetched.
+    pub async fn media(&self) -> Result<Vec<Value>, String> {
+        Ok(self.call("/omni/v1/media", Some(json!({"limit": 10}))).await?["items"].as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn media_gone(&self, id: i64) {
+        let _ = self.call(&format!("/omni/v1/media/{id}"), Some(json!({}))).await;
+    }
+
     pub async fn status(&self, inbox: i64, ok: bool, error: Option<&str>, info: Value) {
         if let Err(e) = self.call("/omni/v1/status", Some(json!({"inbox": inbox, "ok": ok, "error": error, "info": info}))).await {
             tracing::debug!("status {inbox}: {e}");
         }
     }
+}
+
+/// The largest file that is fetched from a channel.
+pub const MAX_FILE: usize = 25 * 1024 * 1024;
+
+/// A download of at most [`MAX_FILE`] bytes: Err(true) when it is bigger or gone for good,
+/// Err(false) when it may work later.
+pub async fn download(req: reqwest::RequestBuilder) -> Result<(String, Vec<u8>), bool> {
+    let mut r = req.timeout(Duration::from_secs(120)).send().await.map_err(|_| false)?;
+    let s = r.status();
+    if !s.is_success() {
+        return Err(s.is_client_error() && s.as_u16() != 429);
+    }
+    if r.content_length().is_some_and(|n| n as usize > MAX_FILE) {
+        return Err(true);
+    }
+    let mime = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let mut out = Vec::new();
+    while let Some(c) = r.chunk().await.map_err(|_| false)? {
+        if out.len() + c.len() > MAX_FILE {
+            return Err(true);
+        }
+        out.extend_from_slice(&c);
+    }
+    Ok((mime, out))
+}
+
+/// A file of a reply: its bytes, name and type.
+pub struct Attached {
+    pub name: String,
+    pub mime: String,
+    /// Its address for a day or two (Instagram fetches it itself).
+    pub url: String,
+    pub bytes: Vec<u8>,
+}
+
+/// A reply's files, read from magnupd.
+pub async fn attached(api: &Magnupd, item: &Value) -> Result<Vec<Attached>, String> {
+    let mut out = Vec::new();
+    for f in item["files"].as_array().into_iter().flatten() {
+        let t = |k: &str| f[k].as_str().unwrap_or("").to_string();
+        out.push(Attached { bytes: api.get_file(&t("id")).await?, name: t("name"), mime: t("mime"), url: t("url") });
+    }
+    Ok(out)
+}
+
+/// A name for a file that came without one.
+pub fn name_for(kind: &str, mime: &str) -> String {
+    let ext = match mime.split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "audio/ogg" | "audio/opus" => "ogg",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/aac" | "audio/x-m4a" => "m4a",
+        "audio/amr" => "amr",
+        "video/mp4" => "mp4",
+        "video/3gpp" => "3gp",
+        "video/webm" => "webm",
+        "application/pdf" => "pdf",
+        _ => "bin",
+    };
+    format!("{kind}.{ext}")
 }
 
 /// What happened to one reply.
@@ -173,12 +271,25 @@ pub enum Channel {
 }
 
 impl Channel {
-    async fn send(&self, item: &Value) -> Sent {
+    async fn send(&self, api: &Magnupd, item: &Value) -> Sent {
+        let files = match attached(api, item).await {
+            Ok(f) => f,
+            Err(e) => return Sent::Later(e),
+        };
         match self {
-            Channel::Telegram(bot) => bot.send(item).await,
-            Channel::Email(m) => m.send(item).await,
-            Channel::Meta(m) => m.send(item).await,
+            Channel::Telegram(bot) => bot.send(item, files).await,
+            Channel::Email(m) => m.send(item, files).await,
+            Channel::Meta(m) => m.send(item, files).await,
         }
+    }
+}
+
+/// A part of a reply did not go. Before anything went it may be tried again; after, trying
+/// again would send the customer the first parts twice, so it is told to the agent.
+pub(crate) fn stopped(sent: &Option<String>, r: Sent) -> Sent {
+    match (sent, r) {
+        (Some(_), Sent::Later(e)) => Sent::Failed(format!("only a part was sent: {e}")),
+        (_, r) => r,
     }
 }
 
@@ -213,7 +324,10 @@ pub async fn run(s: Settings, stop: impl std::future::Future<Output = ()>) {
         tokio::select! {
             _ = &mut stop => break,
             _ = refresh.tick() => sync_inboxes(&s, &api, &mut running).await,
-            _ = outbox.tick() => send_outbox(&api, &running).await,
+            _ = outbox.tick() => {
+                send_outbox(&api, &running).await;
+                fetch_media(&api, &running).await;
+            }
         }
     }
     bridges.abort();
@@ -269,6 +383,25 @@ async fn sync_inboxes(s: &Settings, api: &Magnupd, running: &mut HashMap<i64, Ru
     });
 }
 
+/// Photos and files customers sent through Meta: its webhooks only name them.
+async fn fetch_media(api: &Magnupd, running: &HashMap<i64, Running>) {
+    let Ok(items) = api.media().await else { return };
+    for m in items {
+        let (Some(id), Some(inbox)) = (m["id"].as_i64(), m["inbox"].as_i64()) else { continue };
+        let Some(Running { channel: Channel::Meta(meta), .. }) = running.get(&inbox) else { continue };
+        match meta.fetch(&m["ref"]).await {
+            Ok((name, mime, bytes)) => match api.put_file(inbox, &name, &mime, bytes, Some(id)).await {
+                Ok(Some(_)) => {}
+                Ok(None) => api.media_gone(id).await,
+                Err(e) => tracing::debug!("medium {id}: {e}"),
+            },
+            Err(true) => api.media_gone(id).await,
+            // Taken again in two minutes, five times at most.
+            Err(false) => {}
+        }
+    }
+}
+
 async fn send_outbox(api: &Magnupd, running: &HashMap<i64, Running>) {
     let items = match api.outbox().await {
         Ok(v) => v,
@@ -281,7 +414,7 @@ async fn send_outbox(api: &Magnupd, running: &HashMap<i64, Running>) {
         let Some(id) = item["id"].as_i64() else { continue };
         let inbox = item["inbox"].as_i64().unwrap_or(0);
         let result = match running.get(&inbox) {
-            Some(r) => r.channel.send(&item).await,
+            Some(r) => r.channel.send(api, &item).await,
             // Its inbox is not running (just turned on, or its channel failed to start): left
             // for later; magnupd queues it again when the claim times out.
             None => Sent::Later("channel not running".into()),

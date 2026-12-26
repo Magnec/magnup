@@ -222,10 +222,9 @@ Future<int?> _askMute(BuildContext context, String nick) {
 }
 
 Future<String?> _askReason(BuildContext context, bool ban, String nick, String channel) {
-  final controller = TextEditingController();
   return showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (_) => WithText(builder: (ctx, controller) => AlertDialog(
       title: Text(ban ? l10n.pplBanQ(nick, channel) : l10n.pplKickQ(nick, channel)),
       scrollable: true,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -249,8 +248,8 @@ Future<String?> _askReason(BuildContext context, bool ban, String nick, String c
           child: Text(ban ? l10n.pplBanBtn : l10n.pplKickBtn),
         ),
       ],
-    ),
-  ).whenComplete(controller.dispose);
+    )),
+  );
 }
 
 // ---------------------------------------------------------------- profile card

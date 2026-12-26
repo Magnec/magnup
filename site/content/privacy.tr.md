@@ -61,7 +61,8 @@ verilere erişemez.
   kataloğa gönderilen botun bilgileri herkese açıktır. Bir sunucuyu şikâyet edenin ve kataloğa
   bot gönderenin IP adresi, kötüye kullanımı önlemek için kayıtla birlikte saklanır.
 - **Destek merkezi:** bir işletme destek alanı açtıysa müşterilerinin adı, e-postası, telefonu,
-  yazışmaları ve değerlendirmeleri o alanda saklanır; yalnızca alanın üyeleri görür. İşletme yapay zekâ
+  yazışmaları, gönderdikleri dosyalar ve değerlendirmeleri o alanda saklanır; yalnızca alanın üyeleri görür.
+  Ne kadar saklanacağını işletme seçer; bir müşterinin verisini indirebilir ya da silebilir. İşletme yapay zekâ
   yardımcısını açtıysa yazışma, işletmenin seçtiği yapay zekâ servisine gönderilir. Bu verilerin
   sorumlusu işletmedir.
 - **Köprüler:** sunucu açtıysa ve sen kendi hesabını bağladıysan o hesabın oturumu (şifreli olarak)

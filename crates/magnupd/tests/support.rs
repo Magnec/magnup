@@ -76,7 +76,7 @@ impl Server {
     }
 
     fn inbound(&self, inbox: i64, sender: &str, ext: Option<&str>, text: &str) -> Ingested {
-        ingest(&self.app, &Inbound { inbox, sender, name: "Müşteri", email: "", phone: "", external_id: ext, subject: "", text }).unwrap()
+        ingest(&self.app, &Inbound { inbox, sender, name: "Müşteri", email: "", phone: "", external_id: ext, subject: "", text, ..Default::default() }).unwrap()
     }
 }
 
@@ -380,6 +380,7 @@ async fn one_workspace_never_reaches_another() {
     let ta = a.ok("support.team.create", json!({"ws": wa, "name": "A ekip"})).await["id"].as_i64().unwrap();
     let ib = b.ok("support.inbox.create", json!({"ws": wb, "kind": "api", "name": "B kutu"})).await["id"].as_i64().unwrap();
     let qa = a.ok("support.canned.create", json!({"ws": wa, "short": "selam", "text": "Merhaba!"})).await["id"].as_i64().unwrap();
+    let ma = a.ok("support.macro.save", json!({"ws": wa, "name": "Kapat", "actions": [{"type": "status", "status": "resolved"}]})).await["macros"][0]["id"].as_i64().unwrap();
     let Ingested::New { conversation: ca, .. } = s.inbound(ia, "a-musteri", Some("a1"), "A'nın müşterisi") else { panic!() };
     let Ingested::New { conversation: cb, .. } = s.inbound(ib, "b-musteri", Some("b1"), "B'nin müşterisi") else { panic!() };
     let ka = a.ok("support.conv.get", json!({"ws": wa, "conversation": ca})).await["conversation"]["contact"]["id"].as_i64().unwrap();
@@ -427,6 +428,19 @@ async fn one_workspace_never_reaches_another() {
         ("support.canned.update", json!({"canned": qa, "text": "x"})),
         ("support.canned.delete", json!({"canned": qa})),
         ("support.conv.read", json!({"conversation": ca})),
+        ("support.inbox.access", json!({"inbox": ia, "restricted": true})),
+        ("support.conv.typing", json!({"conversation": ca})),
+        ("support.conv.bulk", json!({"conversations": [ca], "do": "status", "status": "resolved"})),
+        ("support.conv.fields", json!({"conversation": ca, "attrs": {"x": 1}})),
+        ("support.macro.list", json!({})),
+        ("support.macro.save", json!({"name": "x", "actions": [{"type": "status", "status": "resolved"}]})),
+        ("support.macro.delete", json!({"macro": 1})),
+        ("support.macro.run", json!({"macro": 1, "conversation": ca})),
+        ("support.contact.merge", json!({"into": ka, "from": ka + 1})),
+        ("support.contact.export", json!({"contact": ka})),
+        ("support.member.notify", json!({})),
+        ("support.labels", json!({})),
+        ("support.identity.new", json!({"inbox": ia})),
     ];
     for (m, mut p) in with_a {
         p["ws"] = json!(wa);
@@ -455,7 +469,24 @@ async fn one_workspace_never_reaches_another() {
         ("support.canned.update", json!({"canned": qa, "text": "x"})),
         ("support.canned.delete", json!({"canned": qa})),
         ("support.conv.read", json!({"conversation": ca})),
+        ("support.inbox.access", json!({"inbox": ia, "restricted": true})),
+        ("support.inbox.access", json!({"inbox": ib, "restricted": true, "teams": [ta]})),
+        ("support.inbox.access", json!({"inbox": ib, "restricted": true, "users": ["Mavis"]})),
+        ("support.conv.typing", json!({"conversation": ca})),
+        ("support.conv.fields", json!({"conversation": ca, "attrs": {"x": 1}})),
+        ("support.macro.delete", json!({"macro": ma})),
+        ("support.macro.run", json!({"macro": ma, "conversation": cb})),
+        ("support.contact.merge", json!({"into": ka + 1, "from": ka})),
+        ("support.contact.export", json!({"contact": ka})),
+        ("support.identity.new", json!({"inbox": ia})),
     ];
+    let r = b.ok("support.conv.bulk", json!({"ws": wb, "conversations": [ca], "do": "status", "status": "resolved"})).await;
+    assert_eq!((&r["done"], r["failed"][0]["conversation"].as_i64()), (&json!([]), Some(ca)));
+    // Search finds nothing of A, by word, name or number.
+    for q in ["müşterisi A'nın".to_string(), format!("#{ca}"), "nın".into()] {
+        let r = b.ok("support.conv.list", json!({"ws": wb, "status": "all", "q": q})).await;
+        assert!(r["conversations"].as_array().unwrap().iter().all(|c| c["id"] == cb), "{q}: {r}");
+    }
     for (m, mut p) in with_b_ids_of_a {
         p["ws"] = json!(wb);
         assert_eq!(b.err(m, p.clone()).await, "not_found", "{m} with A's ids in B");
@@ -1111,6 +1142,27 @@ async fn big_workspace_speed() {
         s.inbound(inbox, &format!("y{i}"), None, if i % 5 == 0 { "iade istiyorum" } else { "yeni mesaj" });
     }
     let f = report(t);
+    for (label, p) in [
+        ("search: a word in 100 000 messages", json!({"ws": ws, "status": "all", "q": "yeni"})),
+        ("search: a customer", json!({"ws": ws, "status": "all", "q": "Müşteri 9988"})),
+        ("narrowed: mentioned", json!({"ws": ws, "status": "all", "mentioned": true})),
+    ] {
+        let t = time(label, 10);
+        for _ in 0..10 {
+            own.ok("support.conv.list", p.clone()).await;
+        }
+        assert!(report(t) < 150.0, "{label}");
+    }
+    // A waiting rule nobody matches any more: what every half minute costs from then on.
+    own.ok("support.rule.create", json!({"ws": ws, "name": "Bekleyen", "trigger": "conv.waiting", "after": 5, "actions": [{"type": "priority", "priority": "high"}]})).await;
+    let t = time("waiting rule, first round (200)", 1);
+    magnupd::api::support::rules::waiting_tick(&s.app);
+    report(t);
+    let t = time("waiting rule, a round", 10);
+    for _ in 0..10 {
+        magnupd::api::support::rules::waiting_tick(&s.app);
+    }
+    report(t);
     // The seeded conversations and messages are timed from 0 on.
     let range = json!({"ws": ws, "from": 0, "to": 30 * 86_400_000_i64});
     let t = time("report, 30 days (all conversations)", 3);
@@ -2514,4 +2566,604 @@ async fn linked_channels() {
     b.ok("msg.send", json!({"target": "#koprulu", "text": "kimse duymaz"})).await;
     assert_eq!(omni(&o, "/work", json!({})).await.1["work"], json!([]));
     assert_eq!(omni(&o, "/link", json!({"link": link, "id": "d9", "author": "Zoe", "text": "x"})).await.0, 404);
+}
+
+// ------------------------------------------------------------------ 5.0, sixth round
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0, 5, 0, 1, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+async fn put(url: String, headers: &[(&str, &str)], bytes: &[u8]) -> (u16, Value) {
+    let mut r = reqwest::Client::new().post(url).body(bytes.to_vec());
+    for (k, v) in headers {
+        r = r.header(*k, *v);
+    }
+    let r = r.send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+fn on_disk(s: &Server) -> usize {
+    std::fs::read_dir(s.app.data_dir().join("support-files")).map(|d| d.count()).unwrap_or(0)
+}
+
+/// Photos and files, both ways: signed addresses only, an upload belongs to who made it,
+/// programs are not taken, and with the customer the files leave the disk.
+#[tokio::test]
+async fn files_both_ways() {
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let other = s.user("Kaptan").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    own.ok("support.inbox.create", json!({"ws": ws, "kind": "widget", "name": "Site", "config": {"origins": ["https://dukkan.example.com"]}})).await;
+    let key = own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][0]["config"]["key"].as_str().unwrap().to_string();
+    let site = "https://dukkan.example.com";
+    let up = format!("{}/support/widget/files?key={key}", s.base);
+
+    let mut a = visitor(&s, &key, Some(site)).await.unwrap();
+    a.send(Message::Text(json!({"t": "hello", "name": "Ayşe"}).to_string().into())).await.unwrap();
+    let w = frame(&mut a).await;
+    let ticket = w["upload"].as_str().unwrap().to_string();
+    // Doors: another site, no ticket, a program, too big.
+    assert_eq!(put(up.clone(), &[("origin", "https://kotu.example.com"), ("x-visitor", &ticket)], PNG).await.0, 403);
+    assert_eq!(put(up.clone(), &[("origin", site), ("x-visitor", "yok")], PNG).await.0, 401);
+    assert_eq!(put(up.clone(), &[("origin", site), ("x-visitor", &ticket), ("x-filename", "fatura.pdf.exe")], PNG).await.0, 415);
+    // Encoded twice: still a program.
+    assert!(put(up.clone(), &[("origin", site), ("x-visitor", &ticket), ("x-filename", "a%252Eexe")], PNG).await.1["file"].is_string());
+    assert_eq!(put(up.clone(), &[("origin", site), ("x-visitor", &ticket)], &vec![0u8; 10 * 1024 * 1024 + 1]).await.0, 413);
+    let pre = reqwest::Client::new().request(reqwest::Method::OPTIONS, &up).header("origin", site).send().await.unwrap();
+    assert_eq!((pre.status().as_u16(), pre.headers()["access-control-allow-origin"].to_str().unwrap()), (204, site));
+    let (st, f) = put(up.clone(), &[("origin", site), ("x-visitor", &ticket), ("x-filename", "urun%20resmi.png"), ("content-type", "text/html")], PNG).await;
+    assert_eq!(st, 200, "{f}");
+    let id = f["file"].as_str().unwrap().to_string();
+    // Another visitor cannot put it in their message.
+    let mut b = visitor(&s, &key, Some(site)).await.unwrap();
+    b.send(Message::Text(json!({"t": "hello"}).to_string().into())).await.unwrap();
+    frame(&mut b).await;
+    b.send(Message::Text(json!({"t": "msg", "id": 1, "text": "", "files": [id]}).to_string().into())).await.unwrap();
+    assert_eq!(frame(&mut b).await["code"], "error");
+    // Nor an agent.
+    a.send(Message::Text(json!({"t": "msg", "id": 1, "files": [id]}).to_string().into())).await.unwrap();
+    let ack = frame(&mut a).await;
+    assert_eq!(ack["message"]["files"][0]["name"], "urun resmi.png");
+    let m = own.event("support.msg.new").await["message"].clone();
+    let f = &m["files"][0];
+    assert_eq!((&f["mime"], &f["width"], &m["text"]), (&json!("image/png"), &json!(1), &json!("")), "what it is, not what was claimed");
+    let cv = m["conversation"].as_i64().unwrap();
+    assert_eq!(own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["last"]["text"], "📎 urun resmi.png");
+    // Its address opens it; changed or without a signature it does not.
+    let url = format!("{}{}", s.base, f["url"].as_str().unwrap());
+    let r = reqwest::get(&url).await.unwrap();
+    assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap(), r.headers()["content-security-policy"].to_str().unwrap()), (200, "image/png", "default-src 'none'; sandbox"));
+    assert_eq!(r.bytes().await.unwrap().as_ref(), PNG);
+    for bad in [url.split('?').next().unwrap().to_string(), url.replace("e=1", "e=2"), format!("{}/media/f/{id}/x", s.base)] {
+        assert_eq!(reqwest::get(&bad).await.unwrap().status().as_u16(), 404, "{bad}");
+    }
+
+    // An agent's file: members only; it reaches the visitor and is downloaded, not shown.
+    let agent = format!("{}/api/support/files/{ws}", s.base);
+    let (bearer, stranger) = (format!("Bearer {}", own.token), format!("Bearer {}", other.token));
+    assert_eq!(put(agent.clone(), &[], b"x").await.0, 401);
+    assert_eq!(put(agent.clone(), &[("authorization", &stranger)], b"x").await.0, 404);
+    let (_, f) = put(agent.clone(), &[("authorization", &bearer), ("x-filename", "teklif.html"), ("content-type", "text/html")], b"<script>alert(1)</script>").await;
+    let fid = f["file"]["id"].clone();
+    assert_eq!(own.err("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "text": "x", "files": ["a".repeat(32)]})).await, "not_found");
+    let r = own.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "files": [fid]})).await;
+    assert_eq!(own.err("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "files": [fid]})).await, "not_found", "in one message only");
+    assert_eq!(own.err("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "text": " "})).await, "bad_request");
+    let u = r["message"]["files"][0]["url"].as_str().unwrap();
+    let g = reqwest::get(format!("{}{u}", s.base)).await.unwrap();
+    assert_eq!(g.headers()["content-type"], "application/octet-stream");
+    assert!(g.headers()["content-disposition"].to_str().unwrap().starts_with("attachment"));
+    let got = frame(&mut a).await;
+    assert_eq!(got["message"]["files"][0]["name"], "teklif.html");
+
+    // The customer is forgotten: their files too. What nobody used goes later.
+    assert_eq!(on_disk(&s), 3);
+    let k = own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["contact"]["id"].clone();
+    own.ok("support.contact.delete", json!({"ws": ws, "contact": k})).await;
+    magnupd::support_files::sweep(&s.app);
+    assert_eq!(on_disk(&s), 1);
+    s.app.db.lock().unwrap().execute("UPDATE sp_files SET created = 0", []).unwrap();
+    magnupd::support_files::sweep(&s.app);
+    assert_eq!(on_disk(&s), 0);
+    assert!(other.events.is_empty() || !other.events.iter().any(|e| e["ev"].as_str().unwrap().starts_with("support.")));
+}
+
+/// The channels' files over the internal API, and media that come by name only.
+#[tokio::test]
+async fn files_of_channels() {
+    let s = start(|c| {
+        c.support.enabled = true;
+        c.support.omni_token = OMNI_TOKEN.into();
+    })
+    .await;
+    let base = omni_server(&s).await;
+    let mut own = s.user("Mavis").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "whatsapp", "name": "WA", "config": {"phone_number_id": "111"}, "secrets": {"access_token": "EAAG", "app_secret": "abc123"}})).await["id"].as_i64().unwrap();
+    let auth = format!("Bearer {OMNI_TOKEN}");
+    let url = format!("{base}/omni/v1/files/{inbox}");
+    assert_eq!(put(url.clone(), &[("authorization", "Bearer yanlis")], PNG).await.0, 401);
+    assert_eq!(put(url.clone(), &[("authorization", &auth), ("x-filename", "virus.apk")], PNG).await.1["refused"], "kind");
+    let hook = own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][0]["config"]["hook_key"].as_str().unwrap().to_string();
+    let body = json!({"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {"metadata": {"phone_number_id": "111"},
+        "messages": [{"from": "905551112233", "id": "wamid.1", "type": "image", "image": {"id": "9988", "mime_type": "image/png"}},
+                     {"from": "905551112233", "id": "wamid.2", "type": "document", "document": {"id": "../../x", "caption": "fatura"}}]}}]}]}).to_string();
+    let sig = meta_sig("abc123", body.as_bytes());
+    let st = reqwest::Client::new().post(format!("{}/support/hooks/meta/{hook}", s.base)).header("x-hub-signature-256", sig).body(body).send().await.unwrap().status();
+    assert_eq!(st.as_u16(), 200);
+    let m = own.event("support.msg.new").await["message"].clone();
+    assert_eq!(m["text"], "📎 [image]", "stands until the picture is here");
+    let post = |path: &str, b: Value| reqwest::Client::new().post(format!("{base}{path}")).bearer_auth(OMNI_TOKEN).json(&b).send();
+    let items: Value = post("/omni/v1/media", json!({})).await.unwrap().json().await.unwrap();
+    assert_eq!(items["items"].as_array().unwrap().len(), 1, "an id that is not one is not followed: {items}");
+    assert_eq!(items["items"][0]["ref"]["media"], "9988");
+    let again: Value = post("/omni/v1/media", json!({})).await.unwrap().json().await.unwrap();
+    assert!(again["items"].as_array().unwrap().is_empty(), "taken");
+    let mid = items["items"][0]["id"].to_string();
+    let (st, r) = put(url.clone(), &[("authorization", &auth), ("x-filename", "image.png"), ("x-media", &mid)], PNG).await;
+    assert_eq!(st, 200, "{r}");
+    let u = own.event("support.msg.updated").await["message"].clone();
+    assert_eq!((&u["id"], &u["text"], &u["files"][0]["mime"]), (&m["id"], &json!(""), &json!("image/png")));
+
+    // Out: the reply carries its files' addresses, and the bytes are there for magnup-omni.
+    let (_, f) = put(format!("{}/api/support/files/{ws}", s.base), &[("authorization", &format!("Bearer {}", own.token)), ("x-filename", "katalog.pdf"), ("content-type", "application/pdf")], b"%PDF-1.4").await;
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": m["conversation"], "kind": "reply", "text": "Buyurun", "files": [f["file"]["id"]]})).await;
+    let out: Value = post("/omni/v1/outbox", json!({})).await.unwrap().json().await.unwrap();
+    let f = &out["items"][0]["files"][0];
+    assert_eq!((f["name"].as_str(), f["mime"].as_str()), (Some("katalog.pdf"), Some("application/pdf")));
+    assert!(f["url"].as_str().unwrap().starts_with(&s.base));
+    let b = reqwest::Client::new().get(format!("{base}/omni/v1/files/{}", f["id"].as_str().unwrap())).bearer_auth(OMNI_TOKEN).send().await.unwrap().bytes().await.unwrap();
+    assert_eq!(b.as_ref(), b"%PDF-1.4");
+}
+
+/// A channel only some see: lists, search, customers, events, assignment and rules all hold.
+#[tokio::test]
+async fn restricted_channels() {
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let mut ece = s.user("Ece").await;
+    let mut can = s.user("Can").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    for (c, n) in [(&mut ece, "Ece"), (&mut can, "Can")] {
+        own.ok("support.member.invite", json!({"ws": ws, "user": n, "role": "agent"})).await;
+        c.ok("support.invite.accept", json!({"ws": ws})).await;
+    }
+    let open = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Genel"})).await["id"].as_i64().unwrap();
+    let vip = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Vip"})).await["id"].as_i64().unwrap();
+    let team = own.ok("support.team.create", json!({"ws": ws, "name": "Vip ekip"})).await["id"].as_i64().unwrap();
+    own.ok("support.team.members", json!({"ws": ws, "team": team, "users": ["Ece"]})).await;
+    let Ingested::New { conversation: cv, .. } = s.inbound(vip, "gizli-musteri", None, "çok gizli sipariş") else { panic!() };
+    own.ok("support.conv.assign", json!({"ws": ws, "conversation": cv, "user": "Can"})).await;
+    let k = own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["contact"]["id"].clone();
+    own.ok("support.inbox.access", json!({"ws": ws, "inbox": vip, "restricted": true, "teams": [team]})).await;
+    // Can no longer holds what he does not see.
+    assert!(own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["assignee"].is_null());
+    can.call("ping", json!({})).await;
+    can.events.clear();
+
+    // For Can it does not exist.
+    for (m, p) in [
+        ("support.conv.get", json!({})),
+        ("support.conv.messages", json!({})),
+        ("support.conv.status", json!({"status": "resolved"})),
+        ("support.conv.read", json!({})),
+        ("support.conv.typing", json!({})),
+        ("support.msg.send", json!({"kind": "note", "text": "x"})),
+        ("support.conv.fields", json!({"attrs": {}})),
+        ("support.contact.get", json!({"contact": k})),
+        ("support.contact.update", json!({"contact": k, "name": "x"})),
+    ] {
+        let mut p = p;
+        p["ws"] = json!(ws);
+        p["conversation"] = json!(cv);
+        assert_eq!(can.err(m, p).await, "not_found", "{m}");
+    }
+    for q in [json!({"status": "all"}), json!({"status": "all", "q": "gizli"}), json!({"status": "all", "inbox": vip}), json!({"status": "all", "q": format!("#{cv}")})] {
+        let mut q = q;
+        q["ws"] = json!(ws);
+        let r = can.ok("support.conv.list", q).await;
+        assert!(r["conversations"].as_array().unwrap().is_empty() && r["waiting"].as_array().unwrap().is_empty(), "{r}");
+    }
+    assert!(can.ok("support.contact.list", json!({"ws": ws})).await["contacts"].as_array().unwrap().is_empty());
+    let seen: Vec<Value> = can.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"].as_array().unwrap().iter().map(|i| i["id"].clone()).collect();
+    assert_eq!(seen, [json!(open)]);
+    assert_eq!(own.err("support.conv.assign", json!({"ws": ws, "conversation": cv, "user": "Can"})).await, "bad_request");
+    s.inbound(vip, "gizli-musteri", None, "yine gizli");
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "note", "text": "@Can baksana"})).await;
+    can.no_event_prefix("support.msg").await;
+    can.no_event_prefix("support.conv").await;
+    can.no_event_prefix("support.mentioned").await;
+    // Ece sees it by her team; the owner always.
+    assert_eq!(ece.ok("support.conv.list", json!({"ws": ws, "q": "gizli"})).await["conversations"][0]["id"], cv);
+    assert!(ece.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][1].get("access").is_none());
+    assert_eq!(own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][1]["access"]["teams"], json!([team]));
+    own.ok("support.team.members", json!({"ws": ws, "team": team, "users": []})).await;
+    assert_eq!(ece.err("support.conv.get", json!({"ws": ws, "conversation": cv})).await, "not_found");
+}
+
+/// Search, history, joining two records, custom fields, macros, several at once.
+#[tokio::test]
+async fn daily_tools() {
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let mut ece = s.user("Ece").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    own.ok("support.member.invite", json!({"ws": ws, "user": "Ece", "role": "agent"})).await;
+    ece.ok("support.invite.accept", json!({"ws": ws})).await;
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Genel"})).await["id"].as_i64().unwrap();
+    let mut conv = Vec::new();
+    for (who, t) in [("k1", "KARGOM nerede kaldı"), ("k2", "İade ısrarla istiyorum"), ("k3", "teşekkürler")] {
+        let Ingested::New { conversation, .. } = s.inbound(inbox, who, None, t) else { panic!() };
+        conv.push(conversation);
+    }
+    let found = |r: &Value| r["conversations"].as_array().unwrap().iter().map(|c| c["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    for (q, want) in [("kargom", vec![conv[0]]), ("iade ISRAR", vec![conv[1]]), ("tesekkur", vec![conv[2]]), ("k2", vec![]), ("%", vec![]), ("\" OR \"", vec![])] {
+        let r = ece.ok("support.conv.list", json!({"ws": ws, "status": "all", "q": q})).await;
+        assert_eq!(found(&r), want, "{q}");
+    }
+    let r = ece.ok("support.conv.list", json!({"ws": ws, "q": "nerede"})).await;
+    assert_eq!(r["conversations"][0]["hit"]["text"], "KARGOM nerede kaldı");
+
+    // Several at once; a viewer's or a stranger's are refused as a whole.
+    let r = ece.ok("support.conv.bulk", json!({"ws": ws, "conversations": [conv[0], conv[1], 999_999], "do": "labels", "add": ["acil"]})).await;
+    assert_eq!((r["done"].as_array().unwrap().len(), r["failed"].as_array().unwrap().len()), (2, 1));
+    assert_eq!(ece.ok("support.labels", json!({"ws": ws})).await["labels"], json!([{"label": "acil", "count": 2}]));
+    assert_eq!(found(&ece.ok("support.conv.list", json!({"ws": ws, "label": "acil"})).await).len(), 2);
+
+    // Somebody answered while Ece was writing.
+    let last = own.ok("support.conv.messages", json!({"ws": ws, "conversation": conv[0]})).await["messages"][0]["id"].as_i64().unwrap();
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": conv[0], "kind": "reply", "text": "Yolda"})).await;
+    assert_eq!(ece.err("support.msg.send", json!({"ws": ws, "conversation": conv[0], "kind": "reply", "text": "Bakıyorum", "seen": last})).await, "conflict");
+    ece.ok("support.msg.send", json!({"ws": ws, "conversation": conv[0], "kind": "note", "text": "not", "seen": last})).await;
+    ece.ok("support.msg.send", json!({"ws": ws, "conversation": conv[0], "kind": "reply", "text": "Bakıyorum"})).await;
+
+    // Typing: the others, not the one who types.
+    ece.ok("support.conv.typing", json!({"ws": ws, "conversation": conv[0], "note": true})).await;
+    assert_eq!(own.event("support.typing").await, json!({"ws": ws, "conversation": conv[0], "user": "Ece", "note": true}));
+
+    // A mention reaches the one named, who may turn it off; the list finds it.
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": conv[1], "kind": "note", "text": "@Ece'ye soralım, @yok @Mavis"})).await;
+    assert_eq!(ece.event("support.mentioned").await["conversation"], conv[1]);
+    assert_eq!(found(&ece.ok("support.conv.list", json!({"ws": ws, "status": "all", "mentioned": true})).await), [conv[1]]);
+    assert_eq!(ece.ok("support.member.notify", json!({"ws": ws, "mention": false})).await["notify"], json!({"new": true, "reply": true, "mention": false, "sla": true}));
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": conv[1], "kind": "note", "text": "@Ece bir daha"})).await;
+    ece.no_event_prefix("support.mentioned").await;
+
+    // Fields: the workspace's own, with their types.
+    assert_eq!(own.err("support.ws.update", json!({"ws": ws, "settings": {"fields": [{"key": "Büyük", "label": "x", "for": "contact", "type": "text"}]}})).await, "bad_request");
+    own.ok("support.ws.update", json!({"ws": ws, "settings": {"fields": [
+        {"key": "uye_no", "label": "Üye no", "for": "contact", "type": "number"},
+        {"key": "urun", "label": "Ürün", "for": "conversation", "type": "list", "options": ["Masa", "Sandalye"]}]}})).await;
+    assert_eq!(ece.err("support.conv.fields", json!({"ws": ws, "conversation": conv[0], "attrs": {"urun": "Dolap"}})).await, "bad_request");
+    let r = ece.ok("support.conv.fields", json!({"ws": ws, "conversation": conv[0], "attrs": {"urun": "Masa", "not": "x"}})).await;
+    assert_eq!(r["conversation"]["attrs"], json!({"urun": "Masa", "not": "x"}));
+    let r = ece.ok("support.conv.fields", json!({"ws": ws, "conversation": conv[0], "attrs": {"not": null}})).await;
+    assert_eq!(r["conversation"]["attrs"], json!({"urun": "Masa"}));
+    let kid = |v: &Value| v["conversation"]["contact"]["id"].as_i64().unwrap();
+    let k1 = kid(&own.ok("support.conv.get", json!({"ws": ws, "conversation": conv[0]})).await);
+    let k2 = kid(&own.ok("support.conv.get", json!({"ws": ws, "conversation": conv[1]})).await);
+    assert_eq!(ece.err("support.contact.update", json!({"ws": ws, "contact": k1, "attrs": {"uye_no": "on"}})).await, "bad_request");
+    ece.ok("support.contact.update", json!({"ws": ws, "contact": k1, "attrs": {"uye_no": 42}, "email": "ali@x.com"})).await;
+
+    // Macros: only what a person may do, in their name.
+    assert_eq!(ece.err("support.macro.save", json!({"ws": ws, "name": "x", "actions": [{"type": "status", "status": "resolved"}]})).await, "forbidden");
+    for bad in [json!([]), json!([{"type": "webhook", "webhook": 1}]), json!([{"type": "email", "user": "Ece"}]), json!([{"type": "assign", "auto": true}]), json!([{"type": "yok"}])] {
+        assert_eq!(own.err("support.macro.save", json!({"ws": ws, "name": "x", "actions": bad})).await, "bad_request");
+    }
+    let m = own
+        .ok("support.macro.save", json!({"ws": ws, "name": "Faturaya ilet", "actions": [{"type": "assign", "me": true}, {"type": "label_add", "labels": ["fatura"]}, {"type": "text", "text": "Bakıyoruz"}, {"type": "status", "status": "pending"}]}))
+        .await["macros"][0]["id"]
+        .clone();
+    let r = ece.ok("support.macro.run", json!({"ws": ws, "macro": m, "conversation": conv[2]})).await["conversation"].clone();
+    assert_eq!((&r["assignee"], &r["labels"], &r["status"], &r["last"]["text"]), (&json!("Ece"), &json!(["fatura"]), &json!("pending"), &json!("Bakıyoruz")));
+
+    // One customer, one record: conversations, channel ids and what was missing come along; a
+    // reply still goes to the id its conversation began with.
+    assert_eq!(ece.err("support.contact.merge", json!({"ws": ws, "into": k2, "from": k1})).await, "forbidden");
+    let r = own.ok("support.contact.merge", json!({"ws": ws, "into": k2, "from": k1})).await["contact"].clone();
+    assert_eq!((&r["email"], &r["attrs"]["uye_no"]), (&json!("ali@x.com"), &json!(42)));
+    let g = ece.ok("support.contact.get", json!({"ws": ws, "contact": k2})).await["contact"].clone();
+    assert_eq!((g["identities"].as_array().unwrap().len(), g["history"].as_array().unwrap().len()), (2, 2));
+    assert_eq!(own.err("support.contact.get", json!({"ws": ws, "contact": k1})).await, "not_found");
+    let sender: String = s.app.db.lock().unwrap().query_row("SELECT sender FROM sp_conversations WHERE id = ?1", [conv[0]], |r| r.get(0)).unwrap();
+    assert_eq!(sender, "k1");
+    let Ingested::New { conversation, .. } = s.inbound(inbox, "k1", None, "hâlâ bekliyorum") else { panic!() };
+    assert_eq!(conversation, conv[0], "each channel id keeps its own conversation");
+
+    // Everything about a customer as a file, without the team's notes.
+    assert_eq!(ece.err("support.contact.export", json!({"ws": ws, "contact": k2})).await, "forbidden");
+    let u = own.ok("support.contact.export", json!({"ws": ws, "contact": k2})).await["url"].as_str().unwrap().to_string();
+    let z = reqwest::get(u).await.unwrap().bytes().await.unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(z)).unwrap();
+    let mut t = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("conversations.json").unwrap(), &mut t).unwrap();
+    assert!(t.contains("KARGOM") && t.contains("Yolda") && !t.contains("soralım"));
+
+    // Kept for 30 days: older resolved ones go, then customers left with none; blocked stay.
+    assert_eq!(own.err("support.ws.update", json!({"ws": ws, "settings": {"keep_days": 7}})).await, "bad_request");
+    own.ok("support.ws.update", json!({"ws": ws, "settings": {"keep_days": 30}})).await;
+    own.ok("support.conv.status", json!({"ws": ws, "conversation": conv[2], "status": "resolved"})).await;
+    let now = magnupd::util::now_ms();
+    magnupd::api::support::more::forget_old(&s.app, now + 29 * 86_400_000).unwrap();
+    assert_eq!(own.ok("support.conv.list", json!({"ws": ws, "status": "all"})).await["conversations"].as_array().unwrap().len(), 3);
+    magnupd::api::support::more::forget_old(&s.app, now + 31 * 86_400_000).unwrap();
+    assert_eq!(own.event("support.conv.removed").await["conversations"], json!([conv[2]]));
+    let left = own.ok("support.conv.list", json!({"ws": ws, "status": "all"})).await;
+    assert_eq!(left["conversations"].as_array().unwrap().len(), 2, "open ones are never forgotten");
+    assert_eq!(own.ok("support.contact.list", json!({"ws": ws})).await["contacts"].as_array().unwrap().len(), 1);
+}
+
+/// The site's signed-in customer: vouched for by its server, the same on every device; and the
+/// marks of typing and reading between visitor and agent.
+#[tokio::test]
+async fn signed_visitors_and_read_marks() {
+    use hmac::{Hmac, Mac};
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "widget", "name": "Site", "config": {"origins": ["https://dukkan.example.com"]}})).await["id"].as_i64().unwrap();
+    let key = own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][0]["config"]["key"].as_str().unwrap().to_string();
+    let secret = own.ok("support.identity.new", json!({"ws": ws, "inbox": inbox})).await["secret"].as_str().unwrap().to_string();
+    let list = own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][0].clone();
+    assert_eq!(list["config"]["identity"], true);
+    assert!(!list.to_string().contains(&secret), "shown once");
+    let raw: String = s.app.db.lock().unwrap().query_row("SELECT secrets || settings FROM sp_inboxes WHERE id = ?1", [inbox], |r| r.get(0)).unwrap();
+    assert!(!raw.contains(&secret), "sealed");
+    let exp = magnupd::util::now_ms() / 1000 + 3600;
+    let sign = |id: &str, mail: &str, name: &str| {
+        let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        m.update(format!("{id}\n{mail}\n{name}\n{exp}").as_bytes());
+        let h: String = m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        json!({"id": id, "email": mail, "name": name, "exp": exp, "hash": h})
+    };
+    let open = |identity: Value, token: Option<String>| {
+        let (s, key) = (&s, key.clone());
+        async move {
+            let mut w = visitor(s, &key, Some("https://dukkan.example.com")).await.unwrap();
+            w.send(Message::Text(json!({"t": "hello", "visitor": token, "identity": identity}).to_string().into())).await.unwrap();
+            let f = frame(&mut w).await;
+            (w, f)
+        }
+    };
+    let (mut a, w) = open(sign("7", "ayse@x.com", "Ayşe Kaya"), None).await;
+    assert!(w["messages"].as_array().unwrap().is_empty());
+    a.send(Message::Text(json!({"t": "msg", "id": 1, "text": "Selam"}).to_string().into())).await.unwrap();
+    let mine = frame(&mut a).await["message"]["id"].clone();
+    let cv = own.event("support.msg.new").await["message"]["conversation"].clone();
+    let k = own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["contact"].clone();
+    assert_eq!((&k["name"], &k["email"], &k["verified"]), (&json!("Ayşe Kaya"), &json!("ayse@x.com"), &json!(true)));
+    // Another device: the same conversation.
+    let (_b, w) = open(sign("7", "ayse@x.com", "Ayşe Kaya"), None).await;
+    assert_eq!(w["messages"][0]["text"], "Selam");
+    // Someone who says so without the signature: a stranger, and nothing is shown.
+    let mut fake = sign("8", "x@x.com", "X");
+    fake["id"] = json!("7");
+    let (mut c, w) = open(fake, None).await;
+    assert!(w["messages"].as_array().unwrap().is_empty());
+    assert_eq!(frame(&mut c).await["code"], "identity");
+
+    // Typing and reading, both ways.
+    a.send(Message::Text(json!({"t": "typing"}).to_string().into())).await.unwrap();
+    assert_eq!(own.event("support.typing").await, json!({"ws": ws, "conversation": cv, "user": null, "note": false}));
+    own.ok("support.conv.typing", json!({"ws": ws, "conversation": cv})).await;
+    assert_eq!(frame(&mut a).await, json!({"t": "typing"}));
+    own.ok("support.conv.typing", json!({"ws": ws, "conversation": cv, "note": true})).await;
+    own.ok("support.conv.read", json!({"ws": ws, "conversation": cv})).await;
+    assert_eq!(frame(&mut a).await, json!({"t": "read", "id": mine}), "a note being written is not told");
+    let r = own.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "text": "Merhaba"})).await["message"]["id"].clone();
+    assert_eq!(frame(&mut a).await["message"]["text"], "Merhaba");
+    a.send(Message::Text(json!({"t": "read", "id": 9_999_999}).to_string().into())).await.unwrap();
+    assert_eq!(own.event("support.conv.seen").await["message"], r);
+    assert_eq!(own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await["messages"][1]["delivery"], "read");
+
+    // Two browsers whose records were joined still see only their own.
+    let (mut d, w) = open(Value::Null, None).await;
+    let token = w["visitor"].as_str().unwrap().to_string();
+    d.send(Message::Text(json!({"t": "msg", "id": 1, "text": "ben de Ayşe"}).to_string().into())).await.unwrap();
+    frame(&mut d).await;
+    let k2 = own.ok("support.contact.list", json!({"ws": ws})).await["contacts"].as_array().unwrap().iter().find(|c| c["verified"] == false).unwrap()["id"].clone();
+    own.ok("support.contact.merge", json!({"ws": ws, "into": k["id"], "from": k2})).await;
+    drop(d);
+    let (mut d, w) = open(Value::Null, Some(token)).await;
+    let texts: Vec<&str> = w["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["ben de Ayşe"]);
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "text": "yalnız Ayşe'ye"})).await;
+    no_frame(&mut d).await;
+}
+
+/// What the server's owner sets: people, channels, room for files; a stopped workspace is
+/// read only and takes nothing in. The panel shows numbers, never customers.
+#[tokio::test]
+async fn quotas_and_the_owners_panel() {
+    let s = start(|c| {
+        c.support.enabled = true;
+        c.support.create = "everyone".into();
+        c.support.quota.inboxes = 1;
+    })
+    .await;
+    let boss = s.user("Mavis").await;
+    let mut own = s.user("Kaptan").await;
+    let _ece = s.user("Ece").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Genel"})).await["id"].as_i64().unwrap();
+    assert_eq!(own.err("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "İki"})).await, "too_large");
+    s.inbound(inbox, "gizli-kisi", None, "gizli yazı");
+    let http = reqwest::Client::new();
+    let url = format!("{}/api/admin/support", s.base);
+    assert_eq!(http.get(&url).bearer_auth(&own.token).send().await.unwrap().status().as_u16(), 403);
+    let r: Value = http.get(&url).bearer_auth(&boss.token).send().await.unwrap().json().await.unwrap();
+    let w = &r["workspaces"][0];
+    assert_eq!((&w["owners"], &w["used"]["agents"], &w["used"]["conversations"], &w["max"]["inboxes"]), (&json!(["Kaptan"]), &json!(1), &json!(1), &json!(1)));
+    assert!(!r.to_string().contains("gizli"));
+    let set = |b: Value| http.post(format!("{url}/{ws}")).bearer_auth(&boss.token).json(&b).send();
+    assert_eq!(http.post(format!("{url}/{ws}")).bearer_auth(&own.token).json(&json!({"suspended": true})).send().await.unwrap().status().as_u16(), 403);
+    assert_eq!(set(json!({"quota": {"yok": 1}})).await.unwrap().status().as_u16(), 400);
+    assert_eq!(set(json!({"quota": {"agents": 1, "inboxes": 0, "files_mb": 1, "conversations": 1}})).await.unwrap().status().as_u16(), 200);
+    assert_eq!(own.err("support.member.invite", json!({"ws": ws, "user": "Ece", "role": "agent"})).await, "too_large");
+    own.ok("support.member.invite", json!({"ws": ws, "user": "Ece", "role": "viewer"})).await;
+    own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "İki"})).await;
+    let up = format!("{}/api/support/files/{ws}", s.base);
+    let bearer = format!("Bearer {}", own.token);
+    assert_eq!(put(up.clone(), &[("authorization", &bearer)], &vec![1u8; 700_000]).await.0, 200);
+    assert_eq!(put(up.clone(), &[("authorization", &bearer)], &vec![1u8; 700_000]).await.0, 413);
+    // Over the month's conversations: nobody is turned away, the admins are told.
+    assert!(matches!(s.inbound(inbox, "ikinci", None, "merhaba"), Ingested::New { .. }));
+    assert_eq!(own.ok("support.ws.get", json!({"ws": ws})).await["workspace"]["over"], true);
+
+    set(json!({"suspended": true})).await.unwrap();
+    assert_eq!(s.inbound(inbox, "ucuncu", None, "merhaba"), Ingested::Dropped);
+    assert_eq!(own.err("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "Üç"})).await, "forbidden");
+    assert_eq!(own.ok("support.conv.list", json!({"ws": ws})).await["conversations"].as_array().unwrap().len(), 2, "still read");
+    set(json!({"suspended": false})).await.unwrap();
+    assert!(matches!(s.inbound(inbox, "ucuncu", None, "merhaba"), Ingested::New { .. }));
+}
+
+/// What a visitor is asked and shown before writing: the form, help topics, how soon an answer
+/// usually comes; and the business's logo.
+#[tokio::test(flavor = "multi_thread")]
+async fn before_the_first_message() {
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "widget", "name": "Site", "config": {"origins": ["https://dukkan.example.com"]}})).await["id"].as_i64().unwrap();
+    let key = own.ok("support.inbox.list", json!({"ws": ws})).await["inboxes"][0]["config"]["key"].as_str().unwrap().to_string();
+    for (t, on) in [("Kargo ne zaman gelir?", true), ("İade koşulları", true), ("Taslak kampanya", false)] {
+        own.ok("support.article.save", json!({"ws": ws, "title": t, "text": format!("{t} yanıtı"), "enabled": on})).await;
+    }
+    let open = |token: Option<String>| {
+        let (s, key) = (&s, key.clone());
+        async move {
+            let mut w = visitor(s, &key, Some("https://dukkan.example.com")).await.unwrap();
+            w.send(Message::Text(json!({"t": "hello", "visitor": token}).to_string().into())).await.unwrap();
+            let f = frame(&mut w).await;
+            (w, f)
+        }
+    };
+    let say = |v: Value| Message::Text(v.to_string().into());
+    // Off, and topics are not anybody's business until the workspace says so.
+    let (mut a, w) = open(None).await;
+    assert_eq!((&w["config"]["form"], &w["config"]["articles"], &w["config"]["open"], &w["config"]["reply_minutes"]), (&json!("off"), &json!(false), &json!(true), &Value::Null));
+    a.send(say(json!({"t": "articles", "q": "kargo"}))).await.unwrap();
+    a.send(say(json!({"t": "msg", "id": 1, "text": "Selam"}))).await.unwrap();
+    assert_eq!(frame(&mut a).await["t"], "ack", "no answer about topics");
+
+    // A logo has to be a picture; the form one of three.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    for bad in [json!({"logo": "https://x.com/a.png"}), json!({"logo": format!("data:image/svg+xml;base64,{png}")}), json!({"logo": format!("data:image/jpeg;base64,{png}")}), json!({"form": "yes"}), json!({"articles": 1})] {
+        assert_eq!(own.call("support.inbox.update", json!({"ws": ws, "inbox": inbox, "config": bad})).await["err"]["code"], "bad_request", "{bad}");
+    }
+    own.ok("support.inbox.update", json!({"ws": ws, "inbox": inbox, "config": {"form": "required", "articles": true, "logo": format!("data:image/png;base64,{png}")}})).await;
+    let (mut b, w) = open(None).await;
+    let token = w["visitor"].as_str().unwrap().to_string();
+    assert_eq!((&w["config"]["form"], &w["config"]["articles"]), (&json!("required"), &json!(true)));
+    assert!(w["config"]["logo"].as_str().unwrap().starts_with("data:image/png"));
+    b.send(say(json!({"t": "articles", "q": "kargom"}))).await.unwrap();
+    let f = frame(&mut b).await;
+    assert_eq!((f["items"].as_array().unwrap().len(), &f["items"][0]["title"]), (1, &json!("Kargo ne zaman gelir?")));
+    b.send(say(json!({"t": "articles", "q": ""}))).await.unwrap();
+    let f = frame(&mut b).await;
+    assert!(f["items"].as_array().unwrap().len() == 2 && !f.to_string().contains("Taslak"), "drafts stay in");
+    // The form is kept by the server, whatever the page does.
+    b.send(say(json!({"t": "msg", "id": 1, "text": "Formsuz"}))).await.unwrap();
+    assert_eq!(frame(&mut b).await["code"], "who");
+    b.send(say(json!({"t": "who", "name": "Ece", "email": "ece@"}))).await.unwrap();
+    assert_eq!(frame(&mut b).await["code"], "email");
+    b.send(say(json!({"t": "who", "name": "Ece Kaya", "email": "ece@x.com"}))).await.unwrap();
+    assert_eq!(frame(&mut b).await["ok"], true);
+    b.send(say(json!({"t": "msg", "id": 2, "text": "Merhaba"}))).await.unwrap();
+    assert_eq!(frame(&mut b).await["t"], "ack");
+    let list = own.ok("support.contact.list", json!({"ws": ws, "q": "ece@x.com"})).await;
+    assert_eq!((&list["contacts"][0]["name"], &list["contacts"][0]["verified"]), (&json!("Ece Kaya"), &json!(false)));
+    let (_c, w) = open(Some(token)).await;
+    assert_eq!(w["config"]["form"], "off", "not asked twice");
+    // Who wrote before the form was there: only what was not known is taken.
+    a.send(say(json!({"t": "who", "name": "Can", "email": "can@x.com"}))).await.unwrap();
+    frame(&mut a).await;
+    a.send(say(json!({"t": "who", "name": "Başkası", "email": "baska@x.com"}))).await.unwrap();
+    frame(&mut a).await;
+    let list = own.ok("support.contact.list", json!({"ws": ws, "q": "can@x.com"})).await;
+    assert_eq!(list["contacts"][0]["name"], "Can");
+    // Closed: somebody has to get back to them.
+    own.ok("support.ws.update", json!({"ws": ws, "settings": {"timezone": "UTC", "hours": {"days": {"mon": [["00:00", "00:01"]]}, "holidays": []}}})).await;
+    own.ok("support.inbox.update", json!({"ws": ws, "inbox": inbox, "config": {"form": "off"}})).await;
+    let (_d, w) = open(None).await;
+    assert_eq!((&w["config"]["form"], &w["config"]["open"]), (&json!("optional"), &json!(false)));
+}
+
+/// Words filled into texts, a rule for a customer who waits, conditions on own fields, saved
+/// views, and conversations given back by whoever goes away.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_waits_views() {
+    let s = start_on().await;
+    let mut own = s.user("Mavis").await;
+    let ws = own.ok("support.ws.create", json!({"name": "Dükkan"})).await["workspace"]["id"].as_i64().unwrap();
+    let inbox = own.ok("support.inbox.create", json!({"ws": ws, "kind": "api", "name": "API"})).await["id"].as_i64().unwrap();
+    own.ok("support.ws.update", json!({"ws": ws, "settings": {"away_release": true, "fields": [{"key": "uyelik", "label": "Üyelik", "for": "contact", "type": "text"}]}})).await;
+    let said = |name: &str, id: &str, text: &str| {
+        let m = magnupd::api::support::Inbound { inbox, sender: id, name, text, ..Default::default() };
+        match magnupd::api::support::ingest(&s.app, &m) {
+            Ok(magnupd::api::support::Ingested::New { conversation, .. }) => conversation,
+            _ => panic!("not taken"),
+        }
+    };
+    let cv = said("Ayşe Demir", "1", "Merhaba");
+    let who = own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["contact"]["id"].clone();
+    own.ok("support.contact.update", json!({"ws": ws, "contact": who, "attrs": {"uyelik": "Altın"}})).await;
+    let q = own.ok("support.canned.create", json!({"ws": ws, "short": "selam", "text": "Merhaba {{contact.first_name}}, üyeliğiniz {{ contact.uyelik }}, telefon: {{contact.phone|yok}}. {{bilinmeyen}} #{{conversation.id}} {{agent.name}}"})).await;
+    let q = q["id"].as_i64().or(q["canned"]["id"].as_i64()).unwrap();
+    let m = own.ok("support.macro.save", json!({"ws": ws, "name": "Selamla", "actions": [{"type": "reply", "canned": q}]})).await["macros"][0]["id"].clone();
+    own.ok("support.macro.run", json!({"ws": ws, "macro": m, "conversation": cv})).await;
+    let list = own.ok("support.conv.messages", json!({"ws": ws, "conversation": cv})).await;
+    let last = list["messages"].as_array().unwrap().iter().rfind(|m| m["kind"] == "out").unwrap()["text"].as_str().unwrap().to_string();
+    assert_eq!(last, format!("Merhaba Ayşe, üyeliğiniz Altın, telefon: yok. {{{{bilinmeyen}}}} #{cv} Mavis"));
+
+    // Waiting: needs its time; runs once for each wait, only where the field says so.
+    let rule = json!({"ws": ws, "name": "Bekleyen altın üye", "trigger": "conv.waiting", "conditions": [{"field": "attr", "on": "contact", "key": "uyelik", "op": "is", "value": "ALTIN"}], "actions": [{"type": "priority", "priority": "urgent"}, {"type": "note", "text": "{{contact.name}} bekliyor"}]});
+    assert_eq!(own.call("support.rule.create", rule.clone()).await["err"]["code"], "bad_request", "no time given");
+    let mut with = rule.clone();
+    with["after"] = json!(30);
+    assert_eq!(own.ok("support.rule.create", with).await["rule"]["after"], 30);
+    let mut other = rule;
+    other["conditions"][0]["key"] = json!("yok");
+    other["after"] = json!(30);
+    assert!(own.call("support.rule.create", other).await["err"].is_object(), "a field nobody defined");
+    said("Ayşe Demir", "1", "Hâlâ bekliyorum");
+    let plain = said("Can", "2", "Ben de");
+    let back = |min: i64| {
+        let c = s.app.db.lock().unwrap();
+        c.execute("UPDATE sp_messages SET created = created - ?1 WHERE kind = 'in'", [min * 60_000]).unwrap();
+    };
+    let notes = || -> i64 { s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM sp_messages WHERE kind = 'note'", [], |r| r.get(0)).unwrap() };
+    magnupd::api::support::rules::waiting_tick(&s.app);
+    assert_eq!(notes(), 0, "not yet");
+    back(31);
+    for _ in 0..3 {
+        magnupd::api::support::rules::waiting_tick(&s.app);
+    }
+    assert_eq!(notes(), 1, "once for a wait, and not for whoever has no such field");
+    assert_eq!(own.ok("support.conv.get", json!({"ws": ws, "conversation": cv})).await["conversation"]["priority"], "urgent");
+    own.ok("support.msg.send", json!({"ws": ws, "conversation": cv, "kind": "reply", "text": "Buradayım"})).await;
+    said("Ayşe Demir", "1", "Peki ya şimdi?");
+    back(31);
+    magnupd::api::support::rules::waiting_tick(&s.app);
+    assert_eq!(notes(), 2, "a new wait");
+
+    // Views are each person's own.
+    let mut ece = s.user("Ece").await;
+    own.ok("support.member.invite", json!({"ws": ws, "user": "Ece", "role": "agent"})).await;
+    ece.ok("support.invite.accept", json!({"ws": ws})).await;
+    let v = own.ok("support.member.views", json!({"ws": ws, "views": [{"name": "Acil iadeler", "filter": "all", "status": "open", "label": "iade", "priority": "urgent", "x": 1}]})).await;
+    assert_eq!(v["views"], json!([{"name": "Acil iadeler", "filter": "all", "status": "open", "label": "iade", "priority": "urgent", "mentioned": false}]));
+    assert_eq!(ece.ok("support.member.views", json!({"ws": ws})).await["views"], json!([]));
+    assert!(own.call("support.member.views", json!({"ws": ws, "views": [{"name": "a", "status": "x"}]})).await["err"].is_object());
+
+    // Whoever goes away gives back what is open.
+    own.ok("support.conv.assign", json!({"ws": ws, "conversation": plain, "user": "Ece"})).await;
+    ece.ok("support.member.availability", json!({"ws": ws, "availability": "busy"})).await;
+    assert_eq!(own.ok("support.conv.get", json!({"ws": ws, "conversation": plain})).await["conversation"]["assignee"], "Ece");
+    ece.ok("support.member.availability", json!({"ws": ws, "availability": "away"})).await;
+    assert_eq!(own.ok("support.conv.get", json!({"ws": ws, "conversation": plain})).await["conversation"]["assignee"], Value::Null);
 }

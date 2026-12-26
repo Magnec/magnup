@@ -93,11 +93,35 @@ pub struct SupportConfig {
     /// Addresses inside the network workspaces may use for it, as written in their settings: a
     /// model on this machine, e.g. `["http://127.0.0.1:11434/v1"]`. Others must be public https.
     pub ai_private_urls: Vec<String>,
+    /// What every workspace may use unless the owner gives it another number in the panel
+    /// (0: no limit).
+    pub quota: SupportQuota,
+}
+
+/// `[support.quota]`
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SupportQuota {
+    /// People who answer (viewers are not counted).
+    pub agents: i64,
+    pub inboxes: i64,
+    /// Customers' and agents' files, in MB.
+    pub files_mb: i64,
+    /// New conversations a month. Going over stops nothing (customers are not turned away):
+    /// the panel and the workspace's admins see it.
+    pub conversations: i64,
+    pub ai_calls: i64,
+}
+
+impl Default for SupportQuota {
+    fn default() -> Self {
+        SupportQuota { agents: 0, inboxes: 0, files_mb: 5120, conversations: 0, ai_calls: 0 }
+    }
 }
 
 impl Default for SupportConfig {
     fn default() -> Self {
-        SupportConfig { enabled: false, create: "admins".into(), max_owned: 3, omni_listen: String::new(), omni_token: String::new(), omni_remote: false, ai: true, ai_private_urls: vec![] }
+        SupportConfig { enabled: false, create: "admins".into(), max_owned: 3, omni_listen: String::new(), omni_token: String::new(), omni_remote: false, ai: true, ai_private_urls: vec![], quota: SupportQuota::default() }
     }
 }
 

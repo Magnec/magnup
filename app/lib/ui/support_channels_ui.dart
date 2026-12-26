@@ -127,6 +127,11 @@ class _ChannelsPane extends StatelessWidget {
                 if (context.mounted) _say(context, l10n.supportWebhookCopied);
               case 'snippet':
                 await _showSnippet(context, i);
+              case 'access':
+                final r = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _AccessDialog(session: session, inbox: i));
+                if (r != null && context.mounted) await _do(context, session, 'support.inbox.access', {'inbox': i.id, ...r});
+              case 'identity':
+                await showDialog<void>(context: context, builder: (_) => _IdentityDialog(session: session, inbox: i));
               case 'delete':
                 final typed = await showDialog<String>(context: context, builder: (_) => _DeleteChannelDialog(name: i.name));
                 if (typed != null && context.mounted) await _do(context, session, 'support.inbox.delete', {'inbox': i.id, 'confirm': typed});
@@ -136,6 +141,8 @@ class _ChannelsPane extends StatelessWidget {
             PopupMenuItem(value: 'edit', child: Text(i.kind == 'widget' ? l10n.commonEdit : l10n.supportRenameChannel)),
             if (i.hookKey.isNotEmpty) PopupMenuItem(value: 'webhook', child: Text(l10n.supportCopyWebhook)),
             if (i.kind == 'widget' && i.widgetKey.isNotEmpty) PopupMenuItem(value: 'snippet', child: Text(l10n.supportWidgetCode)),
+            if (i.kind == 'widget') PopupMenuItem(value: 'identity', child: Text(l10n.supportIdentity)),
+            PopupMenuItem(value: 'access', child: Text(l10n.supportAccess)),
             if (ws.role == 'owner') PopupMenuItem(value: 'delete', child: Text(l10n.supportDeleteChannel, style: TextStyle(color: MagnupColors.danger))),
           ],
         ),
@@ -437,6 +444,27 @@ class _SnippetDialog extends StatelessWidget {
       );
 }
 
+/// A picture as a 96-pixel square PNG (`data:` address), its middle; null when it is none.
+Future<String?> supportLogo(Uint8List bytes) async {
+  try {
+    final full = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+    // Smaller until it fits the settings it is kept in.
+    for (final side in const [96.0, 72.0, 48.0]) {
+      final rec = ui.PictureRecorder();
+      final s = min(full.width, full.height).toDouble();
+      Canvas(rec).drawImageRect(full, Rect.fromCenter(center: Offset(full.width / 2, full.height / 2), width: s, height: s), Rect.fromLTWH(0, 0, side, side), Paint()..filterQuality = FilterQuality.medium);
+      final img = await rec.endRecording().toImage(side.toInt(), side.toInt());
+      final png = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      final out = 'data:image/png;base64,${base64Encode(png!.buffer.asUint8List())}';
+      if (out.length <= 40000) return out;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 class _WidgetDialog extends StatefulWidget {
   const _WidgetDialog({this.edit});
 
@@ -455,6 +483,20 @@ class _WidgetDialogState extends State<_WidgetDialog> {
   late bool _left = widget.edit?.left ?? false;
   late bool _branding = widget.edit?.branding ?? true;
   late bool _calls = widget.edit?.calls ?? false;
+  late String _form = widget.edit?.form ?? 'off';
+  late bool _articles = widget.edit?.articles ?? false;
+  late bool _replyTime = widget.edit?.replyTime ?? true;
+  late String _logo = widget.edit?.logo ?? '';
+
+  /// A picture, made small: it travels with the widget itself.
+  Future<void> _pickLogo() async {
+    final f = await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'images', extensions: ['png', 'jpg', 'jpeg', 'webp'], mimeTypes: ['image/png', 'image/jpeg', 'image/webp'])]);
+    if (f == null) return;
+    final small = await supportLogo(await f.readAsBytes());
+    if (!mounted) return;
+    if (small == null) return _toast(context, l10n.supportLogoBad);
+    setState(() => _logo = small);
+  }
 
   @override
   void dispose() {
@@ -499,7 +541,7 @@ class _WidgetDialogState extends State<_WidgetDialog> {
         ready: () => _name.text.trim().isNotEmpty && _list.isNotEmpty,
         onSave: () => Navigator.pop(context, {
           'name': _name.text.trim(),
-          'config': {'origins': _list, 'greeting': _greeting.text.trim(), 'color': _color, 'position': _left ? 'left' : 'right', 'branding': _branding, 'calls': _calls},
+          'config': {'origins': _list, 'greeting': _greeting.text.trim(), 'color': _color, 'position': _left ? 'left' : 'right', 'branding': _branding, 'calls': _calls, 'form': _form, 'articles': _articles, 'reply_time': _replyTime, 'logo': _logo},
         }),
         children: [
           TextField(controller: _name, maxLength: 80, decoration: InputDecoration(labelText: l10n.supportChannelName, counterText: '')),
@@ -528,6 +570,35 @@ class _WidgetDialogState extends State<_WidgetDialog> {
               selected: {_left},
               onSelectionChanged: (v) => setState(() => _left = v.first),
             ),
+          ),
+          Row(children: [
+            if (_logo.isNotEmpty) ...[
+              ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(base64Decode(_logo.substring(_logo.indexOf(',') + 1)), width: 44, height: 44, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(width: 44, height: 44))),
+              const SizedBox(width: 12),
+            ],
+            Flexible(child: OutlinedButton.icon(icon: const Icon(Icons.image_outlined, size: 18), label: Text(_logo.isEmpty ? l10n.supportLogoAdd : l10n.supportLogoChange), onPressed: _pickLogo)),
+            if (_logo.isNotEmpty) IconButton(tooltip: l10n.commonRemove, icon: Icon(Icons.delete_outline, size: 19, color: MagnupColors.muted), onPressed: () => setState(() => _logo = '')),
+          ]),
+          DropdownButtonFormField<String>(
+            initialValue: _form,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: l10n.supportFormLabel, helperText: l10n.supportFormHelp, helperMaxLines: 3),
+            items: [for (final f in const ['off', 'optional', 'required']) DropdownMenuItem(value: f, child: Text(l10n.supportFormKind(f), overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => setState(() => _form = v ?? _form),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.supportWidgetArticles),
+            subtitle: Text(l10n.supportWidgetArticlesHelp, style: TextStyle(fontSize: 13, height: 1.35, color: MagnupColors.muted)),
+            value: _articles,
+            onChanged: (v) => setState(() => _articles = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.supportWidgetReplyTime),
+            subtitle: Text(l10n.supportWidgetReplyTimeHelp, style: TextStyle(fontSize: 13, height: 1.35, color: MagnupColors.muted)),
+            value: _replyTime,
+            onChanged: (v) => setState(() => _replyTime = v),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

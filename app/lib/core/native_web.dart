@@ -254,7 +254,7 @@ class _Conn {
     try {
       final bytes = await plat.readBytes(path);
       final name = path.split('/').last;
-      final url = '${acc.server.replaceAll(RegExp(r'/+$'), '')}/api/${kind == 'avatar' ? 'avatar' : 'upload'}';
+      final url = '${acc.server.replaceAll(RegExp(r'/+$'), '')}/api/${kind.startsWith('support:') ? 'support/files/${kind.substring(8)}' : (kind == 'avatar' ? 'avatar' : 'upload')}';
       final headers = web.Headers()
         ..set('Authorization', 'Bearer ${token ?? ''}')
         ..set('Content-Type', _mime(name))
@@ -265,7 +265,7 @@ class _Conn {
       if (resp.ok) {
         core._magnup(acc.id, reply(true, body, null));
       } else {
-        core._magnup(acc.id, reply(false, null, {'code': 'upload', 'msg': body['error'] ?? l10n.uploadFailedStatus(resp.status)}));
+        core._magnup(acc.id, reply(false, null, {'code': 'upload', 'msg': (body['err'] is Map ? (body['err'] as Map)['msg'] : null) ?? body['error'] ?? l10n.uploadFailedStatus(resp.status)}));
       }
     } catch (e) {
       core._magnup(acc.id, reply(false, null, {'code': 'upload', 'msg': l10n.uploadFailedErr(e)}));

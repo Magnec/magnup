@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hmac::{Hmac, Mac};
 use rusqlite::OptionalExtension;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::Sha256;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -100,7 +100,7 @@ pub async fn receive(State(app): State<Arc<App>>, Path(key): Path<String>, heade
     let Ok(v) = serde_json::from_slice::<Value>(&body) else { return StatusCode::BAD_REQUEST.into_response() };
     let (msgs, statuses) = parse(&inbox.kind, &inbox.config, &v);
     for m in msgs {
-        let inbound = Inbound { inbox: inbox.id, sender: &m.sender, name: &m.name, email: "", phone: &m.phone, external_id: Some(&m.id), subject: "", text: &m.text };
+        let inbound = Inbound { inbox: inbox.id, sender: &m.sender, name: &m.name, email: "", phone: &m.phone, external_id: Some(&m.id), subject: "", text: &m.text, media: m.media, ..Default::default() };
         if let Err(e) = support::ingest(&app, &inbound) {
             tracing::warn!("meta webhook, kutu {}: {}", inbox.id, e.msg);
         }
@@ -125,6 +125,8 @@ pub struct Msg {
     pub phone: String,
     pub id: String,
     pub text: String,
+    /// What it carries, for magnup-omni to fetch: `{media: id, name?}` (WhatsApp) or `{url}`.
+    pub media: Vec<Value>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -179,6 +181,12 @@ pub fn parse(kind: &str, cfg: &Value, v: &Value) -> (Vec<Msg>, Vec<Status>) {
                             phone: format!("+{}", from.chars().filter(char::is_ascii_digit).collect::<String>()),
                             sender: from,
                             id: clean(id, 200),
+                            media: matches!(t, "image" | "video" | "audio" | "document" | "sticker" | "voice")
+                                .then(|| m[t]["id"].as_str().filter(|i| i.len() <= 64 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')))
+                                .flatten()
+                                .map(|i| json!({"media": i, "name": clean(m[t]["filename"].as_str().unwrap_or(""), 120), "kind": t}))
+                                .into_iter()
+                                .collect(),
                             text: if text.trim().is_empty() { placeholder(t) } else { text },
                         });
                     }
@@ -224,6 +232,14 @@ pub fn parse(kind: &str, cfg: &Value, v: &Value) -> (Vec<Msg>, Vec<Status>) {
                         name: format!("{} · {tail}", if kind == "messenger" { "Messenger" } else { "Instagram" }),
                         phone: String::new(),
                         id: clean(id, 200),
+                        media: m["attachments"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|a| matches!(a["type"].as_str(), Some("image" | "video" | "audio" | "file")))
+                            .filter_map(|a| Some(json!({"url": a["payload"]["url"].as_str().filter(|u| u.len() <= 2048)?, "kind": a["type"]})))
+                            .take(10)
+                            .collect(),
                         text,
                     });
                 }
@@ -237,7 +253,6 @@ pub fn parse(kind: &str, cfg: &Value, v: &Value) -> (Vec<Msg>, Vec<Status>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn signatures() {
@@ -268,7 +283,7 @@ mod tests {
         };
         let (m, s) = parse("whatsapp", &cfg, &body("111"));
         assert_eq!(m.len(), 3);
-        assert_eq!(m[0], Msg { sender: "905551112233".into(), name: "Ayşe".into(), phone: "+905551112233".into(), id: "wamid.A".into(), text: "Merhaba".into() });
+        assert_eq!(m[0], Msg { sender: "905551112233".into(), name: "Ayşe".into(), phone: "+905551112233".into(), id: "wamid.A".into(), text: "Merhaba".into(), media: vec![] });
         assert_eq!(m[1].text, "fatura");
         assert_eq!(m[2].text, "📎 [sticker]");
         assert_eq!(s[0].status, "read");

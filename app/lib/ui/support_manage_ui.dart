@@ -4,13 +4,16 @@
 
 part of 'support_ui.dart';
 
-enum _Sec { members, teams, channels, canned, rules, hours, csat, articles, ai, reports, api }
+enum _Sec { members, teams, channels, canned, macros, fields, rules, hours, csat, articles, ai, reports, privacy, api }
 
 IconData _secIcon(_Sec s) => switch (s) {
       _Sec.members => Icons.people_outline,
       _Sec.teams => Icons.groups_outlined,
       _Sec.channels => Icons.hub_outlined,
       _Sec.canned => Icons.bolt_outlined,
+      _Sec.macros => Icons.playlist_play,
+      _Sec.fields => Icons.text_fields,
+      _Sec.privacy => Icons.privacy_tip_outlined,
       _Sec.rules => Icons.auto_mode,
       _Sec.hours => Icons.schedule,
       _Sec.csat => Icons.sentiment_satisfied_alt_outlined,
@@ -25,6 +28,9 @@ String _secTitle(_Sec s) => switch (s) {
       _Sec.teams => l10n.supportTeams,
       _Sec.channels => l10n.supportChannels,
       _Sec.canned => l10n.supportCanned,
+      _Sec.macros => l10n.supportMacros,
+      _Sec.fields => l10n.supportFields,
+      _Sec.privacy => l10n.supportPrivacy,
       _Sec.rules => l10n.supportRules,
       _Sec.hours => l10n.supportHoursSla,
       _Sec.csat => l10n.supportCsatTitle,
@@ -39,6 +45,9 @@ String _secHint(_Sec s) => switch (s) {
       _Sec.teams => l10n.supportTeamsHint,
       _Sec.channels => l10n.supportChannelsHint,
       _Sec.canned => l10n.supportCannedHint,
+      _Sec.macros => l10n.supportMacrosHint,
+      _Sec.fields => l10n.supportFieldsHint,
+      _Sec.privacy => l10n.supportPrivacyHint,
       _Sec.rules => l10n.supportRulesSubtitle,
       _Sec.hours => l10n.supportHoursSlaHint,
       _Sec.csat => l10n.supportCsatHint,
@@ -127,7 +136,7 @@ class _ManagePageState extends State<_ManagePage> {
     final rail = at != null;
     Widget item(_Sec x) {
       final on = x == at;
-      final count = switch (x) { _Sec.members => sp.members.length, _Sec.teams => sp.teams.length, _Sec.channels => sp.inboxes.length, _Sec.canned => sp.canned.length, _ => 0 };
+      final count = switch (x) { _Sec.members => sp.members.length, _Sec.teams => sp.teams.length, _Sec.channels => sp.inboxes.length, _Sec.canned => sp.canned.length, _Sec.macros => sp.macros.length, _ => 0 };
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: rail ? 10 : 0, vertical: rail ? 1 : 0),
         child: Material(
@@ -183,10 +192,11 @@ class _ManagePageState extends State<_ManagePage> {
         ]),
       ),
       group(l10n.supportGroupTeam, const [_Sec.members, _Sec.teams]),
-      group(l10n.supportGroupContact, const [_Sec.channels, _Sec.canned]),
+      group(l10n.supportGroupContact, const [_Sec.channels, _Sec.canned, _Sec.macros, _Sec.fields]),
       group(l10n.supportGroupAuto, const [_Sec.rules, _Sec.hours, _Sec.csat]),
       group(l10n.supportGroupAi, const [_Sec.ai, _Sec.articles]),
       group(l10n.supportGroupInsight, const [_Sec.reports]),
+      group(l10n.supportGroupData, const [_Sec.privacy]),
       group(l10n.supportGroupDev, const [_Sec.api]),
     ]));
   }
@@ -204,6 +214,9 @@ class _ManagePageState extends State<_ManagePage> {
         _Sec.teams => _TeamsPane(session: s, wide: wide),
         _Sec.channels => _ChannelsPane(session: s, wide: wide),
         _Sec.canned => _CannedPane(session: s, wide: wide),
+        _Sec.macros => _MacrosPane(session: s, wide: wide),
+        _Sec.fields => _FieldsPane(session: s, wide: wide),
+        _Sec.privacy => _PrivacyPane(session: s, wide: wide, onDirty: dirty),
         _Sec.rules => _RulesPane(session: s, wide: wide),
         _Sec.hours => _HoursPane(session: s, wide: wide, onDirty: dirty),
         _Sec.csat => _CsatPane(session: s, wide: wide, onDirty: dirty),
@@ -528,6 +541,15 @@ class _MembersPane extends StatelessWidget {
               ],
             ),
         ]),
+        _Group(children: [
+          SwitchListTile(
+            contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+            value: ws.settings['away_release'] == true,
+            onChanged: (v) async => _toast(context, await AppScope.read(context).supportSaveSettings(s, {'away_release': v})),
+            title: Text(l10n.supportAwayRelease, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+            subtitle: Padding(padding: const EdgeInsets.only(top: 4), child: Text(l10n.supportAwayReleaseHelp, style: const TextStyle(height: 1.4))),
+          ),
+        ]),
         _Group(title: l10n.supportRolesTitle, padding: const EdgeInsets.fromLTRB(16, 10, 16, 16), divided: false, children: [
           for (final r in const ['viewer', 'agent', 'admin', 'owner'])
             Padding(
@@ -542,6 +564,8 @@ class _MembersPane extends StatelessWidget {
     );
   }
 }
+
+Color _presenceColor(String a) => switch (a) { 'online' => MagnupColors.online, 'busy' => MagnupColors.danger, _ => MagnupColors.muted };
 
 /// A dot on an avatar: available, busy or away.
 class _Presence extends StatelessWidget {
@@ -561,7 +585,7 @@ class _Presence extends StatelessWidget {
               width: 12,
               height: 12,
               decoration: BoxDecoration(
-                color: switch (availability) { 'online' => MagnupColors.online, 'busy' => MagnupColors.danger, _ => MagnupColors.muted },
+                color: _presenceColor(availability),
                 shape: BoxShape.circle,
                 border: Border.all(color: MagnupColors.panel, width: 2),
               ),
@@ -618,7 +642,7 @@ class _CannedPane extends StatelessWidget {
   final bool wide;
 
   Future<void> _edit(BuildContext context, SupportCanned? q) async {
-    final r = await showDialog<(String, String)>(context: context, builder: (_) => _CannedDialog(canned: q));
+    final r = await showDialog<(String, String)>(context: context, builder: (_) => _CannedDialog(canned: q, fields: _fieldWords(session.support)));
     if (r == null || !context.mounted) return;
     await _do(context, session, q == null ? 'support.canned.create' : 'support.canned.update', {if (q != null) 'canned': q.id, 'short': r.$1, 'text': r.$2});
   }
@@ -658,7 +682,10 @@ class _CannedPane extends StatelessWidget {
 }
 
 class _CannedDialog extends StatefulWidget {
-  const _CannedDialog({this.canned});
+  const _CannedDialog({this.canned, this.fields = const []});
+
+  /// The workspace's own fields, to put into the text.
+  final List<(String, String)> fields;
   final SupportCanned? canned;
 
   @override
@@ -690,6 +717,7 @@ class _CannedDialogState extends State<_CannedDialog> {
             decoration: InputDecoration(labelText: l10n.supportCannedShort, prefixText: '/', helperText: l10n.supportCannedShortHelp, counterText: ''),
           ),
           TextField(controller: _text, minLines: 4, maxLines: 10, maxLength: 4000, decoration: InputDecoration(labelText: l10n.supportCannedText, alignLabelWithHint: true)),
+          _Insert(into: _text, fields: widget.fields),
         ],
       );
 }

@@ -46,6 +46,30 @@ class MinHeightScroll extends StatelessWidget {
 /// box: grows with the text size.
 double screenMinHeight(BuildContext context) => 240 + 150 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
 
+/// Gives a dialog a text to edit and lets go of it when the dialog is really gone (not when
+/// it is told to close: it still draws the text while it fades out).
+class WithText extends StatefulWidget {
+  const WithText({super.key, this.text = '', required this.builder});
+  final String text;
+  final Widget Function(BuildContext context, TextEditingController text) builder;
+
+  @override
+  State<WithText> createState() => _WithTextState();
+}
+
+class _WithTextState extends State<WithText> {
+  late final _text = TextEditingController(text: widget.text);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _text);
+}
+
 /// A filled button whose action runs once at a time: while it runs the button is
 /// disabled and shows a small spinner, so a double tap cannot send a request twice.
 class AsyncFilledButton extends StatefulWidget {

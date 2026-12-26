@@ -7,12 +7,12 @@ import 'package:magnup/core/support_model.dart';
 
 int minutesAgo(int n) => DateTime(2026, 12, 25, 14, 30).subtract(Duration(minutes: n)).millisecondsSinceEpoch;
 
-Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, int ago = 5, int unread = 0, String priority = 'none', List<String> labels = const [], String lastKind = 'in', String status = 'open', int inbox = 1, int? dueIn}) => {
+Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, int ago = 5, int unread = 0, String priority = 'none', List<String> labels = const [], String lastKind = 'in', String status = 'open', int inbox = 1, int? dueIn, Map<String, dynamic> more = const {}}) => {
       if (dueIn != null) 'sla': {'first_due': DateTime.now().millisecondsSinceEpoch + dueIn * 60000, 'breached': dueIn < 0 ? 1 : 0},
       'id': id, 'inbox': inbox, 'contact': {'id': id * 10, 'name': name, 'email': '${name.split(' ').first.toLowerCase()}@example.com', 'phone': '+90 555 111 22 ${30 + id}'},
       'status': status, 'priority': priority, 'assignee': assignee, 'team': null, 'subject': '', 'snooze_until': null,
       'created': minutesAgo(ago + 60), 'updated': minutesAgo(ago), 'last_incoming': minutesAgo(ago), 'labels': labels, 'unread': unread,
-      'last': {'kind': lastKind, 'text': last, 'created': minutesAgo(ago)},
+      'last': {'kind': lastKind, 'text': last, 'created': minutesAgo(ago)}, ...more,
     };
 
 (AppState, AccountSession) supportFixture() {
@@ -33,6 +33,13 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
       },
       'sla': {'enabled': true, 'business_hours': true, 'default': {'first': 60, 'next': 120, 'resolve': 1440}, 'urgent': {'first': 15}},
       'csat': {'enabled': true, 'message': ''},
+      'keep_days': 730,
+      'fields': [
+        {'key': 'uyelik', 'label': 'Üyelik no', 'for': 'contact', 'type': 'text'},
+        {'key': 'sehir', 'label': 'Şehir', 'for': 'contact', 'type': 'list', 'options': ['İstanbul', 'Ankara', 'İzmir']},
+        {'key': 'siparis', 'label': 'Sipariş no', 'for': 'conversation', 'type': 'number'},
+        {'key': 'teslim', 'label': 'Teslim tarihi', 'for': 'conversation', 'type': 'date'},
+      ],
     }, true)]
     ..wsId = 7
     ..filter = SupportFilter.all
@@ -46,7 +53,7 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
       SupportInbox.fromJson({'id': 4, 'kind': 'email', 'name': 'destek@dukkan.com', 'enabled': true, 'has_secrets': true, 'config': {'address': 'destek@dukkan.com'}, 'status': {'ok': false, 'error': 'IMAP login: authentication failed'}}),
     ]
     ..convs = [
-      SupportConv.fromJson(_conv(1, 'Ayşe Demir', 'Merhaba, 1042 numaralı siparişim hâlâ gelmedi, ne zaman gelir?', assignee: 'deniz', ago: 2, unread: 2, priority: 'urgent', labels: ['kargo', 'öncelikli'], dueIn: 25)),
+      SupportConv.fromJson(_conv(1, 'Ayşe Demir', 'Merhaba, 1042 numaralı siparişim hâlâ gelmedi, ne zaman gelir?', assignee: 'deniz', ago: 2, unread: 2, priority: 'urgent', labels: ['kargo', 'öncelikli'], dueIn: 25, more: {'attrs': {'siparis': 1042, 'teslim': '2026-12-28'}})),
       SupportConv.fromJson({..._conv(2, 'Mehmet Öz', 'Teşekkürler, sorun çözüldü', ago: 14, lastKind: 'out', inbox: 2), 'csat': 5}),
       SupportConv.fromJson(_conv(3, 'Selin Arslan', 'İade için ne yapmam gerekiyor?', ago: 38, unread: 1, assignee: 'ece', labels: ['iade'], inbox: 3)),
       SupportConv.fromJson(_conv(4, 'Can Yıldız', 'Faturamı e-posta ile alabilir miyim?', ago: 95, inbox: 4, dueIn: -12)),
@@ -63,7 +70,18 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
       SupportRule.fromJson({'id': 3, 'name': 'Mesai dışı not', 'enabled': false, 'trigger': 'msg.in', 'match': 'all', 'stop': false, 'runs': 0,
         'conditions': [{'field': 'hours', 'op': 'is', 'value': 'closed'}], 'actions': [{'type': 'note', 'text': 'Sabah ilk iş bakılacak.'}]}),
     ]
-    ..openConv = 1;
+    ..openConv = 1
+    ..views = [{'name': 'Acil iadeler', 'filter': 'all', 'status': 'open', 'label': 'iade', 'priority': 'urgent', 'mentioned': false}, {'name': 'Web sitesi', 'filter': 'all', 'status': 'open', 'inbox': 3, 'mentioned': false}]
+    ..macros = [
+      SupportMacro.fromJson({'id': 1, 'name': 'Kargoya verildi, kapat', 'actions': [{'type': 'reply', 'canned': 1}, {'type': 'label_add', 'labels': ['kargo']}, {'type': 'status', 'status': 'resolved'}]}),
+      SupportMacro.fromJson({'id': 2, 'name': 'İadeyi üstlen', 'actions': [{'type': 'assign', 'me': true}, {'type': 'team', 'team': 3}, {'type': 'text', 'text': 'İade talebinizi aldım.'}]}),
+    ]
+    ..typing[1] = SupportTyping(null, false, 0);
+  sp.contacts[10] = SupportContact.fromJson({
+    'id': 10, 'name': 'Ayşe Demir', 'email': 'ayşe@example.com', 'phone': '+90 555 111 22 31', 'lang': 'tr', 'attrs': {'uyelik': 'A-1042', 'sehir': 'İzmir'}, 'blocked': false, 'verified': true, 'updated': minutesAgo(2),
+    'identities': [{'inbox': 1}, {'inbox': 3}],
+    'history': [_conv(1, 'Ayşe Demir', 'Merhaba, 1042 numaralı siparişim hâlâ gelmedi, ne zaman gelir?'), {..._conv(61, 'Ayşe Demir', 'Fatura adresimi değiştirebilir miyim?', ago: 40000, status: 'resolved', inbox: 3), 'csat': 5}, _conv(48, 'Ayşe Demir', 'Teşekkürler, beden oldu', ago: 90000, status: 'resolved')],
+  });
   sp.messages[1] = [
     SupportMsg.fromJson({'id': 1, 'conversation': 1, 'kind': 'in', 'text': 'Merhaba, 1042 numaralı siparişimi 5 gün önce verdim.', 'created': minutesAgo(20)}),
     SupportMsg.fromJson({'id': 6, 'conversation': 1, 'kind': 'out', 'auto': true, 'text': 'Şu an mesai dışındayız; hafta içi 09.00–18.00 arasında dönüş yapacağız.', 'delivery': 'delivered', 'created': minutesAgo(19)}),
@@ -71,7 +89,7 @@ Map<String, dynamic> _conv(int id, String name, String last, {String? assignee, 
     SupportMsg.fromJson({'id': 7, 'conversation': 1, 'kind': 'out', 'auto': true, 'bot': true, 'text': 'Siparişler 1–3 iş günü içinde ulaşır.', 'delivery': 'delivered', 'created': minutesAgo(19)}),
     SupportMsg.fromJson({'id': 8, 'conversation': 1, 'kind': 'system', 'text': '{"event":"bot_handoff","why":"unsure","by":null}', 'created': minutesAgo(18)}),
     SupportMsg.fromJson({'id': 3, 'conversation': 1, 'kind': 'note', 'author': 'deniz', 'text': 'Depoya sordum, bugün kargoya verilecekmiş.', 'created': minutesAgo(10)}),
-    SupportMsg.fromJson({'id': 4, 'conversation': 1, 'kind': 'out', 'author': 'deniz', 'text': 'Merhaba Ayşe Hanım, siparişiniz bugün kargoya verilecek. Takip numarası SMS ile gelecek.', 'delivery': 'read', 'created': minutesAgo(8)}),
+    SupportMsg.fromJson({'id': 4, 'conversation': 1, 'kind': 'out', 'author': 'deniz', 'text': 'Merhaba Ayşe Hanım, siparişiniz bugün kargoya verilecek. Takip numarası SMS ile gelecek.', 'delivery': 'read', 'created': minutesAgo(8), 'files': [{'id': 'f1', 'name': 'kargo-fisi-1042.pdf', 'mime': 'application/pdf', 'size': 184320, 'url': '/support/files/f1/kargo-fisi-1042.pdf?e=1&s=x'}]}),
     SupportMsg.fromJson({'id': 5, 'conversation': 1, 'kind': 'in', 'text': 'Merhaba, 1042 numaralı siparişim hâlâ gelmedi, ne zaman gelir?', 'created': minutesAgo(2)}),
   ];
   return (app, s);

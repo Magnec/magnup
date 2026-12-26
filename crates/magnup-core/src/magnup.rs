@@ -506,7 +506,8 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
-/// Uploads a file (`kind` = "file") or a new avatar (`kind` = "avatar") and reports the
+/// Uploads a file (`kind` = "file"), a new avatar ("avatar") or a file for a customer of a
+/// support workspace ("support:<workspace>") and reports the
 /// result as a `Reply` for request `req`.
 pub(crate) async fn upload(cfg: MagnupConfig, token: Option<String>, req: u64, path: String, kind: String, emit: Emit) {
     let fail = |msg: String| MagnupEvent::Reply { req, ok: false, r: Value::Null, err: json!({"code": "upload", "msg": msg}) };
@@ -524,7 +525,8 @@ pub(crate) async fn upload(cfg: MagnupConfig, token: Option<String>, req: u64, p
     };
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("dosya").to_string();
     let enc: String = percent_encode(&name);
-    let endpoint = if kind == "avatar" { "/api/avatar" } else { "/api/upload" };
+    let support = kind.strip_prefix("support:").and_then(|w| w.parse::<i64>().ok()).map(|w| format!("/api/support/files/{w}"));
+    let endpoint = support.as_deref().unwrap_or(if kind == "avatar" { "/api/avatar" } else { "/api/upload" });
     let headers = vec![
         ("Authorization", format!("Bearer {token}")),
         ("Content-Type", mime_for(&p).to_string()),

@@ -31,6 +31,16 @@ Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/
 - **Köprüler** ([docs/KOPRULER.md](docs/KOPRULER.md)): sunucu sahibi açarsa kullanıcılar kendi Telegram, Matrix, Slack (ve riski onaylayarak WhatsApp) hesaplarını bağlayıp sohbetlerini Magnup'tan okur ve yanıtlar; yalnız kendileri görür. Kanal yöneticileri bir kanalı kendi botlarıyla bir Discord ya da Slack kanalıyla eşler: iki taraf birbirini adıyla görür, düzenleme ve silme de gider. Varsayılan kapalı; şifreli kanal eşlenemez.
 - **Kurulum:** `install.sh` artık `magnup-omni` servisini, WhatsApp yardımcısı `magnup-wa-bridge`'i ve ikisinin paylaştığı jetonu da kurar; `[support]` ve `[bridges]` bölümleri `magnupd.toml` dosyasına kapalı olarak eklenir. Programlar derlendikleri makinenin klasör yollarını taşımaz; Linux uygulaması kitaplıkları yalnız kendi klasöründen yükler.
 - Destek'te yazılan taslak artık konuşmaya bağlı: başka konuşmaya geçince yarım kalan metin orada kalır.
+- **Fotoğraf ve dosyalar** her kanalda iki yönde: müşterinin gönderdiği konuşmada görünür, temsilci yanıtına dosya ekler (en çok 25 MB; balondan 10 MB). Programlar reddedilir; dosyalar yalnız süresi dolan imzalı adreslerle açılır ve konuşmayla birlikte silinir.
+- **Arama ve süzgeçler:** konuşmalarda kelime, müşteri ya da `#numara` ile arama; kanal, ekip, etiket, öncelik ve "beni anan notlar" süzgeçleri; süzgeç **görünüm** olarak kaydedilir ve tek dokunuşla açılır.
+- **Müşteriler sayfası:** arama, bilgiler, önceki konuşmalar, düzenleme, engelleme, aynı kişinin iki kaydını birleştirme, bütün verisini indirme ve kalıcı silme.
+- **Ekipçe çalışma:** kimin yazdığı görünür; bir iş arkadaşınız o arada yanıt verdiyse gönderilmeden önce sorulur; iç notta `@ad` ile anma; müşteri yazarken ve okuyunca görünür; birden çok konuşmaya toplu işlem; klavye kısayolları (`?` ile liste); durumunuz (Müsait, Meşgul, Uzakta) ve bildirim tercihleriniz.
+- **Makrolar, özel alanlar, metin değişkenleri:** birkaç adım tek dokunuşla; müşteri ve konuşma için kendi alanlarınız (yazı, sayı, tarih, liste, evet/hayır); hazır yanıtlarda `{{contact.name|değerli müşterimiz}}`.
+- **Kurallar:** "müşteri şu kadar dakikadır yanıt bekliyor" tetikleyicisi ve özel alan koşulları. Uzakta olanın açık konuşmaları istenirse ekibe döner.
+- **Site balonu:** yazmadan önce ad ve e-posta formu (isteğe bağlı ya da zorunlu), yayımladığınız yardım konularında arama, "Genelde 10 dakika içinde yanıtlıyoruz", logo; sitenizde oturum açmış müşteri imzalı kimlikle tanınır ([docs/DESTEK-API.md](docs/DESTEK-API.md) §3).
+- **Kanal erişimi ve gizlilik:** bir kanalı yalnız seçtiğiniz kişiler ve ekipler görür; çözülen konuşmalar seçtiğiniz süre sonunda kendiliğinden silinir.
+- **Sunucu sahibine:** yönetim panelinde Destek sayfası; alanların kullanımı, sınırları (`[support.quota]`) ve durdurma.
+- Ad soran küçük pencereler (ekip adı, sunucudan atma nedeni) kapanırken arka planda hata oluşuyordu; düzeltildi.
 
 ## 4.2.3 — 2026-12-24
 

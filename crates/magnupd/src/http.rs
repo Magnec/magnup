@@ -16,7 +16,7 @@ fn err(status: StatusCode, code: &str, msg: impl AsRef<str>) -> Response {
     (status, Json(json!({"err": {"code": code, "msg": msg.as_ref()}}))).into_response()
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::trim)
 }
 
@@ -58,6 +58,13 @@ fn image_dims(bytes: &[u8]) -> Option<(image::ImageFormat, (u32, u32))> {
     Some((format, dims))
 }
 
+/// A picture's real type and size; None when it is not one that is shown.
+pub(crate) fn picture(bytes: &[u8]) -> Option<(&'static str, (u32, u32))> {
+    let (f, d) = image_dims(bytes)?;
+    let m = mime_for_format(f);
+    m.starts_with("image/").then_some((m, d))
+}
+
 fn mime_for_format(f: image::ImageFormat) -> &'static str {
     match f {
         image::ImageFormat::Png => "image/png",
@@ -68,7 +75,7 @@ fn mime_for_format(f: image::ImageFormat) -> &'static str {
     }
 }
 
-fn clean_filename(raw: &str) -> String {
+pub(crate) fn clean_filename(raw: &str) -> String {
     let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy().to_string();
     let base = decoded.rsplit(['/', '\\']).next().unwrap_or("").trim();
     // Without server-text markers (crate::i18n): a name is never rendered as a server text.
@@ -482,7 +489,7 @@ pub fn irc_avatar_remove(app: &App, id_or_url: &str) -> bool {
     irc_id_ok(&id) && std::fs::remove_file(app.irc_avatars_dir().join(format!("{id}.png"))).is_ok()
 }
 
-fn inline_ok(mime: &str) -> bool {
+pub(crate) fn inline_ok(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
         || mime.starts_with("video/")
         || mime.starts_with("audio/")

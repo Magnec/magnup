@@ -67,6 +67,36 @@ AppState _site({bool call = false}) {
   return app;
 }
 
+/// The server's owner stopped the workspace, and it is over its month's plan.
+AppState _stopped() {
+  final app = supportAt();
+  final sp = app.sessions.values.first.support;
+  final w = sp.workspaces.first;
+  sp.workspaces = [SupportWs(w.id, w.name, w.role, w.settings, w.ai, true, true)];
+  return app;
+}
+
+/// The customers' list answers, and so does a site asking for its secret.
+AppState _people() {
+  final app = supportAt();
+  final s = app.sessions.values.first;
+  final base = app.debugCore;
+  app.debugCore = (cmd) {
+    final r = switch (cmd['m']) {
+      'support.contact.list' => {
+          'contacts': [for (final (i, n) in ['Ayşe Demir', 'Mehmet Öz', 'Selin Arslan'].indexed) {'id': (i + 1) * 10, 'name': n, 'email': 'cok.uzun.bir.adres.$i@example.com', 'phone': '', 'attrs': <String, dynamic>{}, 'blocked': i == 1, 'verified': i == 0, 'updated': 1000}],
+          'more': true,
+        },
+      'support.identity.new' => {'secret': 'w7Qm2vRk9TzL4bXc8NpJ6hYd3FsGa5Ue'},
+      _ => null,
+    };
+    if (r == null) return base?.call(cmd) ?? {'ok': true};
+    Future<void>.microtask(() => app.debugMagnupReply(s, cmd['req'] as int, r));
+    return {'ok': true};
+  };
+  return app;
+}
+
 void main() {
   setUpAll(loadFonts);
 
@@ -81,7 +111,7 @@ void main() {
 
   // Support → manage, then one of its sections as a person reaches it.
   Future<void> Function(WidgetTester) manage([String Function()? section]) => (tester) async {
-        await tester.tap(find.byIcon(Icons.tune));
+        await tester.tap(find.byTooltip(l10n.supportManage));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         if (section == null) return;
@@ -107,6 +137,21 @@ void main() {
         await tap(find.byTooltip(l10n.supportMore).at(2));
         await tap(find.text(item()).last);
       };
+
+  // Taps one thing after another, waiting for what each opens.
+  Future<void> Function(WidgetTester) steps(List<Finder Function()> all) => (tester) async {
+        for (final f in all) {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.ensureVisible(f());
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(f());
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        await tester.pump(const Duration(milliseconds: 400));
+      };
+  List<Finder Function()> listMenu(String Function() item) => [() => find.byTooltip(l10n.supportListMenu), () => find.text(item())];
 
   // … and one of the API section's "add" buttons.
   Future<void> Function(WidgetTester) apiAdd(String Function() button) => (tester) async {
@@ -137,7 +182,7 @@ void main() {
     SweepCase('telefon: çekmece açık', app: () => fakeAt('#genel'), page: (_) => const HomePage(), wrap: false, after: openDrawer, full: false),
     for (final p in ['~home', '~inbox', '~events', '~games', '~radio', '~news', '~rules'])
       SweepCase('sunucu sayfası $p', app: () => fakeAt(p), page: (_) => const HomePage(), wrap: false),
-    SweepCase('destek: konuşma listesi', app: supportAt, page: (_) => const HomePage(), wrap: false, readable: [() => find.text('Ayşe Demir')], actions: [() => find.byIcon(Icons.tune)]),
+    SweepCase('destek: konuşma listesi', app: supportAt, page: (_) => const HomePage(), wrap: false, readable: [() => find.text('Ayşe Demir')], actions: [() => find.byTooltip(l10n.supportManage)]),
     SweepCase('destek: konuşma', app: () => supportAt(conv: 1), page: (_) => const HomePage(), wrap: false, readable: [() => find.text('Ayşe Demir')]),
     SweepCase('destek: kimsenin üstlenmediği konuşma', app: () => _waiting(conv: 5), page: (_) => const HomePage(), wrap: false, readable: [() => find.text('Zeynep Kılıç')]),
     SweepCase('destek: ziyaretçi görüşme istiyor', app: _site, page: (_) => const HomePage(), wrap: false, readable: [() => find.text(l10n.supportAskVideo('Selin Arslan'))], actions: [() => button(l10n.callAnswer)]),
@@ -155,6 +200,41 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
     }),
+    SweepCase('destek: süzgeç', app: supportAt, page: (_) => const HomePage(), wrap: false, after: steps([() => find.byTooltip(l10n.supportNarrow)]), actions: [() => button(l10n.supportNarrowApply)]),
+    SweepCase('destek: arama', app: supportAt, page: (_) => const HomePage(), wrap: false, after: steps([() => find.byTooltip(l10n.supportSearch)]), actions: [() => find.byTooltip(l10n.supportSearchClose)]),
+    SweepCase('destek: toplu işlem', app: supportAt, page: (_) => const HomePage(), wrap: false, after: steps(listMenu(() => l10n.supportSelectMany)), actions: [() => find.byTooltip(l10n.supportAssign)]),
+    SweepCase('destek: durdurulmuş alan', app: _stopped, page: (_) => const HomePage(), wrap: false, readable: [() => find.text(l10n.supportSuspended)]),
+    SweepCase('destek: bildirimlerim', app: supportAt, page: (_) => const HomePage(), wrap: false, after: steps(listMenu(() => l10n.supportNotices))),
+    SweepCase('destek: kısayollar', app: supportAt, page: (_) => const HomePage(), wrap: false, after: steps(listMenu(() => l10n.supportShortcuts))),
+    SweepCase('destek: müşteriler', app: _people, page: (_) => const HomePage(), wrap: false, after: steps(listMenu(() => l10n.supportCustomers)), readable: [() => find.text('Selin Arslan').last]),
+    SweepCase('destek: müşteri kartı', app: _people, page: (_) => const HomePage(), wrap: false, after: steps([...listMenu(() => l10n.supportCustomers), () => find.text('Ayşe Demir').last]), readable: [() => find.text(l10n.supportVerified)]),
+    SweepCase('destek: müşteri düzenle', app: _people, page: (_) => const HomePage(), wrap: false, after: steps([...listMenu(() => l10n.supportCustomers), () => find.text('Ayşe Demir').last, () => button(l10n.commonEdit)]), actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: hangi kayıt aynı kişi', app: _people, page: (_) => const HomePage(), wrap: false, after: steps([...listMenu(() => l10n.supportCustomers), () => find.text('Ayşe Demir').last, () => find.byTooltip(l10n.supportCustomerMenu), () => find.text(l10n.supportJoin)])),
+    SweepCase('destek: makro seç', app: () => supportAt(conv: 1), page: (_) => const HomePage(), wrap: false, after: steps([() => find.byTooltip(l10n.supportMacros)])),
+    SweepCase('destek: hazır yanıt', app: supportAt, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await manage(() => l10n.supportCanned)(tester);
+      await steps([() => find.text('/kargo')])(tester);
+    }, actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: bekleme kuralı', app: supportAt, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await manage(() => l10n.supportRules)(tester);
+      await steps([() => find.text(l10n.supportAddRule).first])(tester);
+    }, actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: makro düzenle', app: supportAt, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await manage(() => l10n.supportMacros)(tester);
+      await steps([() => find.text('Kargoya verildi, kapat')])(tester);
+    }, actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: alan düzenle', app: supportAt, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await manage(() => l10n.supportFields)(tester);
+      await steps([() => find.text('Şehir')])(tester);
+    }, actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: kanalı kimler görür', app: supportAt, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await widgetMenu(() => l10n.supportAccess)(tester);
+      await steps([() => find.text(l10n.supportAccessSome)])(tester);
+    }, actions: [() => button(l10n.commonSave)]),
+    SweepCase('destek: imzalı kimlik', app: _people, page: (_) => const HomePage(), wrap: false, after: (tester) async {
+      await widgetMenu(() => l10n.supportIdentity)(tester);
+      await steps([() => find.text(l10n.supportIdentityStart)])(tester);
+    }, actions: [() => button(l10n.commonClose)]),
     SweepCase('destek: yardımcı menüsü', app: () => supportAt(conv: 1), page: (_) => const HomePage(), wrap: false, full: false, after: (tester) async {
       await tester.tap(find.byTooltip(l10n.supportAiAsk));
       await tester.pump();
@@ -167,6 +247,9 @@ void main() {
       ('ekipler', () => l10n.supportTeams),
       ('kanallar', () => l10n.supportChannels),
       ('hazır yanıtlar', () => l10n.supportCanned),
+      ('makrolar', () => l10n.supportMacros),
+      ('özel alanlar', () => l10n.supportFields),
+      ('saklama', () => l10n.supportPrivacy),
       ('kurallar', () => l10n.supportRules),
       ('mesai ve SLA', () => l10n.supportHoursSla),
       ('anket', () => l10n.supportCsatTitle),

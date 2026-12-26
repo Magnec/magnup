@@ -1598,5 +1598,14 @@
   "error.support_too_many_articles": "Bir çalışma alanında en çok {max} makale olabilir.",
   "error.support_ai_failed": "Yapay zekâ servisi yanıt veremedi: {why, select, key{anahtar geçersiz} model{model adı bulunamadı} quota{servisteki kotanız dolmuş} timeout{zaman aşımı} connect{bağlanılamadı} address{adres bulunamadı ya da izin verilmiyor} secret{kayıtlı anahtar okunamadı, yeniden girin} answer{yanıt anlaşılamadı} other{servis hatası}}",
   "error.support_too_many_rules": "Bir çalışma alanında en çok {max} kural olabilir.",
-  "error.support_bad_range": "Aralık en çok {days} gün olmalı ve bitişi başlangıcından sonra olmalı."
+  "error.support_bad_range": "Aralık en çok {days} gün olmalı ve bitişi başlangıcından sonra olmalı.",
+  "error.support_suspended": "Bu çalışma alanı sunucunun sahibi tarafından durduruldu; yalnız okunabilir",
+  "error.support_files_full": "Bu çalışma alanının dosya yeri doldu",
+  "error.support_file_gone": "Dosya artık yok; yeniden ekleyin",
+  "error.support_cannot_see": "{user} bu kanalı göremiyor; önce kanalın erişimine ekleyin",
+  "error.support_answered_meanwhile": "Siz yazarken {user} yanıt verdi",
+  "error.support_too_many_macros": "Bu çalışma alanı alabileceği kadar makroya sahip",
+  "error.support_quota_agents": "Bu çalışma alanında en fazla {max} temsilci olabilir",
+  "error.support_quota_inboxes": "Bu çalışma alanında en fazla {max} kanal olabilir",
+  "error.support_quota_ai": "Bu ayın yapay zekâ kullanımı bitti (en fazla {max})"
 }

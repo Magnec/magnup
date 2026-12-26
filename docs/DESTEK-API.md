@@ -31,10 +31,10 @@ curl https://chat.example.com/api/support/v1/me -H "Authorization: Bearer mgk_�
 | --- | --- |
 | `GET /me` | Anahtarın alanı, yetkisi, kişisi |
 | `GET /inboxes` · `/members` · `/teams` | Kanallar, üyeler, ekipler |
-| `GET /conversations?status=&assignee=&team=&inbox=&label=&before=` | Konuşmalar, en son hareketli önce, sayfada 50. `status`: `open` (varsayılan), `pending`, `snoozed`, `resolved`, `all`. `assignee`: `none` ya da kullanıcı adı |
+| `GET /conversations?status=&assignee=&team=&inbox=&label=&priority=&q=&before=` | Konuşmalar, en son hareketli önce, sayfada 50. `status`: `open` (varsayılan), `pending`, `snoozed`, `resolved`, `all`. `assignee`: `none` ya da kullanıcı adı. `q`: mesajlarda geçen kelimeler, müşterinin adı, e-postası, telefonu ya da `#numara` |
 | `GET /conversations/{id}` | Bir konuşma |
 | `GET /conversations/{id}/messages?before=` | Mesajlar, eskiden yeniye, sayfada 50 |
-| `POST /conversations/{id}/messages` | Yanıt: `{"text": "…"}`. İç not: `{"kind": "note", "text": "…"}`. WhatsApp şablonu: `{"kind": "template", "template": {"name", "language", "params": []}}` |
+| `POST /conversations/{id}/messages` | Yanıt: `{"text": "…", "files"?: ["dosya id"]}`. İç not: `{"kind": "note", "text": "…"}`. WhatsApp şablonu: `{"kind": "template", "template": {"name", "language", "params": []}}` |
 | `POST /conversations/{id}/assign` | `{"user": "ad" \| null, "team": id \| null}` |
 | `POST /conversations/{id}/status` | `{"status": "open" \| "pending" \| "snoozed" \| "resolved", "snooze_until"?: ms}` |
 | `POST /conversations/{id}/priority` | `{"priority": "none" \| "low" \| "medium" \| "high" \| "urgent"}` |
@@ -42,12 +42,14 @@ curl https://chat.example.com/api/support/v1/me -H "Authorization: Bearer mgk_�
 | `GET /contacts?q=&before=` · `POST /contacts` | Müşteri arama, ekleme: `{"name", "email", "phone", "lang", "attrs"}` |
 | `GET /contacts/{id}` · `PATCH /contacts/{id}` | Bir müşteri; değiştirme |
 | `POST /inboxes/{id}/messages` | Kendi kanalınızdan müşteri mesajı (§1.4) |
+| `POST /files` | Dosya yükler: gövde dosyanın kendisi, `X-Filename` adı (yüzde kodlu), en çok 25 MB → `{"file": {"id", …}}`. Kimliği bir mesajın `files` alanına yazılır |
 | `POST /messages/{id}/delivery` | Kendi kanalınızda yanıtın durumu (§1.4) |
 
 Zamanlar 1970'ten beri milisaniyedir. Sonraki sayfa: listelerde `more` doğruysa son öğenin `updated,id`
 değerleriyle `before=1767000000000,42`; mesajlarda yanıttaki `before` ile `before=123`.
 
-İç notlar API'den **okunmaz**. API ile yazılan mesajda uygulama "API: anahtar adı" gösterir.
+Mesajlardaki `files` öğelerinin `url`'si iki gün geçerli, imzalı bir adrestir: dosyayı o sürede indirin,
+adresi saklamayın. İç notlar API'den **okunmaz**. API ile yazılan mesajda uygulama "API: anahtar adı" gösterir.
 
 ### 1.3 Hatalar, sınırlar, tekrar
 
@@ -63,7 +65,7 @@ Kendi uygulamanızdaki sohbeti Destek'e bağlamak için **Kanallar → Kanal ekl
 satırında kanal numarası yazar.
 
 1. Müşteri yazınca: `POST /inboxes/{kanal}/messages`
-   `{"sender": "musteri-7", "name": "Ayşe", "text": "Merhaba", "external_id": "mesaj-123"}`.
+   `{"sender": "musteri-7", "name": "Ayşe", "text": "Merhaba", "external_id": "mesaj-123", "files": ["dosya id"]}`.
    `sender` müşterinin sizdeki değişmeyen kimliğidir. Aynı `external_id` ikinci kez gelirse yok sayılır.
 2. Temsilci yanıtlayınca `message.created` webhook'u gelir: `message.kind` = `out`; kime gideceği
    `conversation.contact.external_id` alanındadır.
@@ -133,3 +135,53 @@ function gecerli(gizli, baslik, govde) { // govde: ham Buffer
   müşteri silinince onunkiler de silinir.
 
 Sınırlar: alan başına 10 webhook, 20 anahtar.
+
+## 3. Sitenizdeki müşteriyi tanıtma (imzalı kimlik)
+
+Sitenizde oturum açmış müşterinin kim olduğunu sunucunuz imzalarsa balon onu tanır: adını yeniden
+yazmaz, konuşmalarını her cihazda görür, temsilci yanında **Doğrulanmış** yazar. İmzasız ya da yanlış
+imzalı kimlik kabul edilmez; kimse başkasının yerine geçemez.
+
+1. **Kanallar → site balonu → ⋮ → İmzalı müşteri kimliği → Anahtar oluştur.** Anahtar bir kez gösterilir.
+   Yalnız sunucunuzda durmalı; sayfaya yazmayın.
+2. Sayfanızda, balonun kodundan **önce** `window.magnupIdentity` verin:
+
+| Alan | |
+| --- | --- |
+| `id` | Müşterinin sizdeki değişmeyen numarası (zorunlu, ≤ 200) |
+| `email`, `name` | İsteğe bağlı; yoksa boş yazı `""` |
+| `exp` | Bitiş, saniye olarak (en çok 30 gün sonrası; bir saat yeter) |
+| `hash` | `id\nemail\nname\nexp` metninin anahtarınızla HMAC-SHA256'sı, hex |
+
+```php
+<?php
+$secret = getenv("MAGNUP_SECRET");
+$id = (string) $user->id; $email = $user->email; $name = $user->name;
+$exp = time() + 3600;
+$hash = hash_hmac("sha256", "$id\n$email\n$name\n$exp", $secret);
+?>
+<script>window.magnupIdentity = <?= json_encode(compact("id", "email", "name", "exp", "hash"), JSON_HEX_TAG) ?>;</script>
+```
+
+```js
+// Node.js
+const crypto = require('node:crypto');
+function kimlik(gizli, { id, email = '', name = '' }) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const hash = crypto.createHmac('sha256', gizli).update(`${id}\n${email}\n${name}\n${exp}`).digest('hex');
+  return { id, email, name, exp, hash }; // sayfaya JSON.stringify(...).replace(/</g, '\\u003c') ile yazın
+}
+```
+
+```python
+import hashlib, hmac, time
+
+def kimlik(gizli: str, id: str, email: str = "", name: str = "") -> dict:
+    exp = int(time.time()) + 3600
+    metin = f"{id}\n{email}\n{name}\n{exp}"
+    return {"id": id, "email": email, "name": name, "exp": exp,
+            "hash": hmac.new(gizli.encode(), metin.encode(), hashlib.sha256).hexdigest()}
+```
+
+Kabul edilmezse tarayıcının konsolunda `magnupIdentity was refused` yazar: anahtarı, `exp`'i ve metnin
+sırasını denetleyin. Anahtarı yenilerseniz eski imzalar hemen geçersiz olur.

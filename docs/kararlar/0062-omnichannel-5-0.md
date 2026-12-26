@@ -1,6 +1,6 @@
 # 0062 — Sürüm 5.0: Omnichannel (müşteri iletişim merkezi ve köprüler)
 
-Tarih: 2026-12-25 · Karar veren: proje sahibi · Durum: **Taslak, planlama aşamasında; kod yazılmadı**
+Tarih: 2026-12-25 · Karar veren: proje sahibi · Durum: **Uygulandı (5.0)**
 
 Ayrıntılı plan: [OMNICHANNEL.md](../OMNICHANNEL.md)
 
@@ -74,3 +74,23 @@ cevaplandıktan sonra başlanır.
   kalanları". Köprüler (K7) ve balondan görüşme (K3e) dahil 5.0'ın tamamı bitirilip tek paket verilir.
 - Köprülenen kişisel sohbetler ayrı sayfada durur; Magnup'ın kendi özel mesajlarıyla karışmaz, böylece
   şifreli ile şifresiz sohbet birbirine benzemez.
+
+## Altıncı tur (2026-12-26)
+
+5.0 paketi kurulmadan önce plan ile kod madde madde karşılaştırıldı; planda olup kodda olmayan on iki
+başlık bulundu. Proje sahibinin kararı: **hepsi 5.0'a girer, tek seferde ve tek paketle teslim edilir.**
+Önceki 5.0 paketi kurulmaz.
+
+1. Fotoğraf ve dosyalar (her kanalda, iki yönde) · 2. Konuşma ve müşteri arama · 3. Ekip, kanal ve
+etiket süzgeçleri · 4. Müşteri kartı: eski konuşmalar, düzenleme, silme · 5. "Yazıyor" ve okundu
+bilgisi, aynı anda yanıt uyarısı · 6. Toplu işlem ve klavye kısayolları · 7. İç notta anma, bildirim
+tercihleri · 8. Saklama süresi, müşterinin verisini dışa aktarma · 9. Kanala göre erişim · 10. Makrolar,
+özel alanlar, müşteri birleştirme · 11. Balonda imzalı kimlik · 12. Sunucu sahibi panelinde çalışma
+alanları ve kotalar.
+
+Sonraya kalanlar değişmedi: ayrı `/support` paneli, Gmail ve Microsoft 365 için OAuth (5.1).
+
+Uygularken ikinci bir karşılaştırma yapıldı; bulunan daha küçük eksikler de 5.0'a girdi: kayıtlı görünümler,
+kendi durumunu seçme, metin değişkenleri, bekleme kuralı, özel alan koşulları, uzakta olanın konuşmalarının
+dönmesi, balonda form, yardım konuları, yanıt süresi ve logo. Bilerek yapılmayanlar:
+[OMNICHANNEL.md §18](../OMNICHANNEL.md#18-plandan-sapmalar-ve-sonraya-kalanlar).

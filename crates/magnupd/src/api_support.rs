@@ -35,6 +35,11 @@ pub mod rest;
 #[path = "api_support_ai.rs"]
 pub mod ai;
 
+#[path = "api_support_more.rs"]
+pub mod more;
+
+pub(crate) use more::{may_write, quota};
+
 pub const MAX_NAME: usize = 80;
 pub const MAX_BODY: usize = 20_000;
 pub const MAX_LABELS: usize = 20;
@@ -92,6 +97,8 @@ impl Role {
 pub struct Ws {
     pub id: i64,
     pub role: Role,
+    /// The caller.
+    pub user: i64,
 }
 
 fn not_found() -> ApiError {
@@ -115,7 +122,104 @@ fn access(c: &Connection, me: i64, p: &Value, min: Role) -> Result<Ws, ApiError>
     if role < min {
         return Err(role_needed(min));
     }
-    Ok(Ws { id, role })
+    if min > Role::Viewer && suspended(c, id)? {
+        return Err(ApiError::new(code::FORBIDDEN, tx!("error.support_suspended")));
+    }
+    Ok(Ws { id, role, user: me })
+}
+
+/// Stopped by the server's owner: it can be read, nothing in it changes.
+fn suspended(c: &Connection, ws: i64) -> rusqlite::Result<bool> {
+    c.query_row_cached("SELECT suspended FROM sp_workspaces WHERE id = ?1", [ws], |r| r.get(0))
+}
+
+// ------------------------------------------------------------------ who sees which channel
+
+/// Member `m` sees the conversations of inbox `i`: an open one everybody, a restricted one
+/// the people and teams it names, and admins always.
+const SEES: &str = "(i.restricted = 0 OR m.role IN ('owner', 'admin') OR EXISTS (SELECT 1 FROM sp_inbox_access a WHERE a.inbox_id = i.id
+     AND (a.user_id = m.user_id OR a.team_id IN (SELECT team_id FROM sp_team_members WHERE user_id = m.user_id))))";
+
+/// The members who see an inbox: whom its conversations' events go to.
+fn seers(c: &Connection, ws: i64, inbox: i64) -> rusqlite::Result<Vec<i64>> {
+    c.prepare_cached(&format!("SELECT m.user_id FROM sp_members m JOIN sp_inboxes i ON i.id = ?2 AND i.workspace_id = m.workspace_id WHERE m.workspace_id = ?1 AND {SEES}"))?
+        .query_map([ws, inbox], |r| r.get(0))?
+        .collect()
+}
+
+/// For notifications fetched later: `user` still sees the conversation.
+pub(crate) fn may_see(c: &Connection, ws: i64, conv: i64, user: i64) -> bool {
+    seers_of(c, ws, conv).is_ok_and(|l| l.contains(&user))
+}
+
+fn sees(c: &Connection, ws: i64, inbox: i64, user: i64) -> rusqlite::Result<bool> {
+    c.query_row_cached(
+        &format!("SELECT EXISTS (SELECT 1 FROM sp_members m JOIN sp_inboxes i ON i.id = ?2 AND i.workspace_id = m.workspace_id WHERE m.workspace_id = ?1 AND m.user_id = ?3 AND {SEES})"),
+        [ws, inbox, user],
+        |r| r.get(0),
+    )
+}
+
+/// The inboxes a member does not see (nearly always none).
+fn hidden(c: &Connection, ws: i64, user: i64) -> rusqlite::Result<Vec<i64>> {
+    c.prepare_cached(&format!(
+        "SELECT i.id FROM sp_inboxes i JOIN sp_members m ON m.workspace_id = i.workspace_id AND m.user_id = ?2 WHERE i.workspace_id = ?1 AND i.restricted = 1 AND NOT {SEES}"
+    ))?
+    .query_map([ws, user], |r| r.get(0))?
+    .collect()
+}
+
+/// `(1, 2)` for a `NOT IN`; the ids are the database's own numbers.
+fn id_list(ids: &[i64]) -> String {
+    format!("({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
+}
+
+/// A conversation, for someone in the workspace: one of a channel they do not see is as if it
+/// did not exist.
+fn conv_of(c: &Connection, ws: &Ws, id: i64) -> Result<Value, ApiError> {
+    let v = conv_row(c, ws.id, id)?;
+    if !sees(c, ws.id, v["inbox"].as_i64().unwrap_or(0), ws.user)? {
+        return Err(not_found());
+    }
+    Ok(v)
+}
+
+/// The same for a customer: seen through any channel the member sees, or on none yet.
+fn contact_seen(c: &Connection, ws: i64, user: i64, contact: i64) -> rusqlite::Result<bool> {
+    let h = hidden(c, ws, user)?;
+    if h.is_empty() {
+        return Ok(true);
+    }
+    c.query_row(&format!("SELECT {}", contact_filter(&h, "?1")), [contact], |r| r.get(0))
+}
+
+fn contact_filter(hidden: &[i64], id: &str) -> String {
+    let h = id_list(hidden);
+    format!(
+        "(EXISTS (SELECT 1 FROM sp_contact_ids x WHERE x.contact_id = {id} AND x.inbox_id NOT IN {h})
+          OR EXISTS (SELECT 1 FROM sp_conversations x WHERE x.contact_id = {id} AND x.inbox_id NOT IN {h})
+          OR NOT EXISTS (SELECT 1 FROM sp_contact_ids x WHERE x.contact_id = {id}))"
+    )
+}
+
+fn contact_for(c: &Connection, ws: &Ws, id: i64) -> Result<Value, ApiError> {
+    let v = contact_row(c, ws.id, id)?;
+    if !contact_seen(c, ws.id, ws.user, id)? {
+        return Err(not_found());
+    }
+    Ok(v)
+}
+
+fn contact_event(app: &App, c: &Connection, ws: i64, contact: &Value) -> Result<(), ApiError> {
+    let id = contact["id"].as_i64().unwrap_or(0);
+    let mut to = Vec::new();
+    for u in members_of(c, ws)? {
+        if contact_seen(c, ws, u, id)? {
+            to.push(u);
+        }
+    }
+    app.hub.send_users(&to, &event("support.contact.updated", json!({"ws": ws, "contact": contact})), None);
+    Ok(())
 }
 
 fn is_constraint(e: &rusqlite::Error) -> bool {
@@ -330,7 +434,7 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
         "support.key.list" => rest::key_list(app, &me, p),
         "support.key.create" => rest::key_create(app, &me, p),
         "support.key.delete" => rest::key_delete(app, &me, p),
-        _ => Err(bad(tx!("error.unknown_method", method = m))),
+        _ => more::handle(app, &me, m, p),
     }
 }
 
@@ -340,7 +444,18 @@ fn ws_proto(app: &App, c: &Connection, id: i64, role: Role) -> Result<Value, Api
     let (name, created, settings): (String, i64, String) =
         c.query_row_cached("SELECT name, created, settings FROM sp_workspaces WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
-    Ok(json!({"id": id, "name": name, "created": created, "role": role.as_str(), "settings": settings, "ai": ai::on(app, c, id)}))
+    Ok(json!({"id": id, "name": name, "created": created, "role": role.as_str(), "settings": settings, "ai": ai::on(app, c, id), "suspended": suspended(c, id)?, "over": over_quota(app, c, id)?}))
+}
+
+/// More new conversations this month than the server's owner planned for (nothing stops; the
+/// admins are told).
+fn over_quota(app: &App, c: &Connection, ws: i64) -> rusqlite::Result<bool> {
+    let max = quota(app, c, ws, "conversations");
+    if max <= 0 {
+        return Ok(false);
+    }
+    let n: i64 = c.query_row_cached("SELECT COUNT(*) FROM sp_conversations WHERE workspace_id = ?1 AND created >= ?2", [ws, more::month_start(now_ms())], |r| r.get(0))?;
+    Ok(n > max)
 }
 
 fn ws_list(app: &App, me: &AuthUser) -> R {
@@ -447,6 +562,18 @@ fn settings_patch(cur: &mut serde_json::Map<String, Value>, p: &Value) -> Result
             "csat" => {
                 let x = csat::clean(v).map_err(|k| bad(tx!("error.support_bad_field", key = k)))?;
                 cur.insert(k.clone(), x);
+            }
+            "fields" => {
+                cur.insert(k.clone(), more::clean_fields(v)?);
+            }
+            // Whoever goes away leaves their open conversations to the team.
+            "away_release" => {
+                cur.insert(k.clone(), json!(v.as_bool().ok_or_else(|| bad(tx!("error.support_bad_field", key = "away_release")))?));
+            }
+            // How long resolved conversations are kept (0: for good).
+            "keep_days" => {
+                let d = v.as_i64().filter(|d| *d == 0 || more::KEEP_DAYS.contains(d)).ok_or_else(|| bad(tx!("error.support_bad_field", key = "keep_days")))?;
+                cur.insert(k.clone(), json!(d));
             }
             "lang" => {
                 let l = v.as_str().ok_or_else(|| bad(tx!("error.support_bad_field", key = "lang")))?;
@@ -583,6 +710,9 @@ fn member_invite(app: &App, me: &AuthUser, p: &Value) -> R {
     if pending >= MAX_INVITES || members + pending >= MAX_MEMBERS {
         return Err(ApiError::new(code::TOO_LARGE, tx!("error.support_too_many_invites")));
     }
+    if role > Role::Viewer {
+        more::room_for_agent(app, &c, ws.id, u.id)?;
+    }
     let now = now_ms();
     c.execute(
         "INSERT INTO sp_invites (workspace_id, user_id, role, invited_by, created) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -654,6 +784,9 @@ fn member_role(app: &App, me: &AuthUser, p: &Value) -> R {
     if cur == Role::Owner && role != Role::Owner && owners(&c, ws.id)? <= 1 {
         return Err(ApiError::new(code::CONFLICT, tx!("error.support_last_owner")));
     }
+    if cur == Role::Viewer && role > Role::Viewer {
+        more::room_for_agent(app, &c, ws.id, u.id)?;
+    }
     let tx = c.unchecked_transaction()?;
     tx.execute("UPDATE sp_members SET role = ?1 WHERE workspace_id = ?2 AND user_id = ?3", params![role.as_str(), ws.id, u.id])?;
     // A viewer cannot hold conversations.
@@ -702,6 +835,10 @@ fn member_availability(app: &App, me: &AuthUser, p: &Value) -> R {
     let ws = access(&c, me.id, p, Role::Viewer)?;
     c.execute("UPDATE sp_members SET availability = ?1 WHERE workspace_id = ?2 AND user_id = ?3", params![a, ws.id, me.id])?;
     member_event(app, &c, ws.id, me.id)?;
+    drop(c);
+    if a == "away" && ws.role >= Role::Agent {
+        more::release(app, me, ws.id)?;
+    }
     Ok(json!({}))
 }
 
@@ -818,7 +955,7 @@ fn team_members(app: &App, me: &AuthUser, p: &Value) -> R {
 fn inbox_rows(c: &Connection, ws: i64) -> Result<Vec<Value>, ApiError> {
     // `secrets` is never sent: only whether there are any.
     let rows = c
-        .prepare_cached("SELECT id, kind, name, team_id, enabled, created, settings, status, secrets IS NOT NULL, templates FROM sp_inboxes WHERE workspace_id = ?1 ORDER BY id")?
+        .prepare_cached("SELECT id, kind, name, team_id, enabled, created, settings, status, secrets IS NOT NULL, templates, restricted FROM sp_inboxes WHERE workspace_id = ?1 ORDER BY id")?
         .query_map([ws], |r| {
             let config: String = r.get(6)?;
             let status: String = r.get(7)?;
@@ -826,10 +963,14 @@ fn inbox_rows(c: &Connection, ws: i64) -> Result<Vec<Value>, ApiError> {
                       "team": r.get::<_, Option<i64>>(3)?, "enabled": r.get::<_, bool>(4)?, "created": r.get::<_, i64>(5)?,
                       "config": serde_json::from_str::<Value>(&config).unwrap_or_else(|_| json!({})),
                       "status": serde_json::from_str::<Value>(&status).unwrap_or_else(|_| json!({})),
-                      "has_secrets": r.get::<_, bool>(8)?,
+                      "has_secrets": r.get::<_, bool>(8)?, "restricted": r.get::<_, bool>(10)?,
                       "templates": serde_json::from_str::<Value>(&r.get::<_, String>(9)?).unwrap_or_else(|_| json!([]))}))
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<Value>>>()?;
+    let mut rows = rows;
+    for r in rows.iter_mut().filter(|r| r["restricted"] == true) {
+        r["access"] = more::inbox_access(c, r["id"].as_i64().unwrap_or(0))?;
+    }
     Ok(rows)
 }
 
@@ -973,7 +1114,7 @@ fn inbox_config(kind: &str, config: Option<&Value>, secrets: Option<&Value>) -> 
             Ok((cfg_out, Some(Value::Object(out))))
         }
         "widget" => {
-            only(cfg, &["origins", "color", "greeting", "position", "branding", "calls"], "config")?;
+            only(cfg, &["origins", "color", "greeting", "position", "branding", "calls", "form", "articles", "reply_time", "logo"], "config")?;
             if sec.is_some_and(|s| !s.is_empty()) {
                 return Err(bad_cfg("secrets"));
             }
@@ -1005,7 +1146,24 @@ fn inbox_config(kind: &str, config: Option<&Value>, secrets: Option<&Value>) -> 
                 None => false,
                 Some(v) => v.as_bool().ok_or_else(|| bad_cfg("calls"))?,
             };
-            Ok((json!({"origins": origins, "color": color, "greeting": greeting, "position": position, "branding": branding, "calls": calls}), None))
+            // Name and e-mail before the first message.
+            let form = text(cfg, "form", 8)?.unwrap_or_else(|| "off".into());
+            if !matches!(form.as_str(), "off" | "optional" | "required") {
+                return Err(bad_cfg("form"));
+            }
+            let yes = |k: &str, by: bool| match cfg.get(k) {
+                None => Ok(by),
+                Some(v) => v.as_bool().ok_or_else(|| bad_cfg(k)),
+            };
+            let (articles, reply_time) = (yes("articles", false)?, yes("reply_time", true)?);
+            // A small picture kept in the settings themselves: the site loads nothing from
+            // anywhere else. Its beginning must be what it says it is.
+            let logo = text(cfg, "logo", 40_000)?.unwrap_or_default();
+            if !logo.is_empty() && !crate::widget::logo_ok(&logo) {
+                return Err(bad_cfg("logo"));
+            }
+            Ok((json!({"origins": origins, "color": color, "greeting": greeting, "position": position, "branding": branding, "calls": calls,
+                       "form": form, "articles": articles, "reply_time": reply_time, "logo": logo}), None))
         }
         _ => Err(bad_cfg("kind")),
     }
@@ -1046,13 +1204,28 @@ pub fn inboxes_changed(app: &App, c: &Connection, ws: i64) -> Result<(), ApiErro
 /// A reply's delivery changed (magnup-omni): the members see the new state.
 pub fn message_changed(app: &App, c: &Connection, ws: i64, id: i64) -> Result<(), ApiError> {
     let msg = msg_row(c, ws, id)?;
-    app.hub.send_users(&members_of(c, ws)?, &event("support.msg.updated", json!({"ws": ws, "message": msg})), None);
+    app.hub.send_users(&seers_of(c, ws, msg["conversation"].as_i64().unwrap_or(0))?, &event("support.msg.updated", json!({"ws": ws, "message": msg})), None);
     Ok(())
+}
+
+/// The inbox list as one member gets it: without channels they do not see; who else sees a
+/// channel is admins' business.
+fn inboxes_for(c: &Connection, ws: i64, user: i64, mut rows: Vec<Value>) -> Result<Vec<Value>, ApiError> {
+    let h = hidden(c, ws, user)?;
+    rows.retain(|r| !h.contains(&r["id"].as_i64().unwrap_or(0)));
+    if role_of(c, ws, user)?.is_none_or(|r| r < Role::Admin) {
+        for r in &mut rows {
+            r.as_object_mut().unwrap().remove("access");
+        }
+    }
+    Ok(rows)
 }
 
 fn inboxes_event(app: &App, c: &Connection, ws: i64) -> Result<(), ApiError> {
     let rows = inbox_rows(c, ws)?;
-    app.hub.send_users(&members_of(c, ws)?, &event("support.inboxes", json!({"ws": ws, "inboxes": rows})), None);
+    for u in members_of(c, ws)? {
+        app.hub.send_user(u, &event("support.inboxes", json!({"ws": ws, "inboxes": inboxes_for(c, ws, u, rows.clone())?})), None);
+    }
     Ok(())
 }
 
@@ -1076,7 +1249,7 @@ fn team_param(c: &Connection, ws: i64, p: &Value) -> Result<Option<Option<i64>>,
 fn inbox_list(app: &App, me: &AuthUser, p: &Value) -> R {
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
-    Ok(json!({"inboxes": inbox_rows(&c, ws.id)?}))
+    Ok(json!({"inboxes": inboxes_for(&c, ws.id, me.id, inbox_rows(&c, ws.id)?)?}))
 }
 
 fn inbox_create(app: &App, me: &AuthUser, p: &Value) -> R {
@@ -1093,6 +1266,10 @@ fn inbox_create(app: &App, me: &AuthUser, p: &Value) -> R {
     let count: i64 = c.query_row_cached("SELECT COUNT(*) FROM sp_inboxes WHERE workspace_id = ?1", [ws.id], |r| r.get(0))?;
     if count >= MAX_INBOXES {
         return Err(ApiError::new(code::TOO_LARGE, tx!("error.support_too_many_inboxes")));
+    }
+    let max = quota(app, &c, ws.id, "inboxes");
+    if max > 0 && count >= max {
+        return Err(more::over("inboxes", max));
     }
     let key = if secrets.is_some() { Some(support_key(app)?) } else { None };
     let tx = c.unchecked_transaction()?;
@@ -1203,13 +1380,13 @@ fn inbox_delete(app: &App, me: &AuthUser, p: &Value) -> R {
 
 // ------------------------------------------------------------------ contacts
 
-const CONTACT_COLS: &str = "id, name, email, phone, lang, attrs, blocked, created, updated";
+const CONTACT_COLS: &str = "id, name, email, phone, lang, attrs, blocked, created, updated, verified";
 
 fn contact_from(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let attrs: String = r.get(5)?;
     Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "email": r.get::<_, String>(2)?, "phone": r.get::<_, String>(3)?,
               "lang": r.get::<_, String>(4)?, "attrs": serde_json::from_str::<Value>(&attrs).unwrap_or_else(|_| json!({})),
-              "blocked": r.get::<_, bool>(6)?, "created": r.get::<_, i64>(7)?, "updated": r.get::<_, i64>(8)?}))
+              "blocked": r.get::<_, bool>(6)?, "created": r.get::<_, i64>(7)?, "updated": r.get::<_, i64>(8)?, "verified": r.get::<_, bool>(9)?}))
 }
 
 fn contact_row(c: &Connection, ws: i64, id: i64) -> Result<Value, ApiError> {
@@ -1238,10 +1415,12 @@ fn contact_list(app: &App, me: &AuthUser, p: &Value) -> R {
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
     let pat = q.as_deref().map(like);
+    let h = hidden(&c, ws.id, me.id)?;
+    let seen = if h.is_empty() { "1".to_string() } else { contact_filter(&h, "sp_contacts.id") };
     let mut st = c.prepare_cached(&format!(
         "SELECT {CONTACT_COLS} FROM sp_contacts WHERE workspace_id = ?1
          AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\\' OR email LIKE ?2 ESCAPE '\\' OR phone LIKE ?2 ESCAPE '\\')
-         AND (updated < ?3 OR (updated = ?3 AND id < ?4))
+         AND (updated < ?3 OR (updated = ?3 AND id < ?4)) AND {seen}
          ORDER BY updated DESC, id DESC LIMIT ?5"
     ))?;
     let rows: Vec<Value> = st.query_map(params![ws.id, pat, bu, bi, PAGE + 1], contact_from)?.collect::<rusqlite::Result<_>>()?;
@@ -1266,17 +1445,24 @@ fn contact_get(app: &App, me: &AuthUser, p: &Value) -> R {
     let id = id_of(p, "contact")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
-    let mut out = contact_row(&c, ws.id, id)?;
+    let mut out = contact_for(&c, &ws, id)?;
+    let h = id_list(&hidden(&c, ws.id, me.id)?);
     let ids: Vec<Value> = c
-        .prepare_cached("SELECT inbox_id, external_id FROM sp_contact_ids WHERE contact_id = ?1 AND workspace_id = ?2 ORDER BY id")?
+        .prepare(&format!("SELECT inbox_id, external_id FROM sp_contact_ids WHERE contact_id = ?1 AND workspace_id = ?2 AND inbox_id NOT IN {h} ORDER BY id"))?
         .query_map(params![id, ws.id], |r| Ok(json!({"inbox": r.get::<_, i64>(0)?, "external_id": r.get::<_, String>(1)?})))?
         .collect::<rusqlite::Result<_>>()?;
     let convs: Vec<i64> = c
-        .prepare_cached("SELECT id FROM sp_conversations WHERE contact_id = ?1 AND workspace_id = ?2 ORDER BY updated DESC LIMIT 20")?
+        .prepare(&format!("SELECT id FROM sp_conversations WHERE contact_id = ?1 AND workspace_id = ?2 AND inbox_id NOT IN {h} ORDER BY updated DESC LIMIT 20"))?
         .query_map(params![id, ws.id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // Their conversations as the list shows them, newest first.
+    let mut history = Vec::new();
+    for v in &convs {
+        history.push(conv_row(&c, ws.id, *v)?);
+    }
     out["identities"] = json!(ids);
     out["conversations"] = json!(convs);
+    out["history"] = json!(history);
     Ok(json!({"contact": out}))
 }
 
@@ -1314,7 +1500,7 @@ fn contact_update(app: &App, me: &AuthUser, p: &Value) -> R {
     let c = app.db.lock().unwrap();
     // Blocking a customer is an admin's decision; the rest any agent may correct.
     let ws = access(&c, me.id, p, if blocked.is_some() { Role::Admin } else { Role::Agent })?;
-    contact_row(&c, ws.id, id)?;
+    contact_for(&c, &ws, id)?;
     let tx = c.unchecked_transaction()?;
     let set = |col: &str, v: &dyn ToSql| -> rusqlite::Result<usize> {
         tx.execute(&format!("UPDATE sp_contacts SET {col} = ?1 WHERE id = ?2 AND workspace_id = ?3"), params![v, id, ws.id])
@@ -1332,6 +1518,7 @@ fn contact_update(app: &App, me: &AuthUser, p: &Value) -> R {
         set("lang", v)?;
     }
     if let Some(v) = &a {
+        more::fields_fit(&tx, ws.id, "contact", v)?;
         set("attrs", v)?;
     }
     if let Some(v) = &blocked {
@@ -1346,9 +1533,7 @@ fn contact_update(app: &App, me: &AuthUser, p: &Value) -> R {
         audit(&tx, ws.id, me.id, if b { "contact.block" } else { "contact.unblock" }, json!({"contact": id}))?;
     }
     tx.commit()?;
-    let to = members_of(&c, ws.id)?;
-    drop(c);
-    app.hub.send_users(&to, &event("support.contact.updated", json!({"ws": ws.id, "contact": after})), None);
+    contact_event(app, &c, ws.id, &after)?;
     Ok(json!({"contact": after}))
 }
 
@@ -1376,7 +1561,7 @@ fn contact_delete(app: &App, me: &AuthUser, p: &Value) -> R {
 const CONV_COLS: &str = "v.id, v.inbox_id, v.contact_id, v.status, v.priority, v.assignee_id, v.team_id, v.subject, v.snooze_until, \
      v.created, v.updated, v.last_incoming, v.first_reply_at, v.resolved_at, k.name, k.email, k.phone, \
      v.sla_first_due, v.sla_next_due, v.sla_resolve_due, v.sla_breached, \
-     (SELECT rating FROM sp_csat WHERE conversation_id = v.id), v.bot";
+     (SELECT rating FROM sp_csat WHERE conversation_id = v.id), v.bot, v.attrs, v.seen_by_customer, k.verified";
 
 fn conv_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
     let id: i64 = r.get(0)?;
@@ -1387,10 +1572,13 @@ fn conv_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
     // The list's preview: the latest message to or from the customer (never a note).
     let last: Value = c
         .query_row_cached(
-            "SELECT kind, body, created FROM sp_messages WHERE conversation_id = ?1 AND kind IN ('in', 'out') ORDER BY id DESC LIMIT 1",
+            "SELECT kind, body, created, id FROM sp_messages WHERE conversation_id = ?1 AND kind IN ('in', 'out') ORDER BY id DESC LIMIT 1",
             [id],
             |r| {
-                let text: String = r.get(1)?;
+                let mut text: String = r.get(1)?;
+                if text.is_empty() {
+                    text = crate::support_files::title(c, r.get(3)?)?.unwrap_or_default();
+                }
                 Ok(json!({"kind": r.get::<_, String>(0)?, "text": text.chars().take(140).collect::<String>(), "created": r.get::<_, i64>(2)?}))
             },
         )
@@ -1398,7 +1586,7 @@ fn conv_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
         .unwrap_or(Value::Null);
     Ok(json!({
         "id": id, "inbox": r.get::<_, i64>(1)?, "last": last,
-        "contact": {"id": r.get::<_, i64>(2)?, "name": r.get::<_, String>(14)?, "email": r.get::<_, String>(15)?, "phone": r.get::<_, String>(16)?},
+        "contact": {"id": r.get::<_, i64>(2)?, "name": r.get::<_, String>(14)?, "email": r.get::<_, String>(15)?, "phone": r.get::<_, String>(16)?, "verified": r.get::<_, bool>(25)?},
         "status": r.get::<_, String>(3)?, "priority": r.get::<_, String>(4)?,
         "assignee": username(c, r.get(5)?)?, "team": r.get::<_, Option<i64>>(6)?, "subject": r.get::<_, String>(7)?,
         "snooze_until": r.get::<_, Option<i64>>(8)?, "created": r.get::<_, i64>(9)?, "updated": r.get::<_, i64>(10)?,
@@ -1407,6 +1595,7 @@ fn conv_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
         "sla": {"first_due": r.get::<_, Option<i64>>(17)?, "next_due": r.get::<_, Option<i64>>(18)?,
                 "resolve_due": r.get::<_, Option<i64>>(19)?, "breached": r.get::<_, i64>(20)?},
         "csat": r.get::<_, Option<i64>>(21)?, "bot": r.get::<_, Option<String>>(22)?,
+        "attrs": serde_json::from_str::<Value>(&r.get::<_, String>(23)?).unwrap_or_else(|_| json!({})), "seen": r.get::<_, i64>(24)?,
     }))
 }
 
@@ -1419,14 +1608,22 @@ fn conv_row(c: &Connection, ws: i64, id: i64) -> Result<Value, ApiError> {
     conv_from(c, r)
 }
 
+/// The members who see a conversation.
+fn seers_of(c: &Connection, ws: i64, conv: i64) -> rusqlite::Result<Vec<i64>> {
+    let inbox: Option<i64> = c.query_row_cached("SELECT inbox_id FROM sp_conversations WHERE id = ?1 AND workspace_id = ?2", params![conv, ws], |r| r.get(0)).optional()?;
+    inbox.map(|i| seers(c, ws, i)).unwrap_or_else(|| Ok(vec![]))
+}
+
 fn conv_event(app: &App, c: &Connection, ws: i64, conv: &Value) -> Result<(), ApiError> {
-    app.hub.send_users(&members_of(c, ws)?, &event("support.conv.updated", json!({"ws": ws, "conversation": conv})), None);
+    app.hub.send_users(&seers(c, ws, conv["inbox"].as_i64().unwrap_or(0))?, &event("support.conv.updated", json!({"ws": ws, "conversation": conv})), None);
     Ok(())
 }
 
-/// `support.conv.list {ws, status?, assignee?, team?, inbox?, label?, before?: [updated, id]}`.
-/// `status`: open (default), pending, snoozed, resolved or all. `assignee`: me, none or a
-/// username.
+/// `support.conv.list {ws, status?, assignee?, team?, inbox?, label?, priority?, mentioned?, q?,
+/// before?: [updated, id]}`. `status`: open (default), pending, snoozed, resolved or all.
+/// `assignee`: me, none or a username. `mentioned`: notes in it name the caller. `q` finds words of the messages and notes, the
+/// subject, the customer's name, e-mail or phone, or `#id`; a found conversation has `hit`, the
+/// line that matched.
 fn conv_list(app: &App, me: &AuthUser, p: &Value) -> R {
     let status = p.get("status").and_then(Value::as_str).unwrap_or("open");
     if !matches!(status, "open" | "pending" | "snoozed" | "resolved" | "all") {
@@ -1466,6 +1663,23 @@ fn conv_list(app: &App, me: &AuthUser, p: &Value) -> R {
         sql.push_str(" AND EXISTS (SELECT 1 FROM sp_conv_labels WHERE conversation_id = v.id AND label = ?)");
         args.push(Box::new(label(l)?));
     }
+    if let Some(x) = p.get("priority").and_then(Value::as_str) {
+        sql.push_str(" AND v.priority = ?");
+        args.push(Box::new(x.to_string()));
+    }
+    if p.get("mentioned") == Some(&Value::Bool(true)) {
+        sql.push_str(" AND v.id IN (SELECT conversation_id FROM sp_mentions WHERE user_id = ? AND workspace_id = ?)");
+        args.push(Box::new(me.id));
+        args.push(Box::new(ws.id));
+    }
+    let h = hidden(&c, ws.id, me.id)?;
+    if !h.is_empty() {
+        sql.push_str(&format!(" AND v.inbox_id NOT IN {}", id_list(&h)));
+    }
+    let q = line(p, "q", 100)?.filter(|q| !q.is_empty());
+    if let Some(q) = &q {
+        more::search(&mut sql, &mut args, ws.id, q);
+    }
     sql.push_str(" AND (v.updated < ? OR (v.updated = ? AND v.id < ?)) ORDER BY v.updated DESC, v.id DESC LIMIT ?");
     args.push(Box::new(bu));
     args.push(Box::new(bu));
@@ -1481,6 +1695,9 @@ fn conv_list(app: &App, me: &AuthUser, p: &Value) -> R {
     out.truncate(PAGE as usize);
     for v in &mut out {
         with_unread(&c, v, me.id)?;
+        if let Some(q) = &q {
+            v["hit"] = more::hit(&c, ws.id, v["id"].as_i64().unwrap_or(0), q)?;
+        }
     }
     let mut r = json!({"conversations": out, "more": more});
     if p.get("before").is_none() {
@@ -1493,16 +1710,16 @@ fn conv_list(app: &App, me: &AuthUser, p: &Value) -> R {
 /// nobody's: whatever list is on screen, the app can say that someone waits elsewhere.
 /// `[{conversation, mine, unread}]`, the newest [`MAX_WAITING`].
 fn waiting(c: &Connection, ws: i64, me: i64) -> Result<Vec<Value>, ApiError> {
-    Ok(c.prepare_cached(
+    Ok(c.prepare_cached(&format!(
         "SELECT id, mine, unread FROM (
             SELECT v.id, v.assignee_id IS NOT NULL AS mine, v.updated,
-                (SELECT COUNT(*) FROM sp_messages m WHERE m.conversation_id = v.id AND m.kind = 'in'
-                   AND m.id > COALESCE((SELECT last_read FROM sp_reads r WHERE r.conversation_id = v.id AND r.user_id = ?2), 0)) AS unread
-            FROM sp_conversations v
-            WHERE v.workspace_id = ?1 AND v.status = 'open' AND (v.assignee_id IS NULL OR v.assignee_id = ?2) AND v.bot IS NOT 'on'
+                (SELECT COUNT(*) FROM sp_messages x WHERE x.conversation_id = v.id AND x.kind = 'in'
+                   AND x.id > COALESCE((SELECT last_read FROM sp_reads r WHERE r.conversation_id = v.id AND r.user_id = ?2), 0)) AS unread
+            FROM sp_conversations v JOIN sp_inboxes i ON i.id = v.inbox_id JOIN sp_members m ON m.workspace_id = v.workspace_id AND m.user_id = ?2
+            WHERE v.workspace_id = ?1 AND v.status = 'open' AND (v.assignee_id IS NULL OR v.assignee_id = ?2) AND v.bot IS NOT 'on' AND {SEES}
             ORDER BY v.updated DESC LIMIT 1000)
-         WHERE unread > 0 ORDER BY updated DESC LIMIT ?3",
-    )?
+         WHERE unread > 0 ORDER BY updated DESC LIMIT ?3"
+    ))?
     .query_map(params![ws, me, MAX_WAITING], |r| Ok(json!({"conversation": r.get::<_, i64>(0)?, "mine": r.get::<_, bool>(1)?, "unread": r.get::<_, i64>(2)?})))?
     .collect::<rusqlite::Result<_>>()?)
 }
@@ -1511,13 +1728,15 @@ fn conv_get(app: &App, me: &AuthUser, p: &Value) -> R {
     let id = id_of(p, "conversation")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
-    let mut v = conv_row(&c, ws.id, id)?;
+    let mut v = conv_of(&c, &ws, id)?;
     with_unread(&c, &mut v, me.id)?;
     Ok(json!({"conversation": v}))
 }
 
 fn msg_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
+    let files = crate::support_files::of(c, r.get(0)?)?;
     Ok(json!({
+        "files": files,
         "id": r.get::<_, i64>(0)?, "conversation": r.get::<_, i64>(1)?, "kind": r.get::<_, String>(2)?,
         "author": username(c, r.get(3)?)?, "text": r.get::<_, String>(4)?, "delivery": r.get::<_, Option<String>>(5)?,
         "created": r.get::<_, i64>(6)?, "error": r.get::<_, Option<String>>(7)?, "template": r.get::<_, Option<String>>(8)?, "auto": r.get::<_, bool>(9)?,
@@ -1541,7 +1760,7 @@ fn conv_messages(app: &App, me: &AuthUser, p: &Value) -> R {
     let before = p.get("before").and_then(Value::as_i64).unwrap_or(i64::MAX);
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
-    conv_row(&c, ws.id, id)?;
+    conv_of(&c, &ws, id)?;
     let mut st = c.prepare_cached(&format!(
         "SELECT {MSG_COLS} FROM sp_messages WHERE conversation_id = ?1 AND workspace_id = ?2 AND id < ?3 ORDER BY id DESC LIMIT ?4"
     ))?;
@@ -1579,7 +1798,7 @@ fn send_msg_event(app: &App, c: &Connection, ws: i64, msg: &Value) -> Result<(),
         // The bot is on it: nobody needs calling yet (`support.bot.handoff` does if so).
         d["bot"] = json!(msg["conversation"].as_i64().is_some_and(|v| ai::bot_takes(app, c, ws, v)));
     }
-    app.hub.send_users(&members_of(c, ws)?, &event("support.msg.new", d), None);
+    app.hub.send_users(&seers_of(c, ws, msg["conversation"].as_i64().unwrap_or(0))?, &event("support.msg.new", d), None);
     hooks::on_line(app, c, ws, msg);
     Ok(())
 }
@@ -1590,7 +1809,7 @@ fn conv_assign(app: &App, me: &AuthUser, p: &Value) -> R {
     let id = id_of(p, "conversation")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
-    conv_row(&c, ws.id, id)?;
+    conv_of(&c, &ws, id)?;
     let user = match p.get("user") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -1598,7 +1817,13 @@ fn conv_assign(app: &App, me: &AuthUser, p: &Value) -> R {
             let n = v.as_str().ok_or_else(|| bad(tx!("error.support_bad_field", key = "user")))?;
             let u = person(&c, n)?;
             match role_of(&c, ws.id, u.id)? {
-                Some(r) if r >= Role::Agent => Some(Some(u.id)),
+                Some(r) if r >= Role::Agent => {
+                    let inbox: i64 = c.query_row_cached("SELECT inbox_id FROM sp_conversations WHERE id = ?1", [id], |r| r.get(0))?;
+                    if !sees(&c, ws.id, inbox, u.id)? {
+                        return Err(bad(tx!("error.support_cannot_see", user = n)));
+                    }
+                    Some(Some(u.id))
+                }
                 Some(_) => return Err(bad(tx!("error.support_viewer_cannot_hold"))),
                 None => return Err(ApiError::new(code::NOT_FOUND, tx!("error.support_not_member", user = n))),
             }
@@ -1645,7 +1870,7 @@ fn conv_status(app: &App, me: &AuthUser, p: &Value) -> R {
     };
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
-    let cur = conv_row(&c, ws.id, id)?;
+    let cur = conv_of(&c, &ws, id)?;
     if cur["status"] == status && status != "snoozed" {
         return Ok(json!({"conversation": cur}));
     }
@@ -1675,7 +1900,7 @@ fn conv_priority(app: &App, me: &AuthUser, p: &Value) -> R {
     let pr = pr.ok_or_else(|| bad(tx!("error.support_bad_field", key = "priority")))?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
-    conv_row(&c, ws.id, id)?;
+    conv_of(&c, &ws, id)?;
     c.execute("UPDATE sp_conversations SET priority = ?1, updated = ?2 WHERE id = ?3 AND workspace_id = ?4", params![pr, now_ms(), id, ws.id])?;
     crate::support_sla::recompute(&c, ws.id, id)?;
     let conv = conv_row(&c, ws.id, id)?;
@@ -1699,7 +1924,7 @@ fn conv_labels(app: &App, me: &AuthUser, p: &Value) -> R {
     let remove = list("remove")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
-    conv_row(&c, ws.id, id)?;
+    conv_of(&c, &ws, id)?;
     let tx = c.unchecked_transaction()?;
     for l in &remove {
         tx.execute("DELETE FROM sp_conv_labels WHERE conversation_id = ?1 AND label = ?2", params![id, l])?;
@@ -1718,8 +1943,10 @@ fn conv_labels(app: &App, me: &AuthUser, p: &Value) -> R {
     Ok(json!({"conversation": conv}))
 }
 
-/// `support.msg.send {ws, conversation, kind: reply|note, text}`. A reply is queued for the
-/// inbox's connector (`delivery: queued`); a note stays inside the workspace for good.
+/// `support.msg.send {ws, conversation, kind: reply|note, text?, files?: [id], seen?}`. A reply is
+/// queued for the inbox's connector (`delivery: queued`); a note stays inside the workspace for
+/// good, and tells those it names (`@username`). `files`: the caller's uploads. `seen`: the last
+/// line the caller had on screen; when somebody else has answered since, `conflict`.
 fn msg_send(app: &App, me: &AuthUser, p: &Value) -> R {
     msg_send_as(app, me, p, None)
 }
@@ -1739,9 +1966,10 @@ fn msg_send_as(app: &App, me: &AuthUser, p: &Value, via: Option<Via>) -> R {
         Some("template") => ("out", true),
         _ => return Err(bad(tx!("error.support_bad_field", key = "kind"))),
     };
+    let files = crate::support_files::ids(p.get("files")).filter(|f| f.is_empty() || !is_template).ok_or_else(|| bad(tx!("error.support_bad_field", key = "files")))?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
-    conv_row(&c, ws.id, id)?;
+    conv_of(&c, &ws, id)?;
     if let Some(idem) = via.as_ref().and_then(|v| v.idem.as_ref()) {
         let had: Option<(i64, i64)> =
             c.query_row_cached("SELECT id, conversation_id FROM sp_messages WHERE workspace_id = ?1 AND idem = ?2", params![ws.id, idem], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -1764,9 +1992,14 @@ fn msg_send_as(app: &App, me: &AuthUser, p: &Value, via: Option<Via>) -> R {
         }
         let (t, rendered) = template_reply(&templates, p.get("template"))?;
         (rendered, Some(t))
+    } else if !files.is_empty() && p.get("text").and_then(Value::as_str).is_none_or(|t| t.trim().is_empty()) {
+        (String::new(), None)
     } else {
         (body(p)?, None)
     };
+    if let (Some(seen), "out") = (p.get("seen").and_then(Value::as_i64), kind) {
+        more::answered_meanwhile(&c, id, me.id, seen)?;
+    }
     let now = now_ms();
     // The site widget is served here: its replies need no connector.
     let widget = inbox_kind == "widget";
@@ -1777,6 +2010,9 @@ fn msg_send_as(app: &App, me: &AuthUser, p: &Value, via: Option<Via>) -> R {
         params![ws.id, id, inbox, kind, me.id, text, delivery, now, template.map(|t| t.to_string()), via.as_ref().map(|v| v.key), via.as_ref().and_then(|v| v.idem.as_ref())],
     )?;
     let mid = tx.last_insert_rowid();
+    if !crate::support_files::attach(&tx, ws.id, inbox, &format!("u:{}", me.id), &files, mid)? {
+        return Err(ApiError::new(code::NOT_FOUND, tx!("error.support_file_gone")));
+    }
     if kind == "out" {
         tx.execute(
             "UPDATE sp_conversations SET updated = ?1, first_reply_at = COALESCE(first_reply_at, ?1) WHERE id = ?2 AND workspace_id = ?3",
@@ -1794,7 +2030,10 @@ fn msg_send_as(app: &App, me: &AuthUser, p: &Value, via: Option<Via>) -> R {
     conv_event(app, &c, ws.id, &conv)?;
     if widget && kind == "out" {
         let display: Option<String> = c.query_row_cached("SELECT display_name FROM users WHERE id = ?1", [me.id], |r| r.get(0)).optional()?;
-        crate::widget::deliver(app, contact, mid, display.as_deref().filter(|d| !d.is_empty()), &inbox_name, &text, now);
+        crate::widget::deliver(app, &c, contact, mid, display.as_deref().filter(|d| !d.is_empty()), &inbox_name, &text, now);
+    }
+    if kind == "note" && text.contains('@') {
+        more::mentions(app, &c, ws.id, id, inbox, me, mid, &text)?;
     }
     Ok(json!({"message": msg}))
 }
@@ -1882,7 +2121,7 @@ fn conv_read(app: &App, me: &AuthUser, p: &Value) -> R {
     let id = id_of(p, "conversation")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Viewer)?;
-    conv_row(&c, ws.id, id)?;
+    let v = conv_of(&c, &ws, id)?;
     let last: i64 = c.query_row_cached("SELECT COALESCE(MAX(id), 0) FROM sp_messages WHERE conversation_id = ?1 AND workspace_id = ?2", params![id, ws.id], |r| r.get(0))?;
     let upto = p.get("message").and_then(Value::as_i64).map(|m| m.min(last)).unwrap_or(last);
     c.execute(
@@ -1891,6 +2130,10 @@ fn conv_read(app: &App, me: &AuthUser, p: &Value) -> R {
         params![id, me.id, upto],
     )?;
     drop(c);
+    // A visitor of a website sees that somebody read what they wrote.
+    if let Some(k) = v["contact"]["id"].as_i64() {
+        app.widget.send(k, &json!({"t": "read", "id": upto}).to_string());
+    }
     app.hub.send_user(me.id, &event("support.conv.read", json!({"ws": ws.id, "conversation": id, "message": upto})), None);
     Ok(json!({}))
 }
@@ -1983,6 +2226,7 @@ fn canned_delete(app: &App, me: &AuthUser, p: &Value) -> R {
 
 /// A customer's message as a connector hands it over (magnup-omni through the internal API;
 /// tests). Everything in it comes from outside and is treated as untrusted.
+#[derive(Default)]
 pub struct Inbound<'a> {
     pub inbox: i64,
     /// The sender's id on that channel (phone number, Telegram id, e-mail address…).
@@ -1993,7 +2237,15 @@ pub struct Inbound<'a> {
     /// The message's id on that channel, to drop a delivery that comes twice.
     pub external_id: Option<&'a str>,
     pub subject: &'a str,
+    /// May be empty with `files` or `media`.
     pub text: &'a str,
+    /// Uploads that wait for this message, and whose they are (sp_files.owner).
+    pub files: Vec<String>,
+    pub owner: &'a str,
+    /// Media the channel only named: magnup-omni fetches it (`/omni/v1/media`).
+    pub media: Vec<Value>,
+    /// The website signed who this is (widget.rs): name, e-mail and phone are taken as given.
+    pub verified: bool,
 }
 
 /// What [`ingest`] did.
@@ -2016,7 +2268,7 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
     }
     let ext = m.external_id.map(|e| clean_inbound(e, MAX_EXTERNAL_ID)).filter(|e| !e.is_empty());
     let text = clean_inbound(m.text, MAX_BODY);
-    if text.is_empty() {
+    if text.is_empty() && m.files.is_empty() && m.media.is_empty() {
         return Err(bad(tx!("error.field_required", key = "text")));
     }
     let c = app.db.lock().unwrap();
@@ -2028,7 +2280,7 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
     else {
         return Err(not_found());
     };
-    if !enabled {
+    if !enabled || suspended(&c, ws)? {
         return Ok(Ingested::Dropped);
     }
     if let Some(e) = &ext {
@@ -2061,6 +2313,15 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
             k
         }
     };
+    if m.verified {
+        let email = clean_inbound(m.email, 254);
+        let email = if util::valid_email(&email) { email } else { String::new() };
+        // What the site knows wins; what it leaves out stays.
+        tx.execute(
+            "UPDATE sp_contacts SET verified = 1, name = CASE WHEN ?1 <> '' THEN ?1 ELSE name END, email = CASE WHEN ?2 <> '' THEN ?2 ELSE email END WHERE id = ?3",
+            params![clean_inbound(m.name, MAX_NAME), email, contact],
+        )?;
+    }
     let blocked: bool = tx.query_row_cached("SELECT blocked FROM sp_contacts WHERE id = ?1", [contact], |r| r.get(0))?;
     if blocked {
         tx.commit()?;
@@ -2068,8 +2329,8 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
     }
     let open: Option<(i64, String)> = tx
         .query_row_cached(
-            "SELECT id, status FROM sp_conversations WHERE contact_id = ?1 AND inbox_id = ?2 AND status <> 'resolved' ORDER BY id DESC LIMIT 1",
-            params![contact, m.inbox],
+            "SELECT id, status FROM sp_conversations WHERE contact_id = ?1 AND inbox_id = ?2 AND status <> 'resolved' AND COALESCE(sender, ?3) = ?3 ORDER BY id DESC LIMIT 1",
+            params![contact, m.inbox, sender],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -2103,9 +2364,9 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
         None => {
             let subject = clean_inbound(m.subject, 200);
             tx.execute(
-                "INSERT INTO sp_conversations (workspace_id, inbox_id, contact_id, team_id, subject, created, updated, last_incoming)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-                params![ws, m.inbox, contact, team, subject, now],
+                "INSERT INTO sp_conversations (workspace_id, inbox_id, contact_id, team_id, subject, created, updated, last_incoming, sender)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7)",
+                params![ws, m.inbox, contact, team, subject, now, sender],
             )?;
             tx.last_insert_rowid()
         }
@@ -2115,12 +2376,18 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
         params![ws, conv, m.inbox, text, ext, now],
     )?;
     let mid = tx.last_insert_rowid();
+    if !crate::support_files::attach(&tx, ws, m.inbox, m.owner, &m.files, mid)? {
+        return Err(ApiError::new(code::NOT_FOUND, tx!("error.support_file_gone")));
+    }
+    for r in m.media.iter().take(crate::support_files::MAX_FILES) {
+        tx.execute("INSERT INTO sp_media (message_id, inbox_id, ref, next_at) VALUES (?1, ?2, ?3, ?4)", params![mid, m.inbox, r.to_string(), now])?;
+    }
     tx.execute("UPDATE sp_contacts SET updated = ?1 WHERE id = ?2", params![now, contact])?;
     // Out of hours: the workspace's own reply (once in a while), sent like an agent's.
     let (inbox_kind, inbox_name): (String, String) = tx.query_row_cached("SELECT kind, name FROM sp_inboxes WHERE id = ?1", [m.inbox], |r| Ok((r.get(0)?, r.get(1)?)))?;
     // With the bot answering, its hand-over says this instead.
     let bot = ai::bot_takes(app, &tx, ws, conv);
-    let auto = if bot { None } else { crate::support_sla::auto_reply_now(&tx, ws, conv, now) };
+    let auto = if bot { None } else { crate::support_sla::auto_reply_now(&tx, ws, conv, now) }.map(|t| more::fill(&tx, ws, conv, None, &t)).transpose()?;
     let mut auto_id = None;
     if let Some(text) = &auto {
         let delivery = if inbox_kind == "widget" { "sent" } else { "queued" };
@@ -2141,7 +2408,7 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
     if let (Some(aid), Some(text)) = (auto_id, &auto) {
         send_msg_event(app, &c, ws, &msg_row(&c, ws, aid)?)?;
         if inbox_kind == "widget" {
-            crate::widget::deliver(app, contact, aid, None, &inbox_name, text, now);
+            crate::widget::deliver(app, &c, contact, aid, None, &inbox_name, text, now);
         }
     }
     conv_event(app, &c, ws, &cv)?;
@@ -2153,7 +2420,7 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
     // A rule gave it to somebody after all: the out-of-hours reply it was spared.
     if bot {
         if let Some(text) = crate::support_sla::auto_reply_now(&c, ws, conv, now) {
-            ai::say(app, &c, ws, conv, &text, None)?;
+            ai::say(app, &c, ws, conv, &more::fill(&c, ws, conv, None, &text)?, None)?;
         }
     }
     let to = push_recipients(&c, ws, conv)?;
@@ -2167,12 +2434,37 @@ pub fn ingest(app: &App, m: &Inbound) -> Result<Ingested, ApiError> {
 pub fn sla_missed(app: &App, ws: i64, conv: i64, bits: i64) {
     let c = app.db.lock().unwrap();
     let Ok(cv) = conv_row(&c, ws, conv) else { return };
-    let to = members_of(&c, ws).unwrap_or_default();
+    let to = seers(&c, ws, cv["inbox"].as_i64().unwrap_or(0)).unwrap_or_default();
     app.hub.send_users(&to, &event("support.conv.updated", json!({"ws": ws, "conversation": cv})), None);
     let kinds: Vec<&str> = [(1, "first"), (2, "next"), (4, "resolve")].into_iter().filter(|(b, _)| bits & b != 0).map(|(_, k)| k).collect();
     app.hub.send_users(&to, &event("support.sla.missed", json!({"ws": ws, "conversation": cv, "kinds": kinds})), None);
     hooks::emit(app, &c, ws, conv, "sla.missed", json!({"kinds": kinds}));
     rules::run(app, &c, ws, conv, &["sla.missed"], "");
+}
+
+/// A medium magnup-omni fetched: into its message (whose stand-in text, `📎 [image]`, goes).
+pub(crate) fn media_arrived(app: &App, inbox: i64, medium: i64, file: &str) {
+    let c = app.db.lock().unwrap();
+    let r = (|| -> Result<(), ApiError> {
+        let Some((msg, ws)) = c
+            .query_row_cached("SELECT x.message_id, m.workspace_id FROM sp_media x JOIN sp_messages m ON m.id = x.message_id WHERE x.id = ?1 AND x.inbox_id = ?2", [medium, inbox], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .optional()?
+        else {
+            return Ok(());
+        };
+        let tx = c.unchecked_transaction()?;
+        if crate::support_files::attach(&tx, ws, inbox, "omni", &[file.to_string()], msg)? {
+            tx.execute("UPDATE sp_messages SET body = '' WHERE id = ?1 AND body LIKE '📎 [%]'", [msg])?;
+        }
+        tx.execute("DELETE FROM sp_media WHERE id = ?1", [medium])?;
+        tx.commit()?;
+        message_changed(app, &c, ws, msg)
+    })();
+    if let Err(e) = r {
+        tracing::warn!("support medium {medium}: {}", e.msg);
+    }
 }
 
 // ------------------------------------------------------------------ calls with visitors (K3e)
@@ -2185,6 +2477,7 @@ pub(crate) fn call_target(app: &App, me: &AuthUser, p: &Value) -> Result<crate::
     let id = id_of(p, "conversation")?;
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Agent)?;
+    conv_of(&c, &ws, id)?;
     let row: Option<(i64, String, bool, String)> = c
         .query_row_cached(
             "SELECT v.contact_id, k.name, i.kind = 'widget' AND i.enabled = 1 AND json_extract(i.settings, '$.calls') = 1, i.name
@@ -2242,7 +2535,7 @@ pub(crate) fn call_asked(app: &App, inbox: i64, contact: i64, video: bool) -> Op
 /// Nobody needs to answer it any more (`by`: who did).
 pub(crate) fn call_ask_over(app: &App, ws: i64, conv: i64, by: Option<&str>) {
     let c = app.db.lock().unwrap();
-    app.hub.send_users(&members_of(&c, ws).unwrap_or_default(), &event("support.call.asked", json!({"ws": ws, "conversation": conv, "over": true, "by": by})), None);
+    app.hub.send_users(&seers_of(&c, ws, conv).unwrap_or_default(), &event("support.call.asked", json!({"ws": ws, "conversation": conv, "over": true, "by": by})), None);
 }
 
 /// Who is told on their phone about a customer's message (docs/OMNICHANNEL.md §8.10): the
@@ -2252,14 +2545,15 @@ pub fn push_recipients(c: &Connection, ws: i64, conv: i64) -> Result<Vec<i64>, A
     let (assignee, team): (Option<i64>, Option<i64>) =
         c.query_row_cached("SELECT assignee_id, team_id FROM sp_conversations WHERE id = ?1 AND workspace_id = ?2", params![conv, ws], |r| Ok((r.get(0)?, r.get(1)?)))?;
     if let Some(a) = assignee {
-        return Ok(vec![a]);
+        return Ok(if more::wants(c, ws, a, "reply")? { vec![a] } else { vec![] });
     }
     let rows = c
-        .prepare_cached(
-            "SELECT m.user_id FROM sp_members m WHERE m.workspace_id = ?1 AND m.role IN ('agent', 'admin', 'owner') AND m.availability <> 'away'
-             AND (?2 IS NULL OR m.user_id IN (SELECT user_id FROM sp_team_members WHERE team_id = ?2))",
-        )?
-        .query_map(params![ws, team], |r| r.get(0))?
+        .prepare_cached(&format!(
+            "SELECT m.user_id FROM sp_members m JOIN sp_conversations v ON v.id = ?3 JOIN sp_inboxes i ON i.id = v.inbox_id
+             WHERE m.workspace_id = ?1 AND m.role IN ('agent', 'admin', 'owner') AND m.availability <> 'away' AND COALESCE(json_extract(m.notify, '$.new'), 1) = 1
+             AND (?2 IS NULL OR m.user_id IN (SELECT user_id FROM sp_team_members WHERE team_id = ?2)) AND {SEES}"
+        ))?
+        .query_map(params![ws, team, conv], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }

@@ -2,9 +2,12 @@
 // conversations with customers, one conversation with its reply box, and the customer.
 // Wide windows show all three side by side; a phone shows the list, then a conversation.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,17 +16,23 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_state.dart';
 import '../core/bridge_model.dart';
+import '../core/links.dart' show openWebUrl;
+import '../core/plat/plat.dart' as plat;
 import '../core/models.dart';
 import '../core/support_model.dart';
 import '../l10n/l10n.dart';
 import 'magnup_pages.dart' show EmptyPage;
+import 'messages.dart' show AttachmentList, showEmojiPicker;
 import 'scope.dart';
 import 'theme.dart';
 import 'voice_ui.dart' show VoiceRoomPanel;
-import 'widgets.dart' show MinHeightScroll, networkName;
+import 'widgets.dart' show MinHeightScroll, networkName, WithText;
 
 part 'bridges_ui.dart';
+part 'support_customers_ui.dart';
+part 'support_keys_ui.dart';
 part 'support_manage_ui.dart';
+part 'support_more_ui.dart';
 part 'support_ai_ui.dart';
 part 'support_api_ui.dart';
 part 'support_channels_ui.dart';
@@ -47,7 +56,7 @@ class SupportView extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
     final calling = app.call?.guest != null && app.call?.state == 'active';
     final low = calling ? 470.0 * scale : (sp.asks.isNotEmpty ? 330.0 * scale : 0.0);
-    return MinHeightScroll(minHeight: low, child: LayoutBuilder(builder: (context, c) {
+    return _Keys(session: session, child: MinHeightScroll(minHeight: low, child: LayoutBuilder(builder: (context, c) {
       // Side by side from a laptop's window on (1280 px less the app's own columns); large text
       // needs more room for the same words.
       final wide = c.maxWidth >= 760 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4);
@@ -80,7 +89,7 @@ class SupportView extends StatelessWidget {
           ]),
         ),
       ]);
-    }));
+    })));
   }
 }
 
@@ -194,9 +203,67 @@ class _Invites extends StatelessWidget {
 
 // ------------------------------------------------------------------ the list
 
-class _ConvList extends StatelessWidget {
+class _ConvList extends StatefulWidget {
   const _ConvList({required this.session});
   final AccountSession session;
+
+  @override
+  State<_ConvList> createState() => _ConvListState();
+}
+
+class _ConvListState extends State<_ConvList> {
+  AccountSession get session => widget.session;
+  late final _q = TextEditingController(text: widget.session.support.query);
+  final _qFocus = FocusNode();
+  Timer? _wait;
+  late bool _searching = widget.session.support.query.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _KeysState.search.addListener(_open);
+  }
+
+  @override
+  void dispose() {
+    _KeysState.search.removeListener(_open);
+    _wait?.cancel();
+    _q.dispose();
+    _qFocus.dispose();
+    super.dispose();
+  }
+
+  void _open() {
+    if (!mounted) return;
+    setState(() => _searching = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _qFocus.requestFocus());
+  }
+
+  void _close() {
+    _wait?.cancel();
+    _q.clear();
+    setState(() => _searching = false);
+    _search('');
+  }
+
+  void _search(String v) {
+    final sp = session.support;
+    if (v.trim() == sp.query) return;
+    sp.query = v.trim();
+    AppScope.read(context).supportSetFilter(session);
+  }
+
+  /// Whether new conversations may be given to me; away: they go to others.
+  Future<void> _available(BuildContext context, String a) async {
+    final (_, err) = await AppScope.read(context).supportApiCall(session, 'support.member.availability', {'availability': a});
+    if (context.mounted) _toast(context, err);
+  }
+
+  /// Everything the list can be narrowed by, and a way to put it back.
+  Future<void> _narrow(BuildContext context) async {
+    final app = AppScope.read(context);
+    if (await showDialog<bool>(context: context, builder: (_) => _FilterDialog(session: session)) == true) app.supportSetFilter(session);
+  }
 
   void _manage(BuildContext context, _Sec? at) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ManagePage(session: session, at: at)));
@@ -208,6 +275,15 @@ class _ConvList extends StatelessWidget {
           title: l10n.supportFirstChannel,
           text: l10n.supportFirstChannelText,
           action: FilledButton.icon(icon: const Icon(Icons.add), label: Text(l10n.supportAddChannel), onPressed: () => _manage(context, _Sec.channels)),
+        )
+      : session.support.query.isNotEmpty || session.support.narrowed > 0
+      ? EmptyPage(
+          icon: Icons.search_off,
+          title: l10n.supportNothingFound,
+          text: session.support.status == 'all' && session.support.filter == SupportFilter.all ? l10n.supportNothingFoundText : l10n.supportNothingFoundHere,
+          action: session.support.status == 'all' && session.support.filter == SupportFilter.all
+              ? null
+              : OutlinedButton(onPressed: () => AppScope.read(context).supportSetFilter(session, filter: SupportFilter.all, status: 'all'), child: Text(l10n.supportSearchAll)),
         )
       : EmptyPage(icon: Icons.inbox_outlined, title: l10n.supportEmptyTitle, text: session.support.filter == SupportFilter.mine ? l10n.supportEmptyMine : l10n.supportEmptyText);
 
@@ -227,10 +303,57 @@ class _ConvList extends StatelessWidget {
               child: Container(width: 6, height: 6, decoration: BoxDecoration(color: MagnupColors.accent, shape: BoxShape.circle)),
             ),
         ]);
+    final chosen = sp.chosen;
+    final mine = sp.members.where((m) => m.user == session.nick).firstOrNull?.availability ?? 'online';
+    // Above the first conversation, scrolling with them: a low window has room for little.
+    final strips = [
+      // Someone wrote and nobody has them: said on "Mine" too, where it would not show.
+      if (fresh > 0 && sp.filter == SupportFilter.mine)
+        Material(
+          color: MagnupColors.accent.withValues(alpha: 0.10),
+          child: InkWell(
+            onTap: () => app.supportSetFilter(session, filter: SupportFilter.unassigned, status: 'open'),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+              child: Row(children: [
+                Icon(Icons.mark_chat_unread_outlined, size: 18, color: MagnupColors.accent),
+                const SizedBox(width: 10),
+                Expanded(child: Text(l10n.supportFresh(fresh), style: const TextStyle(fontSize: 13.5, height: 1.3, fontWeight: FontWeight.w600))),
+                Icon(Icons.chevron_right, size: 20, color: MagnupColors.muted),
+              ]),
+            ),
+          ),
+        ),
+      if (ws.suspended) _Strip(icon: Icons.pause_circle_outline, text: l10n.supportSuspended, color: MagnupColors.danger),
+      if (ws.over && ws.isAdmin) _Strip(icon: Icons.trending_up, text: l10n.supportOver, color: MagnupColors.warning),
+    ];
     final name = Text(ws.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17));
     return Material(
       color: MagnupColors.panel,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (chosen != null)
+          _BulkBar(session: session)
+        else if (_searching)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
+            child: Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _q,
+                  focusNode: _qFocus,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(isDense: true, hintText: l10n.supportSearchHint, prefixIcon: const Icon(Icons.search, size: 20)),
+                  onChanged: (v) {
+                    _wait?.cancel();
+                    _wait = Timer(const Duration(milliseconds: 350), () => _search(v));
+                  },
+                  onSubmitted: _search,
+                ),
+              ),
+              IconButton(tooltip: l10n.supportSearchClose, icon: const Icon(Icons.close, size: 20), onPressed: _close),
+            ]),
+          )
+        else
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 6, 2),
           child: Row(children: [
@@ -245,11 +368,42 @@ class _ConvList extends StatelessWidget {
                       child: Row(children: [Flexible(child: name), const SizedBox(width: 4), Icon(Icons.unfold_more, size: 18, color: MagnupColors.muted)]),
                     ),
             ),
-            IconButton(tooltip: l10n.supportRefresh, icon: Icon(Icons.refresh, size: 20, color: MagnupColors.muted), onPressed: () => app.supportReload(session)),
+            IconButton(tooltip: l10n.supportSearch, icon: Icon(Icons.search, size: 20, color: MagnupColors.muted), onPressed: _open),
+            PopupMenuButton<VoidCallback>(
+              tooltip: l10n.supportListMenu,
+              // My own state is on the button: whoever is away sees why nothing comes.
+              icon: Badge(
+                isLabelVisible: ws.canWrite && mine != 'online',
+                smallSize: 9,
+                backgroundColor: _presenceColor(mine),
+                child: Icon(Icons.more_vert, size: 20, color: MagnupColors.muted),
+              ),
+              onSelected: (f) => f(),
+              itemBuilder: (_) => [
+                if (ws.canWrite) ...[
+                  for (final a in const ['online', 'busy', 'away'])
+                    PopupMenuItem(
+                      value: () => _available(context, a),
+                      child: Row(children: [
+                        SizedBox(width: 19, child: Center(child: Container(width: 10, height: 10, decoration: BoxDecoration(color: _presenceColor(a), shape: BoxShape.circle)))),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(l10n.supportAvailability(a))),
+                        if (a == mine) Icon(Icons.check, size: 18, color: MagnupColors.accent),
+                      ]),
+                    ),
+                  const PopupMenuDivider(),
+                ],
+                _ThreadHeader._mi(Icons.people_alt_outlined, l10n.supportCustomers, () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _CustomersPage(session: session)))),
+                if (ws.canWrite && sp.convs.isNotEmpty) _ThreadHeader._mi(Icons.checklist, l10n.supportSelectMany, () => app.supportChoose(session, {})),
+                _ThreadHeader._mi(Icons.notifications_outlined, l10n.supportNotices, () => showDialog<void>(context: context, builder: (_) => _NoticesDialog(session: session))),
+                if (!plat.isAndroid && !plat.isMobileWeb) _ThreadHeader._mi(Icons.keyboard_outlined, l10n.supportShortcuts, () => showDialog<void>(context: context, builder: (_) => const _KeysDialog())),
+                _ThreadHeader._mi(Icons.refresh, l10n.supportRefresh, () => app.supportReload(session)),
+              ],
+            ),
             if (ws.isAdmin)
               IconButton(
                 tooltip: l10n.supportManage,
-                icon: Icon(Icons.tune, size: 20, color: MagnupColors.muted),
+                icon: Icon(Icons.settings_outlined, size: 20, color: MagnupColors.muted),
                 onPressed: () => _manage(context, null),
               ),
           ]),
@@ -276,7 +430,7 @@ class _ConvList extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 16, 6),
+          padding: const EdgeInsets.fromLTRB(12, 0, 8, 2),
           child: Row(children: [
             Expanded(
               child: Align(
@@ -299,39 +453,70 @@ class _ConvList extends StatelessWidget {
               ),
             ),
             if (sp.convs.isNotEmpty) Text('${sp.convs.length}${sp.more ? '+' : ''}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: MagnupColors.muted)),
-          ]),
-        ),
-        Divider(height: 1, color: MagnupColors.border),
-        // Someone wrote and nobody has them: said on "Mine" too, where it would not show.
-        if (fresh > 0 && sp.filter == SupportFilter.mine)
-          Material(
-            color: MagnupColors.accent.withValues(alpha: 0.10),
-            child: InkWell(
-              onTap: () => app.supportSetFilter(session, filter: SupportFilter.unassigned, status: 'open'),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-                child: Row(children: [
-                  Icon(Icons.mark_chat_unread_outlined, size: 18, color: MagnupColors.accent),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(l10n.supportFresh(fresh), style: const TextStyle(fontSize: 13.5, height: 1.3, fontWeight: FontWeight.w600))),
-                  Icon(Icons.chevron_right, size: 20, color: MagnupColors.muted),
-                ]),
+            const SizedBox(width: 4),
+            Badge(
+              isLabelVisible: sp.narrowed > 0,
+              label: Text('${sp.narrowed}'),
+              offset: const Offset(-2, 2),
+              backgroundColor: MagnupColors.accent,
+              textColor: MagnupColors.onAccent,
+              child: IconButton(
+                tooltip: l10n.supportNarrow,
+                icon: Icon(Icons.filter_list, size: 20, color: sp.narrowed > 0 ? MagnupColors.accent : MagnupColors.muted),
+                onPressed: () => _narrow(context),
               ),
             ),
+          ]),
+        ),
+        if (sp.views.isNotEmpty && chosen == null)
+          SizedBox(
+            height: 40 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0),
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              children: [
+                for (final v in sp.views)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      showCheckmark: false,
+                      label: Text('${v['name']}'),
+                      selected: sp.shows(v),
+                      onSelected: (_) {
+                        _q.clear();
+                        app.supportView(session, sp.shows(v) ? const {'filter': 'mine', 'status': 'open'} : v);
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ),
+        Divider(height: 1, color: MagnupColors.border),
         if (sp.error != null) Padding(padding: const EdgeInsets.all(12), child: Text(sp.error!, style: TextStyle(color: MagnupColors.danger))),
         Expanded(
           child: sp.convs.isEmpty
-              ? (sp.loading ? const Center(child: CircularProgressIndicator()) : _empty(context, ws))
+              ? (sp.loading ? const Center(child: CircularProgressIndicator()) : (strips.isEmpty ? _empty(context, ws) : ListView(children: [...strips, SizedBox(height: 340 * MediaQuery.textScalerOf(context).scale(1), child: _empty(context, ws))])))
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  itemCount: sp.convs.length + (sp.more ? 1 : 0),
-                  itemBuilder: (context, i) {
+                  itemCount: strips.length + sp.convs.length + (sp.more ? 1 : 0),
+                  itemBuilder: (context, n) {
+                    if (n < strips.length) return strips[n];
+                    final i = n - strips.length;
                     if (i == sp.convs.length) {
                       return TextButton(onPressed: () => app.supportMore(session), child: Text(l10n.supportLoadMore));
                     }
                     final c = sp.convs[i];
-                    return _ConvTile(conv: c, selected: sp.openConv == c.id, channel: sp.inbox(c.inbox)?.kind, onTap: () => app.supportOpen(session, c.id));
+                    void pick() => app.supportChoose(session, chosen!.contains(c.id) ? {for (final x in chosen) if (x != c.id) x} : {...chosen, c.id});
+                    return _ConvTile(
+                      conv: c,
+                      selected: chosen?.contains(c.id) ?? sp.openConv == c.id,
+                      chosen: chosen?.contains(c.id),
+                      typing: sp.typing[c.id],
+                      channel: sp.inbox(c.inbox)?.kind,
+                      onTap: chosen != null ? pick : () => app.supportOpen(session, c.id),
+                      onHold: chosen == null && ws.canWrite ? () => app.supportChoose(session, {c.id}) : null,
+                    );
                   },
                 ),
         ),
@@ -376,8 +561,13 @@ class _Menu<T> extends StatelessWidget {
 }
 
 class _ConvTile extends StatelessWidget {
-  const _ConvTile({required this.conv, required this.selected, required this.onTap, this.channel});
+  const _ConvTile({required this.conv, required this.selected, required this.onTap, this.channel, this.chosen, this.typing, this.onHold});
   final SupportConv conv;
+
+  /// While choosing several: whether this one is.
+  final bool? chosen;
+  final SupportTyping? typing;
+  final VoidCallback? onHold;
   final String? channel;
   final bool selected;
   final VoidCallback onTap;
@@ -395,10 +585,14 @@ class _ConvTile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
+          onLongPress: onHold,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _Initial(name: c.who, size: 40, channel: channel),
+              if (chosen case final on?)
+                SizedBox(width: 42, height: 42, child: Checkbox(value: on, onChanged: (_) => onTap()))
+              else
+                _Initial(name: c.who, size: 40, channel: channel),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -411,8 +605,10 @@ class _ConvTile extends StatelessWidget {
                   Row(children: [
                     if (c.lastKind == 'out') Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.reply, size: 14, color: MagnupColors.muted)),
                     Expanded(
-                      child: Text(c.lastText.replaceAll('\n', ' '),
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.3, color: unread ? MagnupColors.text : MagnupColors.muted)),
+                      child: typing != null && typing!.user == null
+                          ? Text(l10n.supportTypingShort, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.3, fontStyle: FontStyle.italic, color: MagnupColors.accent))
+                          : Text((c.hit.isNotEmpty ? c.hit : c.lastText).replaceAll('\n', ' '),
+                              maxLines: c.hit.isNotEmpty ? 2 : 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.3, color: unread ? MagnupColors.text : MagnupColors.muted)),
                     ),
                     if (unread)
                       Padding(
@@ -620,6 +816,42 @@ class _ThreadState extends State<_Thread> {
   bool _note = false;
   bool _sending = false;
 
+  /// Photos and files that go with what is being written.
+  final List<_Upload> _files = [];
+
+  Future<void> _attach() async {
+    final picked = await openFiles();
+    if (!mounted) return;
+    for (final f in picked.take(10 - _files.length)) {
+      var path = f.path;
+      // In the browser a picked file has no path: its bytes are kept until they are up.
+      if (plat.isWeb) {
+        path = 'upload/${DateTime.now().microsecondsSinceEpoch}/${f.name}';
+        await plat.writeBytes(path, await f.readAsBytes());
+      }
+      if (!mounted) return;
+      final u = _Upload(f.name);
+      setState(() => _files.add(u));
+      unawaited(AppScope.read(context).supportUpload(widget.session, path).then((r) {
+        if (!mounted) return;
+        setState(() {
+          u.id = r.$1;
+          if (r.$1 == null) _files.remove(u);
+        });
+        if (r.$2 != null) _toast(context, r.$2);
+      }));
+    }
+  }
+
+  bool get _ready => (_text.text.trim().isNotEmpty || _files.isNotEmpty) && _files.every((f) => f.id != null) && !_sending;
+
+  void _key() {
+    final k = _KeysState.compose.value;
+    if (k == null || !mounted || !(widget.session.support.ws?.canWrite ?? false)) return;
+    setState(() => _note = k == 'note');
+    _focus.requestFocus();
+  }
+
   /// The assistant is at work.
   bool _asking = false;
 
@@ -671,29 +903,44 @@ class _ThreadState extends State<_Thread> {
     super.initState();
     _text.addListener(() {
       final d = widget.session.support.drafts;
+      final before = d[widget.conv.id] ?? '';
       _text.text.isEmpty ? d.remove(widget.conv.id) : d[widget.conv.id] = _text.text;
+      if (_text.text.isNotEmpty && _text.text != before && _focus.hasFocus && !_text.text.startsWith('/')) AppScope.read(context).supportTyping(widget.session, widget.conv.id, note: _note);
       setState(() {});
     });
     _focus.addListener(() => setState(() {}));
+    _KeysState.compose.addListener(_key);
   }
 
   @override
   void dispose() {
+    _KeysState.compose.removeListener(_key);
     _text.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   Future<void> _send() async {
-    final t = _text.text.trim();
-    if (t.isEmpty || _sending) return;
+    if (!_ready) return;
+    final app = AppScope.read(context);
+    final t = _text.text.trim(), files = [for (final f in _files) f.id!];
+    final seen = widget.session.support.messages[widget.conv.id]?.lastOrNull?.id;
     setState(() => _sending = true);
-    final err = await AppScope.read(context).supportSend(widget.session, widget.conv.id, t, note: _note);
+    var (err, taken) = await app.supportSend(widget.session, widget.conv.id, t, note: _note, files: files, seen: _note ? null : seen);
     if (!mounted) return;
+    // Somebody answered while this was being written: the customer need not hear it twice.
+    if (taken) {
+      setState(() => _sending = false);
+      if (!await _confirm(context, l10n.supportAnsweredTitle, '$err. ${l10n.supportAnsweredText}', action: l10n.supportSendAnyway) || !mounted) return;
+      setState(() => _sending = true);
+      (err, _) = await app.supportSend(widget.session, widget.conv.id, t, note: _note, files: files);
+      if (!mounted) return;
+    }
     setState(() => _sending = false);
     if (err != null) {
       _toast(context, err);
     } else {
+      _files.clear();
       _text.clear();
       _focus.requestFocus();
     }
@@ -716,6 +963,7 @@ class _ThreadState extends State<_Thread> {
     final ws = s.support.ws!;
     final msgs = s.support.messages[c.id];
     final suggestions = _note ? const <SupportCanned>[] : s.support.cannedFor(_text.text);
+    final named = _note ? _naming() : const <SupportMember>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _ThreadHeader(session: s, conv: c, onBack: widget.onBack, details: widget.details),
       Divider(height: 1, color: MagnupColors.border),
@@ -737,13 +985,32 @@ class _ThreadState extends State<_Thread> {
                   final older = msgs.length - 2 - i >= 0 ? msgs[msgs.length - 2 - i] : null;
                   // The same person going on within a few minutes: no name again, a smaller gap.
                   final goesOn = older != null && older.kind == m.kind && older.author == m.author && older.auto == m.auto && older.bot == m.bot && m.created - older.created < 5 * 60000 && _sameDay(older.created, m.created);
-                  final bubble = _Bubble(msg: m, goesOn: goesOn, translation: _translated[m.id], onTranslate: ws.ai && ws.canWrite && m.kind == 'in' ? () => _translate(m) : null);
+                  final bubble = _Bubble(msg: m, server: s.info.magnup?.server ?? '', goesOn: goesOn, translation: _translated[m.id], onTranslate: ws.ai && ws.canWrite && m.kind == 'in' && m.text.isNotEmpty ? () => _translate(m) : null);
                   // A new day: its date above its first message.
                   if (older != null && _sameDay(older.created, m.created)) return bubble;
                   return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_DayLine(ms: m.created), bubble]);
                 },
               ),
       ),
+      if (s.support.typing[c.id] case final t?)
+        Padding(
+          padding: EdgeInsets.fromLTRB(widget.onBack == null ? 26 : 16, 0, 16, 6),
+          child: Text(
+            t.user == null ? l10n.supportTyping(c.who) : (t.note ? l10n.supportTypingNote('@${t.user}') : l10n.supportTypingReply('@${t.user}')),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: t.user == null || t.note ? MagnupColors.muted : MagnupColors.warning),
+          ),
+        ),
+      // "@" in a note: colleagues to call.
+      if (named.isNotEmpty)
+        Container(
+          constraints: const BoxConstraints(maxHeight: 200),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: MagnupColors.border))),
+          child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+            for (final m in named) ListTile(dense: true, leading: _Initial(name: m.shown, size: 28), title: Text(m.shown, style: const TextStyle(fontWeight: FontWeight.w600)), subtitle: Text('@${m.user}'), onTap: () => _call(m.user)),
+          ]),
+        ),
       if (suggestions.isNotEmpty)
         Container(
           constraints: const BoxConstraints(maxHeight: 200),
@@ -754,11 +1021,7 @@ class _ThreadState extends State<_Thread> {
                 dense: true,
                 title: Text('/${q.short}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(q.text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                onTap: () {
-                  _text.text = q.text;
-                  _text.selection = TextSelection.collapsed(offset: q.text.length);
-                  _focus.requestFocus();
-                },
+                onTap: () => _useCanned(q),
               ),
           ]),
         ),
@@ -782,6 +1045,50 @@ class _ThreadState extends State<_Thread> {
         ),
       if (ws.canWrite) _composer(context),
     ]);
+  }
+
+  /// Colleagues whose name starts with the "@…" at the cursor.
+  List<SupportMember> _naming() {
+    final m = RegExp(r'(^|\s)@([\w.\-]*)$').firstMatch(_text.text.substring(0, _text.selection.isValid ? _text.selection.start : _text.text.length));
+    if (m == null) return const [];
+    final q = m.group(2)!.toLowerCase();
+    return [for (final x in widget.session.support.members) if (x.user != widget.session.nick && (x.user.toLowerCase().startsWith(q) || x.displayName.toLowerCase().startsWith(q))) x].take(6).toList();
+  }
+
+  void _call(String user) {
+    final at = _text.selection.isValid ? _text.selection.start : _text.text.length;
+    final before = _text.text.substring(0, at).replaceFirst(RegExp(r'@[\w.\-]*$'), '@$user ');
+    _text.value = TextEditingValue(text: before + _text.text.substring(at), selection: TextSelection.collapsed(offset: before.length));
+    _focus.requestFocus();
+  }
+
+  /// A canned reply, its `{{…}}` filled in: the agent sees what will go out.
+  Future<void> _useCanned(SupportCanned q) async {
+    final app = AppScope.read(context);
+    final sp = widget.session.support;
+    if (q.text.contains('{{') && sp.contacts[widget.conv.contactId] == null) await app.supportContact(widget.session, widget.conv.contactId);
+    if (!mounted) return;
+    final t = sp.fill(q.text, widget.conv, sp.members.where((m) => m.user == widget.session.nick).firstOrNull?.shown ?? widget.session.nick ?? '');
+    _text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    _focus.requestFocus();
+  }
+
+  Future<void> _emoji(BuildContext at) async {
+    final box = at.findRenderObject() as RenderBox;
+    final e = await showEmojiPicker(context, box.localToGlobal(Offset.zero), full: true);
+    if (e == null || !mounted) return;
+    final s = _text.selection.isValid ? _text.selection : TextSelection.collapsed(offset: _text.text.length);
+    _text.value = TextEditingValue(text: _text.text.replaceRange(s.start, s.end, e), selection: TextSelection.collapsed(offset: s.start + e.length));
+    _focus.requestFocus();
+  }
+
+  Future<void> _macro() async {
+    final sp = widget.session.support;
+    final m = await _choose<SupportMacro>(context, l10n.supportMacros, null, [for (final x in sp.macros) (x, x.name, _IconTile(Icons.playlist_play, color: MagnupColors.accent))]);
+    if (m == null || !mounted) return;
+    final err = await AppScope.read(context).supportAct(widget.session, 'support.macro.run', {'macro': m.id, 'conversation': widget.conv.id});
+    // What it did is in the conversation.
+    if (mounted) _toast(context, err);
   }
 
   /// The reply box: a card with reply / private note on top, the text, then what can be done.
@@ -817,6 +1124,15 @@ class _ThreadState extends State<_Thread> {
               _focus.requestFocus();
             },
           );
+    final clip = IconButton(
+      tooltip: l10n.supportAttach,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(Icons.attach_file, size: 20, color: MagnupColors.muted),
+      onPressed: _files.length >= 10 ? null : _attach,
+    );
+    final macros = widget.session.support.macros.isEmpty
+        ? null
+        : IconButton(tooltip: l10n.supportMacros, visualDensity: VisualDensity.compact, icon: Icon(Icons.playlist_play, size: 22, color: MagnupColors.muted), onPressed: _macro);
     final assist = widget.session.support.ws!.ai ? _AssistButton(busy: _asking, hasText: !empty, note: _note, onAsk: _assist) : null;
     final field = CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.enter, control: true): _send},
@@ -847,7 +1163,7 @@ class _ThreadState extends State<_Thread> {
         disabledForegroundColor: MagnupColors.muted,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
-      onPressed: empty || _sending ? null : _send,
+      onPressed: _ready ? _send : null,
       icon: _sending ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send, size: 19),
     );
     return Padding(
@@ -865,17 +1181,42 @@ class _ThreadState extends State<_Thread> {
             child: Row(children: [
               // Scales down rather than overflowing on a narrow phone with large text.
               Expanded(child: Align(alignment: AlignmentDirectional.centerStart, child: FittedBox(fit: BoxFit.scaleDown, child: mode))),
+              if (!wide) clip,
+              if (!wide && macros != null) macros,
               if (!wide && assist != null) assist,
               if (!wide && canned != null) canned,
             ]),
           ),
+          if (_files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final f in _files)
+                  InputChip(
+                    avatar: f.id == null ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.attach_file, size: 16),
+                    label: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 180), child: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    deleteButtonTooltipMessage: l10n.commonRemove,
+                    onDeleted: () => setState(() => _files.remove(f)),
+                  ),
+              ]),
+            ),
           if (wide) ...[
             field,
             Padding(
               padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
               child: Row(children: [
+                clip,
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: l10n.supportEmoji,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.emoji_emotions_outlined, size: 20, color: MagnupColors.muted),
+                    onPressed: () => _emoji(context),
+                  ),
+                ),
                 if (assist != null) assist,
                 if (canned != null) canned,
+                if (macros != null) macros,
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -892,6 +1233,13 @@ class _ThreadState extends State<_Thread> {
       ),
     );
   }
+}
+
+/// A file on its way to the server ([id]: it is there).
+class _Upload {
+  _Upload(this.name);
+  final String name;
+  String? id;
 }
 
 class _ThreadHeader extends StatelessWidget {
@@ -1158,13 +1506,16 @@ class _LabelsDialogState extends State<_LabelsDialog> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.msg, this.goesOn = false, this.translation, this.onTranslate});
+  const _Bubble({required this.msg, required this.server, this.goesOn = false, this.translation, this.onTranslate});
 
   /// The customer's message in the reader's language, and what fetches or hides it.
   final String? translation;
   final VoidCallback? onTranslate;
   final SupportMsg msg;
   final bool goesOn;
+
+  /// Where the message's files are.
+  final String server;
 
   @override
   Widget build(BuildContext context) {
@@ -1217,7 +1568,8 @@ class _Bubble extends StatelessWidget {
                   ),
                 ]),
               ),
-            SelectableText(m.text, style: const TextStyle(fontSize: 14.5, height: 1.4)),
+            if (m.text.isNotEmpty) SelectableText(m.text, style: const TextStyle(fontSize: 14.5, height: 1.4)),
+            if (m.files.isNotEmpty) AttachmentList(attachments: [for (final f in m.files) Attachment(id: f.id, url: f.address(server), name: f.name, size: f.size, mime: f.mime, width: f.width, height: f.height)]),
             if (translation != null)
               Container(
                 margin: const EdgeInsets.only(top: 8),
@@ -1248,6 +1600,7 @@ class _Bubble extends StatelessWidget {
                         ? l10n.supportDeliveryFailed
                         : '${l10n.supportDeliveryFailed}: ${m.error == 'window_closed' ? l10n.supportWindowClosed : m.error}',
                     'queued' || 'sending' => l10n.supportDeliveryQueued,
+                    'read' => l10n.supportDeliveryRead,
                     _ => l10n.supportDeliverySent,
                   },
                   child: Icon(
@@ -1300,107 +1653,6 @@ String _systemText(SupportMsg m) {
     'csat' => l10n.supportSysCsat(_int(j['rating'])),
     _ => '',
   };
-}
-
-// ------------------------------------------------------------------ the customer
-
-class _ContactPane extends StatelessWidget {
-  const _ContactPane({required this.session, required this.conv});
-  final AccountSession session;
-  final SupportConv conv;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = conv;
-    final sp = session.support;
-    final can = sp.ws?.canWrite ?? false;
-    final inbox = sp.inbox(c.inbox);
-    Widget head(String t) => Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 4), child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: MagnupColors.muted)));
-    // A way to reach them, copied with a tap.
-    Widget reach(IconData icon, String value) => value.isEmpty
-        ? const SizedBox.shrink()
-        : InkWell(
-            onTap: () async {
-              await Clipboard.setData(ClipboardData(text: value));
-              if (context.mounted) _say(context, l10n.supportCopied(value));
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-              child: Row(children: [
-                Icon(icon, size: 18, color: MagnupColors.muted),
-                const SizedBox(width: 12),
-                Expanded(child: Text(value, maxLines: 2, overflow: TextOverflow.ellipsis)),
-                Icon(Icons.copy_outlined, size: 15, color: MagnupColors.muted),
-              ]),
-            ),
-          );
-    Widget fact(String label, Widget value, [VoidCallback? onTap]) => InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 92 * MediaQuery.textScalerOf(context).scale(1), child: Text(label, style: TextStyle(fontSize: 13, color: MagnupColors.muted))),
-              const SizedBox(width: 8),
-              Expanded(child: DefaultTextStyle.merge(style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600), child: value)),
-              if (onTap != null) Icon(Icons.edit_outlined, size: 15, color: MagnupColors.muted),
-            ]),
-          ),
-        );
-    Widget dot(IconData icon, Color color, String text) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.only(top: 2), child: Icon(icon, size: 15, color: color)),
-          const SizedBox(width: 6),
-          Expanded(child: Text(text)),
-        ]);
-    final started = DateTime.fromMillisecondsSinceEpoch(c.created);
-    return SingleChildScrollView(padding: const EdgeInsets.only(top: 22, bottom: 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Center(child: _Initial(name: c.who, size: 64)),
-      const SizedBox(height: 12),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Text(c.who, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
-      const SizedBox(height: 14),
-      reach(Icons.mail_outline, c.contactEmail),
-      reach(Icons.phone_outlined, c.contactPhone),
-      Padding(padding: const EdgeInsets.only(top: 12), child: Divider(color: MagnupColors.border)),
-      head(l10n.supportConversation),
-      if (inbox != null) fact(l10n.supportReportInbox, dot(channelIcon(inbox.kind), _channelHue(inbox.kind), inbox.name)),
-      fact(l10n.supportStatusLabel, dot(_statusIcon(c.status), _statusColor(c.status), supportStatusName(c.status))),
-      fact(l10n.supportAssignee, Text(c.assignee == null ? l10n.supportNobody : '@${c.assignee}'), can ? () => _pickAssignee(context, session, c) : null),
-      if (sp.team(c.team) case final t?) fact(l10n.supportTeam, Text(t.name)),
-      fact(l10n.supportPriority, dot(c.priority == 'none' ? Icons.outlined_flag : Icons.flag, _priorityColor(c.priority), l10n.supportPriorityName(c.priority)), can ? () => _pickPriority(context, session, c) : null),
-      if (c.created > 0) fact(l10n.supportStarted, Text('${MaterialLocalizations.of(context).formatShortDate(started)} ${_clock(c.created)}')),
-      if (c.csat case final r?) fact(l10n.supportCsat, dot(Icons.sentiment_satisfied_alt_outlined, _csatColor(r), l10n.supportCsatValue(r))),
-      Padding(padding: const EdgeInsets.only(top: 12), child: Divider(color: MagnupColors.border)),
-      head(l10n.supportLabels),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 4),
-        child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          for (final l in c.labels) _Tag(l),
-          if (can)
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _editLabels(context, session, c),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(c.labels.isEmpty ? Icons.add : Icons.edit_outlined, size: 14, color: MagnupColors.accent),
-                  const SizedBox(width: 4),
-                  Text(c.labels.isEmpty ? l10n.supportAddLabel : l10n.commonEdit, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: MagnupColors.accent)),
-                ]),
-              ),
-            )
-          else if (c.labels.isEmpty)
-            Text(l10n.supportNoLabels, style: TextStyle(fontSize: 13, color: MagnupColors.muted)),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(18, 22, 18, 0),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.lock_open, size: 15, color: MagnupColors.muted),
-          const SizedBox(width: 8),
-          Expanded(child: Text(l10n.supportNotEncrypted, style: TextStyle(fontSize: 12, height: 1.4, color: MagnupColors.muted))),
-        ]),
-      ),
-    ]));
-  }
 }
 
 class _TemplateDialog extends StatefulWidget {
@@ -1485,10 +1737,9 @@ void _toast(BuildContext context, String? err) {
 }
 
 Future<String?> _askText(BuildContext context, String title, String label, {String text = ''}) {
-  final c = TextEditingController(text: text);
   return showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (_) => WithText(text: text, builder: (ctx, c) => AlertDialog(
       title: Text(title),
       scrollable: true,
       content: TextField(controller: c, autofocus: true, maxLength: 80, decoration: InputDecoration(labelText: label), onSubmitted: (v) => Navigator.pop(ctx, v)),
@@ -1496,6 +1747,6 @@ Future<String?> _askText(BuildContext context, String title, String label, {Stri
         TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
         FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: Text(l10n.commonSave)),
       ],
-    ),
-  ).whenComplete(c.dispose);
+    )),
+  );
 }

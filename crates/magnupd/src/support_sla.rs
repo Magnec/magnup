@@ -256,6 +256,11 @@ pub fn recompute_workspace(c: &Connection, ws: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// In the workspace's opening hours now (always, where it has none).
+pub fn open_now(c: &Connection, ws: i64) -> bool {
+    Hours::of(&settings_of(c, ws)).is_none_or(|h| h.open_at(now_ms()))
+}
+
 /// The out-of-hours reply to send now for this workspace, if any.
 pub fn auto_reply_now(c: &Connection, ws: i64, conv: i64, now: i64) -> Option<String> {
     let settings = settings_of(c, ws);

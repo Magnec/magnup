@@ -31,10 +31,10 @@ curl https://chat.example.com/api/support/v1/me -H "Authorization: Bearer mgk_�
 | --- | --- |
 | `GET /me` | The key's workspace, access and person |
 | `GET /inboxes` · `/members` · `/teams` | Channels, members, teams |
-| `GET /conversations?status=&assignee=&team=&inbox=&label=&before=` | Conversations, latest activity first, 50 a page. `status`: `open` (default), `pending`, `snoozed`, `resolved`, `all`. `assignee`: `none` or a username |
+| `GET /conversations?status=&assignee=&team=&inbox=&label=&priority=&q=&before=` | Conversations, latest activity first, 50 a page. `status`: `open` (default), `pending`, `snoozed`, `resolved`, `all`. `assignee`: `none` or a username. `q`: words in messages, the customer's name, e-mail, phone or `#number` |
 | `GET /conversations/{id}` | One conversation |
 | `GET /conversations/{id}/messages?before=` | Messages, oldest first, 50 a page |
-| `POST /conversations/{id}/messages` | A reply: `{"text": "…"}`. A private note: `{"kind": "note", "text": "…"}`. A WhatsApp template: `{"kind": "template", "template": {"name", "language", "params": []}}` |
+| `POST /conversations/{id}/messages` | A reply: `{"text": "…", "files"?: ["file id"]}`. A private note: `{"kind": "note", "text": "…"}`. A WhatsApp template: `{"kind": "template", "template": {"name", "language", "params": []}}` |
 | `POST /conversations/{id}/assign` | `{"user": "name" \| null, "team": id \| null}` |
 | `POST /conversations/{id}/status` | `{"status": "open" \| "pending" \| "snoozed" \| "resolved", "snooze_until"?: ms}` |
 | `POST /conversations/{id}/priority` | `{"priority": "none" \| "low" \| "medium" \| "high" \| "urgent"}` |
@@ -42,12 +42,14 @@ curl https://chat.example.com/api/support/v1/me -H "Authorization: Bearer mgk_�
 | `GET /contacts?q=&before=` · `POST /contacts` | Find customers, add one: `{"name", "email", "phone", "lang", "attrs"}` |
 | `GET /contacts/{id}` · `PATCH /contacts/{id}` | One customer; change them |
 | `POST /inboxes/{id}/messages` | A customer's message from your own channel (§1.4) |
+| `POST /files` | Uploads a file: the body is the file itself, `X-Filename` its name (percent-encoded), 25 MB at most → `{"file": {"id", …}}`. Its id goes into a message's `files` |
 | `POST /messages/{id}/delivery` | How a reply fared on your own channel (§1.4) |
 
 Times are milliseconds since 1970. Next page: when `more` is true, lists take the last item's
 `updated,id` as `before=1767000000000,42`; messages take the answer's `before` as `before=123`.
 
-Private notes are **not** read out. Messages written through the API show "API: key name" in the app.
+The `url` of a message's `files` is a signed address that works for two days: download the file within
+them, do not keep the address. Private notes are **not** read out. Messages written through the API show "API: key name" in the app.
 
 ### 1.3 Errors, limits, retries
 
@@ -63,7 +65,7 @@ To bring your own app's chat into Support, open a channel with **Channels → Ad
 line shows the channel id.
 
 1. A customer writes: `POST /inboxes/{channel}/messages`
-   `{"sender": "customer-7", "name": "Ayşe", "text": "Hello", "external_id": "message-123"}`.
+   `{"sender": "customer-7", "name": "Ayşe", "text": "Hello", "external_id": "message-123", "files": ["file id"]}`.
    `sender` is the customer's lasting id on your side. A repeated `external_id` is ignored.
 2. An agent answers: a `message.created` webhook with `message.kind` = `out`; who it is for is in
    `conversation.contact.external_id`.
@@ -108,3 +110,53 @@ five minutes. Python and Node examples: [DESTEK-API.md §2.2](DESTEK-API.md).
   and go when the customer is deleted.
 
 Limits: 10 webhooks and 20 keys per workspace.
+
+## 3. Saying who your site's customer is (signed identity)
+
+When your server signs who the signed-in customer is, the widget knows them: they need not type their
+name again, they see their conversations on every device, and agents see **Verified** next to them.
+Unsigned or wrongly signed identities are not believed, so nobody can pose as someone else.
+
+1. **Channels → the site widget → ⋮ → Signed customer identity → Create the secret.** It is shown once.
+   Keep it on your server only, never in the page.
+2. In your page, **before** the widget's code, set `window.magnupIdentity`:
+
+| Field | |
+| --- | --- |
+| `id` | The customer's lasting id on your side (required, ≤ 200) |
+| `email`, `name` | Optional; the empty string `""` when absent |
+| `exp` | When it ends, in seconds (at most 30 days ahead; an hour is enough) |
+| `hash` | HMAC-SHA256 of `id\nemail\nname\nexp` under your secret, in hex |
+
+```php
+<?php
+$secret = getenv("MAGNUP_SECRET");
+$id = (string) $user->id; $email = $user->email; $name = $user->name;
+$exp = time() + 3600;
+$hash = hash_hmac("sha256", "$id\n$email\n$name\n$exp", $secret);
+?>
+<script>window.magnupIdentity = <?= json_encode(compact("id", "email", "name", "exp", "hash"), JSON_HEX_TAG) ?>;</script>
+```
+
+```js
+// Node.js
+const crypto = require('node:crypto');
+function identity(secret, { id, email = '', name = '' }) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const hash = crypto.createHmac('sha256', secret).update(`${id}\n${email}\n${name}\n${exp}`).digest('hex');
+  return { id, email, name, exp, hash }; // write it with JSON.stringify(...).replace(/</g, '\\u003c')
+}
+```
+
+```python
+import hashlib, hmac, time
+
+def identity(secret: str, id: str, email: str = "", name: str = "") -> dict:
+    exp = int(time.time()) + 3600
+    text = f"{id}\n{email}\n{name}\n{exp}"
+    return {"id": id, "email": email, "name": name, "exp": exp,
+            "hash": hmac.new(secret.encode(), text.encode(), hashlib.sha256).hexdigest()}
+```
+
+When it is refused the browser's console says `magnupIdentity was refused`: check the secret, `exp` and
+the order of the text. A new secret ends the old signatures at once.

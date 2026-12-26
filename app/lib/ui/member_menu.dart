@@ -9,6 +9,7 @@ import 'scope.dart';
 import 'theme.dart';
 import 'whois_dialog.dart';
 import '../l10n/l10n.dart';
+import 'widgets.dart' show WithText;
 
 Future<void> showMemberMenu(
   BuildContext context, {
@@ -147,7 +148,6 @@ Future<void> showMemberMenu(
 
 /// Asks for a kick reason (empty allowed). Returns null if cancelled.
 Future<String?> _askReason(BuildContext context, String action, String nick) {
-  final controller = TextEditingController();
   final title = switch (action) {
     'kick' => l10n.memberConfirmKick(nick),
     'ban' => l10n.memberConfirmBan(nick),
@@ -157,7 +157,7 @@ Future<String?> _askReason(BuildContext context, String action, String nick) {
   };
   return showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (_) => WithText(builder: (ctx, controller) => AlertDialog(
       title: Text(title),
       content: action == 'ban'
           ? Text(l10n.memberBanMaskHelp)
@@ -175,6 +175,6 @@ Future<String?> _askReason(BuildContext context, String action, String nick) {
           child: Text(l10n.commonApply),
         ),
       ],
-    ),
-  ).whenComplete(controller.dispose);
+    )),
+  );
 }

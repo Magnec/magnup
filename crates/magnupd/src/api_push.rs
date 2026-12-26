@@ -408,7 +408,7 @@ fn support_item(c: &Connection, msg: i64, user: i64) -> Option<Value> {
                     CASE WHEN k.name <> '' THEN k.name WHEN k.email <> '' THEN k.email ELSE k.phone END, w.name
              FROM sp_messages m JOIN sp_conversations v ON v.id = m.conversation_id
              JOIN sp_contacts k ON k.id = v.contact_id JOIN sp_workspaces w ON w.id = m.workspace_id
-             WHERE m.id = ?1 AND m.kind = 'in'
+             WHERE m.id = ?1 AND (m.kind = 'in' OR EXISTS (SELECT 1 FROM sp_mentions n WHERE n.message_id = m.id AND n.user_id = ?2))
                AND EXISTS (SELECT 1 FROM sp_members s WHERE s.workspace_id = m.workspace_id AND s.user_id = ?2)",
             rusqlite::params![msg, user],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
@@ -416,6 +416,10 @@ fn support_item(c: &Connection, msg: i64, user: i64) -> Option<Value> {
         .optional()
         .ok()
         .flatten()?;
+    if !crate::api::support::may_see(c, ws, conv, user) {
+        return None;
+    }
+    let body = if body.is_empty() { crate::support_files::title(c, msg).ok().flatten().unwrap_or_default() } else { body };
     let text: String = plain(&body).chars().take(300).collect();
     Some(json!({
         "type": "support", "id": msg, "dm": true, "target": "~support", "ws": ws, "conversation": conv,

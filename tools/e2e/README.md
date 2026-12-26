@@ -92,3 +92,13 @@ yön için ayrı ayar alır ve çalışırken değiştirilebilir (`{"both": {"lo
 
 "Gizleme" (concealment): dinleyicinin titreşim tamponunun eksik paket yerine uydurduğu ses
 (`concealedSamples - silentConcealedSamples`) / alınan toplam örnek. Robotik/kesik sesin ölçüsüdür.
+
+## Destek merkezi (gerçek tarayıcıda)
+
+```bash
+python3 tools/e2e/widget_chat.py --shots /tmp/balon        # site balonu: dosya, yazıyor, görüldü, form, yardım, imzalı kimlik
+python3 tools/e2e/widget_call.py                           # balondan görüşme
+python3 tools/e2e/webui_support.py --shots /tmp/destek     # gerçek web uygulaması: arama, dosya, yanıt, kısayollar
+```
+
+Üçü de kendi `magnupd`'sini başlatır (`target/debug/magnupd`); `webui_support.py` için `app/build/web` gerekir.

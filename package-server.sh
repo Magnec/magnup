@@ -26,7 +26,13 @@ if [[ -z "$FL" && -d /tmp/flutter-sdk/bin && -O /tmp/flutter-sdk && -O /tmp/flut
    && [[ -z "$(find /tmp/flutter-sdk /tmp/flutter-sdk/bin -maxdepth 0 -perm /022)" ]]; then
   FL=/tmp/flutter-sdk/bin
 fi
+# From nothing: Flutter's cache remembers another folder of the same checkout and then leaves
+# the program itself out without a word.
+rm -rf app/build/web app/.dart_tool/flutter_build
 ( cd app && PATH="${FL:+$FL:}$PATH" flutter build web --release --no-wasm-dry-run --dart-define=MAGNUP_VERSION="$VER" >/dev/null )
+for f in index.html main.dart.js flutter_bootstrap.js magnup_sw.js; do
+  [[ -s "app/build/web/$f" ]] || { echo "ERROR: the web app was not built ($f is missing)"; exit 1; }
+done
 cp -r app/build/web "target/$OUT/web"
 tar -C app/build -czf "target/magnupd-web-$VER.tar.gz" web
 cp packaging/server/install.sh "target/$OUT/install.sh"

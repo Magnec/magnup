@@ -5,9 +5,12 @@
 //! * `GET /support/widget.js`: the widget (plain JavaScript in a Shadow DOM).
 //! * `GET /support/widget/ws?key=…`: the visitor's WebSocket. The browser's `Origin` must be
 //!   one of the inbox's allowed origins. Frames are JSON:
-//!   - visitor → `{"t": "hello", "visitor"?: token, "name"?, "email"?}` (first, within 10 s)
+//!   - visitor → `{"t": "hello", "visitor"?: token, "name"?, "email"?, "identity"?}` (first, within 10 s)
 //!   - server → `{"t": "welcome", "visitor"?: token, "config": {…}, "messages": [VisitorMsg]}`
-//!   - visitor → `{"t": "msg", "id": <their id>, "text"}` → `{"t": "ack", "id", "message"}`
+//!     (`identity`: the site's own signed-in user, signed by its server, see [`Identity`])
+//!   - visitor → `{"t": "msg", "id": <their id>, "text", "files"?: [id]}` → `{"t": "ack", "id", "message"}`
+//!     (files go first to `POST /support/widget/files` with the welcome's `upload` ticket)
+//!   - visitor → `{"t": "typing"}`, `{"t": "read", "id"}` · server → the same, about the agent
 //!   - server → `{"t": "msg", "message": VisitorMsg}` (an agent's reply, or their own from
 //!     another tab) · `{"t": "error", "code", "text"}`
 //!
@@ -15,6 +18,10 @@
 //!     `call.accept|decline|end {id}`, `rtc.join|offer|answer|media {id, …}`, `call.back {id}`;
 //!     server → `call {id, state, name?, video?, reason?}`, `call.agent`, `rtc.join|answer|offer`
 //!     (`voice_guest.rs`)
+//!
+//!   - visitor → `{"t": "who", "name", "email"}` (the form before the first message, where the
+//!     inbox asks) · `{"t": "articles", "q"}` → `{"t": "articles", "q", "items": [{id, title, text}]}`
+//!     (published articles, where the inbox shows them)
 //!
 //!   VisitorMsg: `{id, from: "me" | "agent", name, text, ts}`. Notes, system lines, labels,
 //!   assignment and agents' usernames never reach a visitor.
@@ -55,6 +62,8 @@ const REFILL_PER_SEC: f64 = 1.0 / 3.0;
 pub struct Hub {
     conns: Mutex<HashMap<i64, Vec<Tab>>>,
     total: AtomicUsize,
+    /// Upload tickets of open connections: ticket → (inbox, whose file it will be).
+    tickets: Mutex<HashMap<String, (i64, String)>>,
     /// Visitors waiting to be called: contact → (the tab that asked, when).
     asks: Mutex<HashMap<i64, (u64, Instant)>>,
 }
@@ -66,6 +75,9 @@ struct Tab {
     tx: mpsc::UnboundedSender<String>,
     /// Its browser can take part in a call.
     calls: bool,
+    /// Who it is on the inbox: a contact joined from two records may have two browsers, and
+    /// each gets only its own conversations' messages.
+    sender: String,
 }
 
 static NEXT_TAB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -74,8 +86,8 @@ static NEXT_TAB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 pub const ASK_WAIT: Duration = Duration::from_secs(60);
 
 impl Hub {
-    fn add(&self, contact: i64, conn: u64, tx: mpsc::UnboundedSender<String>, calls: bool) {
-        self.conns.lock().unwrap().entry(contact).or_default().push(Tab { conn, tx, calls });
+    fn add(&self, contact: i64, conn: u64, tx: mpsc::UnboundedSender<String>, calls: bool, sender: &str) {
+        self.conns.lock().unwrap().entry(contact).or_default().push(Tab { conn, tx, calls, sender: sender.to_string() });
     }
 
     /// To the tabs that can take part in a call.
@@ -120,10 +132,14 @@ impl Hub {
         mine
     }
 
-    fn send(&self, contact: i64, frame: &str) {
+    pub fn send(&self, contact: i64, frame: &str) {
+        self.send_as(contact, None, frame);
+    }
+
+    fn send_as(&self, contact: i64, sender: Option<&str>, frame: &str) {
         let mut g = self.conns.lock().unwrap();
         if let Some(list) = g.get_mut(&contact) {
-            list.retain(|t| t.tx.send(frame.to_string()).is_ok());
+            list.retain(|t| if sender.is_none_or(|s| s == t.sender) { t.tx.send(frame.to_string()).is_ok() } else { !t.tx.is_closed() });
             if list.is_empty() {
                 g.remove(&contact);
             }
@@ -238,8 +254,37 @@ pub async fn script() -> Response {
         .into_response()
 }
 
+/// The site's own signed-in user (`hello {identity: {id, email?, name?, exp, hash}}`): `hash` is
+/// HMAC-SHA256 in hex, under the inbox's signing secret, of `id\nemail\nname\nexp` (absent ones
+/// empty; `exp` in seconds, at most 30 days ahead). Made by the site's server, so a visitor
+/// cannot say they are somebody else.
+pub struct Identity {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+}
+
+pub fn identity(v: &Value, secret: &str, now_s: i64) -> Option<Identity> {
+    use hmac::{Hmac, Mac};
+    let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let id = v["id"].as_str().map(str::to_string).or_else(|| v["id"].as_i64().map(|n| n.to_string()))?;
+    let (email, name) = (t("email"), t("name"));
+    let exp = v["exp"].as_i64()?;
+    let plain = |s: &str, max: usize| s.chars().count() <= max && !s.chars().any(char::is_control);
+    if secret.is_empty() || id.is_empty() || !plain(&id, 200) || !plain(&email, 254) || !plain(&name, 80) || exp <= now_s || exp > now_s + 30 * 86_400 {
+        return None;
+    }
+    let hex = t("hash");
+    let hash: Option<Vec<u8>> = (hex.len() == 64 && hex.is_ascii()).then(|| (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect::<Option<Vec<u8>>>()).flatten();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).ok()?;
+    mac.update(format!("{id}\n{email}\n{name}\n{exp}").as_bytes());
+    mac.verify_slice(&hash?).ok()?;
+    Some(Identity { id, email, name })
+}
+
 struct Inbox {
     id: i64,
+    ws: i64,
     name: String,
     config: Value,
 }
@@ -250,14 +295,35 @@ fn inbox_by_key(app: &App, key: &str) -> Option<Inbox> {
     }
     let c = app.db.lock().unwrap();
     c.query_row(
-        "SELECT id, name, settings FROM sp_inboxes WHERE kind = 'widget' AND enabled = 1 AND json_extract(settings, '$.key') = ?1",
+        "SELECT id, name, settings, workspace_id FROM sp_inboxes WHERE kind = 'widget' AND enabled = 1 AND json_extract(settings, '$.key') = ?1",
         [key],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
     )
     .optional()
     .ok()
     .flatten()
-    .map(|(id, name, cfg)| Inbox { id, name, config: serde_json::from_str(&cfg).unwrap_or_default() })
+    .map(|(id, name, cfg, ws)| Inbox { id, ws, name, config: serde_json::from_str(&cfg).unwrap_or_default() })
+}
+
+/// The site a request comes from, when it is one the inbox of `?key=` allows.
+fn from_site(inbox: &Inbox, headers: &HeaderMap) -> Option<String> {
+    let from = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).and_then(origin)?;
+    inbox.config["origins"].as_array().is_some_and(|l| l.iter().any(|o| o.as_str() == Some(from.as_str()))).then_some(from)
+}
+
+/// For uploads: (workspace, inbox, origin).
+pub fn site(app: &App, q: &HashMap<String, String>, headers: &HeaderMap) -> Option<(i64, i64, String)> {
+    if !app.cfg.support.enabled {
+        return None;
+    }
+    let inbox = inbox_by_key(app, q.get("key")?)?;
+    let from = from_site(&inbox, headers)?;
+    Some((inbox.ws, inbox.id, from))
+}
+
+/// Whose upload an open connection's ticket stands for.
+pub fn visitor_owner(app: &App, inbox: i64, ticket: &str) -> Option<String> {
+    app.widget.tickets.lock().unwrap().get(ticket).filter(|(i, _)| *i == inbox).map(|(_, s)| s.clone())
 }
 
 pub async fn handler(
@@ -272,9 +338,7 @@ pub async fn handler(
     }
     let Some(inbox) = q.get("key").and_then(|k| inbox_by_key(&app, k)) else { return StatusCode::NOT_FOUND.into_response() };
     // Only from the business's own site(s).
-    let from = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).and_then(origin);
-    let allowed = inbox.config["origins"].as_array().is_some_and(|l| l.iter().any(|o| o.as_str().is_some() && o.as_str() == from.as_deref()));
-    if !allowed {
+    if from_site(&inbox, &headers).is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
     let ip = util::client_ip(&headers, &ext);
@@ -290,11 +354,14 @@ pub async fn handler(
 }
 
 /// What a visitor sees of a message.
-fn visitor_view(row: (i64, String, Option<String>, String, i64), inbox_name: &str, me_kind: &str, survey: Value) -> Value {
+fn visitor_view(c: &rusqlite::Connection, row: (i64, String, Option<String>, String, i64), inbox_name: &str, survey: Value) -> Value {
     let (id, kind, author, text, ts) = row;
-    let from = if kind == me_kind { "me" } else { "agent" };
+    let from = if kind == "in" { "me" } else { "agent" };
     let name = if from == "me" { String::new() } else { author.filter(|a| !a.is_empty()).unwrap_or_else(|| inbox_name.to_string()) };
     let mut v = json!({"id": id, "from": from, "name": name, "text": text, "ts": ts});
+    if let Some(f) = crate::support_files::of(c, id).ok().filter(|f| !f.is_empty()) {
+        v["files"] = json!(f);
+    }
     // A satisfaction survey: the widget shows 1–5 under it ({rating: null} until answered).
     if !survey.is_null() {
         v["survey"] = survey;
@@ -303,18 +370,18 @@ fn visitor_view(row: (i64, String, Option<String>, String, i64), inbox_name: &st
 }
 
 /// The visitor's latest conversation in this inbox: messages to and from them only.
-fn history(app: &App, inbox: &Inbox, contact: i64) -> Vec<Value> {
+fn history(app: &App, inbox: &Inbox, contact: i64, sender: &str) -> Vec<Value> {
     let c = app.db.lock().unwrap();
     let Ok(mut st) = c.prepare_cached(
         "SELECT m.id, m.kind, (SELECT CASE WHEN display_name <> '' THEN display_name ELSE NULL END FROM users WHERE id = m.author_id), m.body, m.created
-         FROM sp_messages m WHERE m.conversation_id = (SELECT id FROM sp_conversations WHERE contact_id = ?1 AND inbox_id = ?2 ORDER BY id DESC LIMIT 1)
+         FROM sp_messages m WHERE m.conversation_id = (SELECT id FROM sp_conversations WHERE contact_id = ?1 AND inbox_id = ?2 AND COALESCE(sender, ?3) = ?3 ORDER BY id DESC LIMIT 1)
          AND m.kind IN ('in', 'out') ORDER BY m.id DESC LIMIT 50",
     ) else {
         return vec![];
     };
     let mut rows: Vec<Value> = st
-        .query_map(params![contact, inbox.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        .map(|it| it.filter_map(Result::ok).map(|row: (i64, String, Option<String>, String, i64)| { let s = crate::api::support::csat::widget_state(&c, row.0); visitor_view(row, &inbox.name, "in", s) }).collect())
+        .query_map(params![contact, inbox.id, sender], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .map(|it| it.filter_map(Result::ok).map(|row: (i64, String, Option<String>, String, i64)| { let s = crate::api::support::csat::widget_state(&c, row.0); visitor_view(&c, row, &inbox.name, s) }).collect())
         .unwrap_or_default();
     rows.reverse();
     rows
@@ -325,9 +392,75 @@ fn contact_for(app: &App, inbox: i64, sender: &str) -> Option<i64> {
     c.query_row("SELECT contact_id FROM sp_contact_ids WHERE inbox_id = ?1 AND external_id = ?2", params![inbox, sender], |r| r.get(0)).optional().ok().flatten()
 }
 
-fn public_config(app: &App, inbox: &Inbox) -> Value {
+/// The kinds of picture a logo may be: PNG, JPEG or WebP, as a `data:` address whose first
+/// bytes are what it says.
+pub fn logo_ok(s: &str) -> bool {
+    let Some((kind, data)) = s.strip_prefix("data:image/").and_then(|r| r.split_once(";base64,")) else { return false };
+    let Ok(b) = base64::engine::general_purpose::STANDARD.decode(data) else { return false };
+    match kind {
+        "png" => b.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "jpeg" => b.starts_with(&[0xff, 0xd8, 0xff]),
+        "webp" => b.len() > 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP",
+        _ => false,
+    }
+}
+
+/// How soon this inbox usually answers a first message (minutes, the median of the last 30
+/// days), once there are enough answers to say so and it is within a day. Counted at most
+/// every ten minutes.
+fn usual_reply(app: &App, inbox: i64) -> Option<i64> {
+    type Kept = HashMap<i64, (Instant, Option<i64>)>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    if let Some((at, v)) = KEPT.lock().unwrap().get_or_insert_with(HashMap::new).get(&inbox) {
+        if at.elapsed() < Duration::from_secs(600) {
+            return *v;
+        }
+    }
+    let mut all: Vec<i64> = {
+        let c = app.db.lock().unwrap();
+        c.prepare_cached("SELECT first_reply_at - created FROM sp_conversations WHERE inbox_id = ?1 AND created > ?2 AND first_reply_at IS NOT NULL ORDER BY id DESC LIMIT 1000")
+            .and_then(|mut st| st.query_map(params![inbox, now_ms() - 30 * 86_400_000], |r| r.get(0))?.collect::<rusqlite::Result<_>>())
+            .unwrap_or_default()
+    };
+    all.sort_unstable();
+    let v = (all.len() >= 5).then(|| (all[all.len() / 2] / 60_000).max(1)).filter(|m| *m < 1440);
+    let mut g = KEPT.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() > 10_000 {
+        m.clear();
+    }
+    m.insert(inbox, (Instant::now(), v));
+    v
+}
+
+/// What the form before the first message asks here: `off`, `optional` or `required`. Out of
+/// hours it is offered even where it is off: that is when somebody has to get back to them.
+fn form_of(inbox: &Inbox, open: bool) -> &str {
+    match inbox.config["form"].as_str().unwrap_or("off") {
+        "off" if !open => "optional",
+        f => f,
+    }
+}
+
+fn open_now(app: &App, inbox: &Inbox) -> bool {
+    crate::support_sla::open_now(&app.db.lock().unwrap(), inbox.ws)
+}
+
+/// Not more than an address needs: something, an @, a name with a dot.
+fn email_ok(e: &str) -> bool {
+    e.len() <= 254 && !e.contains(char::is_whitespace) && e.split_once('@').is_some_and(|(a, d)| !a.is_empty() && !d.contains('@') && d.split('.').count() > 1 && d.split('.').all(|p| !p.is_empty()))
+}
+
+fn public_config(app: &App, inbox: &Inbox, known: bool) -> Value {
     let c = &inbox.config;
+    let open = open_now(app, inbox);
+    let articles = c["articles"] == true && crate::api::support::more::has_articles(&app.db.lock().unwrap(), inbox.ws);
     json!({
+        "form": if known { "off" } else { form_of(inbox, open) },
+        "articles": articles,
+        "open": open,
+        "reply_minutes": if open && c["reply_time"].as_bool().unwrap_or(true) { usual_reply(app, inbox.id) } else { None },
+        "logo": c["logo"].as_str().unwrap_or(""),
         "title": inbox.name,
         "color": c["color"].as_str().unwrap_or("#5B5BD6"),
         "greeting": c["greeting"].as_str().unwrap_or(""),
@@ -367,21 +500,57 @@ async fn run(app: Arc<App>, socket: WebSocket, inbox: Inbox) {
         Some(t) => (t.clone(), false),
         None => (new_visitor(), true),
     };
-    let sender = sender_of(&token);
+    let mut sender = sender_of(&token);
+    // The site's signed-in user: the same person on every device, whatever this browser wrote
+    // before without signing in.
+    let mut known: Option<Identity> = None;
+    let mut refused = false;
+    if hello["identity"].is_object() {
+        let secret = {
+            let c = app.db.lock().unwrap();
+            crate::api::support::inbox_secrets(&app, &c, inbox.id).ok().flatten().and_then(|s| s["identity"].as_str().map(str::to_string)).unwrap_or_default()
+        };
+        known = identity(&hello["identity"], &secret, now_ms() / 1000);
+        refused = known.is_none();
+    }
+    if let Some(i) = &known {
+        sender = format!("u:{}", util::sha256_hex(&i.id));
+        contact = contact_for(&app, inbox.id, &sender);
+    }
+    let (mut name, mut email) = known.as_ref().map(|i| (i.name.clone(), i.email.clone())).unwrap_or((name, email));
+    // Somebody we can already get back to is not asked again.
+    let mut told = known.is_some() || contact.is_some_and(|k| crate::api::support::more::contact_has_email(&app.db.lock().unwrap(), k));
+    let ticket = new_visitor();
+    app.widget.tickets.lock().unwrap().insert(ticket.clone(), (inbox.id, sender.clone()));
+    // The ticket ends with the connection.
+    struct Ticket(Arc<App>, String);
+    impl Drop for Ticket {
+        fn drop(&mut self) {
+            self.0.widget.tickets.lock().unwrap().remove(&self.1);
+        }
+    }
+    let _ticket = Ticket(app.clone(), ticket.clone());
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let conn = crate::voice::guest::GUEST | NEXT_TAB.fetch_add(1, Ordering::Relaxed);
     let calls = hello["calls"] == true && calls_on(&app, &inbox);
     if let Some(k) = contact {
-        app.widget.add(k, conn, tx.clone(), calls);
+        app.widget.add(k, conn, tx.clone(), calls, &sender);
     }
+    let read = contact.map(|k| crate::api::support::more::read_by_agents(&app.db.lock().unwrap(), inbox.id, k)).unwrap_or(0);
     let welcome = json!({
         "t": "welcome",
         "visitor": if issued { Some(token.clone()) } else { None },
-        "config": public_config(&app, &inbox),
-        "messages": contact.map(|k| history(&app, &inbox, k)).unwrap_or_default(),
+        "config": public_config(&app, &inbox, told),
+        "messages": contact.map(|k| history(&app, &inbox, k, &sender)).unwrap_or_default(),
+        "read": read,
+        "upload": ticket,
     });
     if sink.send(Message::Text(welcome.to_string().into())).await.is_err() {
         return;
+    }
+    if refused {
+        // Told to the page's developer (console), not to the visitor.
+        let _ = tx.send(err("identity"));
     }
     if let Some(f) = contact.filter(|_| calls).and_then(|k| crate::voice::guest::ringing(&app, k)) {
         let _ = tx.send(f);
@@ -440,6 +609,42 @@ async fn run(app: Arc<App>, socket: WebSocket, inbox: Inbox) {
                     continue;
                 }
                 if t.len() > 8 * 1024 { continue; }
+                if f["t"] == "who" {
+                    if known.is_some() || !util::ip_allow("widget_who", &sender, 5, 60_000) { continue; }
+                    let (n, e) = (clean(&f["name"], 80), clean(&f["email"], 254));
+                    if !e.is_empty() && !email_ok(&e) {
+                        let _ = sink.send(Message::Text(err("email").into())).await;
+                        continue;
+                    }
+                    if !n.is_empty() { name = n; }
+                    if !e.is_empty() { email = e; told = true; }
+                    if let Some(k) = contact {
+                        crate::api::support::more::contact_said(&app, inbox.ws, k, &name, &email);
+                    }
+                    let _ = sink.send(Message::Text(json!({"t": "who", "ok": true}).to_string().into())).await;
+                    continue;
+                }
+                if f["t"] == "articles" {
+                    if inbox.config["articles"] != true || !util::ip_allow("widget_articles", &sender, 30, 60_000) { continue; }
+                    let q = clean(&f["q"], 100);
+                    let items = crate::api::support::more::articles_public(&app.db.lock().unwrap(), inbox.ws, &q);
+                    let _ = sink.send(Message::Text(json!({"t": "articles", "q": q, "items": items}).to_string().into())).await;
+                    continue;
+                }
+                if f["t"] == "typing" {
+                    if let Some(k) = contact.filter(|k| util::ip_allow("widget_typing", &k.to_string(), 1, 2_000)) {
+                        crate::api::support::more::visitor_typing(&app, inbox.id, k);
+                    }
+                    continue;
+                }
+                if f["t"] == "read" {
+                    if let (Some(k), Some(id)) = (contact, f["id"].as_i64()) {
+                        if util::ip_allow("widget_read", &k.to_string(), 30, 60_000) {
+                            crate::api::support::more::visitor_read(&app, inbox.id, k, id);
+                        }
+                    }
+                    continue;
+                }
                 if f["t"] == "survey" {
                     // An answer to the survey of the visitor's latest conversation.
                     let now = Instant::now();
@@ -458,9 +663,15 @@ async fn run(app: Arc<App>, socket: WebSocket, inbox: Inbox) {
                 if f["t"] != "msg" { continue; }
                 let cid = f["id"].clone();
                 let text: String = f["text"].as_str().unwrap_or("").chars().filter(|c| *c != '\r').collect::<String>().trim().to_string();
-                if text.is_empty() { continue; }
+                let Some(files) = crate::support_files::ids(f.get("files")) else { continue };
+                if text.is_empty() && files.is_empty() { continue; }
                 if text.chars().count() > MAX_TEXT {
                     let _ = sink.send(Message::Text(err("too_long").into())).await;
+                    continue;
+                }
+                // The form is the inbox's word, not the page's.
+                if !told && inbox.config["form"] == "required" {
+                    let _ = sink.send(Message::Text(err("who").into())).await;
                     continue;
                 }
                 let now = Instant::now();
@@ -478,23 +689,23 @@ async fn run(app: Arc<App>, socket: WebSocket, inbox: Inbox) {
                     continue;
                 }
                 let shown = if name.is_empty() { format!("Site · {}", &sender[2..8]) } else { name.clone() };
-                let m = crate::api::support::Inbound { inbox: inbox.id, sender: &sender, name: &shown, email: &email, phone: "", external_id: None, subject: "", text: &text };
+                let m = crate::api::support::Inbound { inbox: inbox.id, sender: &sender, name: &shown, email: &email, phone: "", external_id: None, subject: "", text: &text, files, owner: &sender, verified: known.is_some(), ..Default::default() };
                 match crate::api::support::ingest(&app, &m) {
                     Ok(crate::api::support::Ingested::New { message, .. }) => {
                         if contact.is_none() {
                             contact = contact_for(&app, inbox.id, &sender);
                             if let Some(k) = contact {
-                                app.widget.add(k, conn, tx.clone(), calls);
+                                app.widget.add(k, conn, tx.clone(), calls, &sender);
                                 *who.lock().unwrap() = contact;
                             }
                         }
-                        let view = json!({"id": message, "from": "me", "name": "", "text": text, "ts": now_ms()});
+                        let view = visitor_view(&app.db.lock().unwrap(), (message, "in".into(), None, text.clone(), now_ms()), &inbox.name, Value::Null);
                         let _ = sink.send(Message::Text(json!({"t": "ack", "id": cid, "message": view}).to_string().into())).await;
                         // The visitor's other tabs.
                         if let Some(k) = contact {
                             let frame = json!({"t": "msg", "message": view}).to_string();
                             let mut g = app.widget.conns.lock().unwrap();
-                            if let Some(list) = g.get_mut(&k) { list.retain(|o| o.conn == conn || o.tx.send(frame.clone()).is_ok()); }
+                            if let Some(list) = g.get_mut(&k) { list.retain(|o| o.conn == conn || o.sender != sender || o.tx.send(frame.clone()).is_ok()); }
                         }
                     }
                     Ok(_) => { let _ = sink.send(Message::Text(err("closed").into())).await; }
@@ -553,16 +764,22 @@ fn has_open(app: &App, inbox: i64, contact: i64) -> bool {
         .is_some()
 }
 
+/// Whose conversation a message is in (None: from before this was kept).
+fn sender_for(c: &rusqlite::Connection, message: i64) -> Option<String> {
+    c.query_row("SELECT v.sender FROM sp_messages m JOIN sp_conversations v ON v.id = m.conversation_id WHERE m.id = ?1", [message], |r| r.get(0)).optional().ok().flatten().flatten()
+}
+
 /// An agent's reply in a widget inbox: to the visitor's open tabs. (api_support::msg_send)
-pub fn deliver(app: &App, contact: i64, msg_id: i64, author_display: Option<&str>, inbox_name: &str, text: &str, ts: i64) {
-    let view = visitor_view((msg_id, "out".into(), author_display.map(str::to_string), text.to_string(), ts), inbox_name, "in", Value::Null);
-    app.widget.send(contact, &json!({"t": "msg", "message": view}).to_string());
+#[allow(clippy::too_many_arguments)]
+pub fn deliver(app: &App, c: &rusqlite::Connection, contact: i64, msg_id: i64, author_display: Option<&str>, inbox_name: &str, text: &str, ts: i64) {
+    let view = visitor_view(c, (msg_id, "out".into(), author_display.map(str::to_string), text.to_string(), ts), inbox_name, Value::Null);
+    app.widget.send_as(contact, sender_for(c, msg_id).as_deref(), &json!({"t": "msg", "message": view}).to_string());
 }
 
 /// A satisfaction survey in a widget inbox (api::support::csat).
-pub fn deliver_survey(app: &App, contact: i64, msg_id: i64, inbox_name: &str, text: &str, ts: i64) {
-    let view = visitor_view((msg_id, "out".into(), None, text.to_string(), ts), inbox_name, "in", json!({"rating": null}));
-    app.widget.send(contact, &json!({"t": "msg", "message": view}).to_string());
+pub fn deliver_survey(app: &App, c: &rusqlite::Connection, contact: i64, msg_id: i64, inbox_name: &str, text: &str, ts: i64) {
+    let view = visitor_view(c, (msg_id, "out".into(), None, text.to_string(), ts), inbox_name, json!({"rating": null}));
+    app.widget.send_as(contact, sender_for(c, msg_id).as_deref(), &json!({"t": "msg", "message": view}).to_string());
 }
 
 #[cfg(test)]
@@ -577,6 +794,32 @@ mod tests {
         for bad in ["http://dukkan.example.com", "https://dukkan.example.com/yol", "javascript:alert(1)", "https://", "https://a b.com", "https://x.com:99999x", "ftp://x.com", "https://.x.com"] {
             assert!(origin(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn signed_identities() {
+        use hmac::{Hmac, Mac};
+        let sign = |secret: &str, t: &str| {
+            let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+            m.update(t.as_bytes());
+            m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let h = sign("gizli", "42\nayse@x.com\nAyşe\n2000");
+        let v = json!({"id": 42, "email": "ayse@x.com", "name": "Ayşe", "exp": 2000, "hash": h});
+        assert_eq!(identity(&v, "gizli", 1000).unwrap().id, "42");
+        assert!(identity(&v, "baska", 1000).is_none(), "another secret");
+        assert!(identity(&v, "", 1000).is_none(), "no secret set");
+        assert!(identity(&v, "gizli", 2000).is_none(), "run out");
+        for (k, x) in [("id", json!("43")), ("email", json!("patron@x.com")), ("name", json!("Patron")), ("exp", json!(3000)), ("hash", json!("")), ("hash", json!("é".repeat(32)))] {
+            let mut w = v.clone();
+            w[k] = x;
+            assert!(identity(&w, "gizli", 1000).is_none(), "{k} changed");
+        }
+        // A line break inside a value cannot move a border between values.
+        let h = sign("gizli", "42\na\nb\n\n2000");
+        assert!(identity(&json!({"id": "42\na", "email": "b", "exp": 2000, "hash": h}), "gizli", 1000).is_none());
+        let far = 1000 + 31 * 86_400;
+        assert!(identity(&json!({"id": "1", "exp": far, "hash": sign("gizli", &format!("1\n\n\n{far}"))}), "gizli", 1000).is_none(), "too far ahead");
     }
 
     #[test]

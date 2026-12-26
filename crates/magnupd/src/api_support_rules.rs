@@ -20,7 +20,9 @@
 
 use super::*;
 
-pub const TRIGGERS: &[&str] = &["conv.created", "msg.in", "conv.status", "conv.assigned", "sla.missed"];
+pub const TRIGGERS: &[&str] = &["conv.created", "msg.in", "conv.status", "conv.assigned", "conv.waiting", "sla.missed"];
+/// How long a customer may wait before a `conv.waiting` rule (minutes; at most a week).
+const AFTER_MIN: std::ops::RangeInclusive<i64> = 1..=10_080;
 pub const MAX_RULES: i64 = 100;
 const MAX_CONDITIONS: usize = 20;
 const MAX_ACTIONS: usize = 10;
@@ -131,6 +133,18 @@ fn clean_conditions(c: &Connection, ws: i64, v: &Value) -> Result<Value, ApiErro
             }
             ("hours", "is") => json!(one_of(val, &key, &["open", "closed"])?),
             ("label", "has" | "not_has") => json!(label(val.and_then(Value::as_str).ok_or_else(|| field_err(&key))?)?),
+            // The workspace's own fields: `on` (contact | conversation) and `key` name one.
+            ("attr", "is" | "is_not" | "set" | "not_set") => {
+                let on = one_of(x.get("on"), &key, &["contact", "conversation"])?;
+                let k = x.get("key").and_then(Value::as_str).unwrap_or("");
+                super::more::field_of(c, ws, on, k)?.ok_or_else(|| field_err(&key))?;
+                let v = match op {
+                    "is" | "is_not" => json!(val.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty() && v.chars().count() <= MAX_WORD).ok_or_else(|| field_err(&key))?),
+                    _ => json!(true),
+                };
+                out.push(json!({"field": field, "op": op, "value": v, "on": on, "key": k}));
+                continue;
+            }
             _ => return Err(field_err(&key)),
         };
         out.push(json!({"field": field, "op": op, "value": value}));
@@ -140,7 +154,7 @@ fn clean_conditions(c: &Connection, ws: i64, v: &Value) -> Result<Value, ApiErro
 
 /// Checks a rule's actions; returns them as stored. A member is kept by id (usernames are
 /// shown on the way out).
-fn clean_actions(c: &Connection, ws: i64, v: &Value) -> Result<Value, ApiError> {
+pub(super) fn clean_actions(c: &Connection, ws: i64, v: &Value) -> Result<Value, ApiError> {
     let list = v.as_array().filter(|a| !a.is_empty() && a.len() <= MAX_ACTIONS).ok_or_else(|| field_err("actions"))?;
     let mut out = Vec::new();
     for (i, x) in list.iter().enumerate() {
@@ -222,7 +236,7 @@ fn clean_actions(c: &Connection, ws: i64, v: &Value) -> Result<Value, ApiError> 
 }
 
 /// Actions as answers show them: members by username.
-fn actions_out(c: &Connection, actions: &str) -> Result<Value, ApiError> {
+pub(super) fn actions_out(c: &Connection, actions: &str) -> Result<Value, ApiError> {
     let mut v: Value = serde_json::from_str(actions).unwrap_or_else(|_| json!([]));
     for a in v.as_array_mut().into_iter().flatten() {
         if let Some(id) = a.get("user_id").and_then(Value::as_i64) {
@@ -235,7 +249,7 @@ fn actions_out(c: &Connection, actions: &str) -> Result<Value, ApiError> {
     Ok(v)
 }
 
-const RULE_COLS: &str = "id, name, enabled, trigger, match_any, conditions, actions, stop, position, runs, last_run, created, updated";
+const RULE_COLS: &str = "id, name, enabled, trigger, match_any, conditions, actions, stop, position, runs, last_run, created, updated, after_min";
 
 fn rule_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
     let actions: String = r.get(6)?;
@@ -245,7 +259,7 @@ fn rule_from(c: &Connection, r: &rusqlite::Row) -> Result<Value, ApiError> {
         "conditions": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or_else(|_| json!([])),
         "actions": actions_out(c, &actions)?, "stop": r.get::<_, bool>(7)?, "position": r.get::<_, i64>(8)?,
         "runs": r.get::<_, i64>(9)?, "last_run": r.get::<_, Option<i64>>(10)?,
-        "created": r.get::<_, i64>(11)?, "updated": r.get::<_, i64>(12)?,
+        "created": r.get::<_, i64>(11)?, "updated": r.get::<_, i64>(12)?, "after": r.get::<_, Option<i64>>(13)?,
     }))
 }
 
@@ -303,6 +317,10 @@ pub(super) fn rule_save(app: &App, me: &AuthUser, p: &Value, id: Option<i64>) ->
         }
     };
     let (enabled, stop) = (flag("enabled")?, flag("stop")?);
+    let after = match p.get("after") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().filter(|m| AFTER_MIN.contains(m)).ok_or_else(|| field_err("after"))?),
+    };
     let c = app.db.lock().unwrap();
     let ws = access(&c, me.id, p, Role::Admin)?;
     let conditions = p.get("conditions").map(|v| clean_conditions(&c, ws.id, v)).transpose()?;
@@ -321,18 +339,19 @@ pub(super) fn rule_save(app: &App, me: &AuthUser, p: &Value, id: Option<i64>) ->
             }
             let pos: i64 = tx.query_row_cached("SELECT COALESCE(MAX(position), 0) + 1 FROM sp_rules WHERE workspace_id = ?1", [ws.id], |r| r.get(0))?;
             tx.execute(
-                "INSERT INTO sp_rules (workspace_id, name, enabled, trigger, match_any, conditions, actions, stop, position, created, updated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                "INSERT INTO sp_rules (workspace_id, name, enabled, trigger, match_any, conditions, actions, stop, position, created, updated, after_min)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
                 params![
                     ws.id, nm, enabled.unwrap_or(true), trigger, any.unwrap_or(false),
-                    conditions.clone().unwrap_or_else(|| json!([])).to_string(), actions.to_string(), stop.unwrap_or(false), pos, now
+                    conditions.clone().unwrap_or_else(|| json!([])).to_string(), actions.to_string(), stop.unwrap_or(false), pos, now, after
                 ],
             )?;
             tx.last_insert_rowid()
         }
         Some(id) => {
             rule_check(&tx, ws.id, id)?;
-            let sets: [(&str, Option<Box<dyn ToSql>>); 7] = [
+            let sets: [(&str, Option<Box<dyn ToSql>>); 8] = [
+                ("after_min", after.map(|v| Box::new(v) as Box<dyn ToSql>)),
                 ("name", nm.clone().map(|v| Box::new(v) as Box<dyn ToSql>)),
                 ("trigger", trigger.clone().map(|v| Box::new(v) as Box<dyn ToSql>)),
                 ("match_any", any.map(|v| Box::new(v) as Box<dyn ToSql>)),
@@ -349,6 +368,10 @@ pub(super) fn rule_save(app: &App, me: &AuthUser, p: &Value, id: Option<i64>) ->
             id
         }
     };
+    let incomplete: bool = tx.query_row_cached("SELECT trigger = 'conv.waiting' AND after_min IS NULL FROM sp_rules WHERE id = ?1", [rid], |r| r.get(0))?;
+    if incomplete {
+        return Err(bad(tx!("error.field_required", key = "after")));
+    }
     audit(&tx, ws.id, me.id, if id.is_some() { "rule.update" } else { "rule.create" }, json!({"rule": rid, "name": nm}))?;
     tx.commit()?;
     let rule = rule_rows(&c, ws.id)?.into_iter().find(|r| r["id"] == rid).unwrap_or(Value::Null);
@@ -425,12 +448,14 @@ struct Facts {
     labels: Vec<String>,
     assignee: Option<i64>,
     team: Option<i64>,
+    /// The customer's and the conversation's own fields.
+    attrs: (Value, Value),
 }
 
 fn facts(c: &Connection, ws: i64, conv: i64, text: &str) -> rusqlite::Result<Option<Facts>> {
     let row = c
         .query_row_cached(
-            "SELECT v.inbox_id, i.kind, v.subject, k.email, v.priority, v.status, v.assignee_id, v.team_id
+            "SELECT v.inbox_id, i.kind, v.subject, k.email, v.priority, v.status, v.assignee_id, v.team_id, k.attrs, v.attrs
              FROM sp_conversations v JOIN sp_inboxes i ON i.id = v.inbox_id JOIN sp_contacts k ON k.id = v.contact_id
              WHERE v.id = ?1 AND v.workspace_id = ?2",
             params![conv, ws],
@@ -447,6 +472,7 @@ fn facts(c: &Connection, ws: i64, conv: i64, text: &str) -> rusqlite::Result<Opt
                     labels: vec![],
                     assignee: r.get(6)?,
                     team: r.get(7)?,
+                    attrs: (serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(), serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default()),
                 })
             },
         )
@@ -475,6 +501,16 @@ fn holds(cond: &Value, f: &Facts) -> bool {
     match (cond["field"].as_str().unwrap_or(""), cond["op"].as_str().unwrap_or("")) {
         ("inbox", "in") => has_id(Some(f.inbox)),
         ("inbox", "not_in") => !has_id(Some(f.inbox)),
+        ("attr", op) => {
+            let own = if cond["on"] == "conversation" { &f.attrs.1 } else { &f.attrs.0 };
+            let now = super::more::plain(&own[cond["key"].as_str().unwrap_or("")]);
+            match op {
+                "is" => fold(&now) == fold(v.as_str().unwrap_or("")),
+                "is_not" => fold(&now) != fold(v.as_str().unwrap_or("")),
+                "set" => !now.is_empty(),
+                _ => now.is_empty(),
+            }
+        }
         ("team", "in") => has_id(f.team),
         ("team", "not_in") => !has_id(f.team),
         ("team", "is") => (v == "any") == f.team.is_some(),
@@ -562,17 +598,17 @@ fn send_mails(app: &App, c: &Connection, ws: i64, conv: i64, mails: Vec<(String,
 /// The least busy agent who is available and connected (of the conversation's team, if it
 /// has one), oldest automatic assignment first on a tie. `max`: open conversations a person
 /// may hold.
-fn pick_agent(app: &App, c: &Connection, ws: i64, team: Option<i64>, max: Option<i64>) -> rusqlite::Result<Option<i64>> {
+fn pick_agent(app: &App, c: &Connection, ws: i64, conv: i64, team: Option<i64>, max: Option<i64>) -> rusqlite::Result<Option<i64>> {
     let rows: Vec<(i64, i64)> = c
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT m.user_id,
                     (SELECT COUNT(*) FROM sp_conversations v WHERE v.workspace_id = m.workspace_id AND v.assignee_id = m.user_id AND v.status IN ('open', 'pending')) AS load
-             FROM sp_members m
-             WHERE m.workspace_id = ?1 AND m.role IN ('agent', 'admin', 'owner') AND m.availability = 'online'
+             FROM sp_members m JOIN sp_conversations t ON t.id = ?3 JOIN sp_inboxes i ON i.id = t.inbox_id
+             WHERE m.workspace_id = ?1 AND m.role IN ('agent', 'admin', 'owner') AND m.availability = 'online' AND {SEES}
                AND (?2 IS NULL OR m.user_id IN (SELECT user_id FROM sp_team_members WHERE team_id = ?2))
-             ORDER BY load, COALESCE(m.last_auto, 0), m.user_id",
-        )?
-        .query_map(params![ws, team], |r| Ok((r.get(0)?, r.get(1)?)))?
+             ORDER BY load, COALESCE(m.last_auto, 0), m.user_id"
+        ))?
+        .query_map(params![ws, team, conv], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows.into_iter().filter(|(_, load)| max.is_none_or(|m| *load < m)).map(|(u, _)| u).find(|u| app.hub.is_online(*u)))
 }
@@ -602,7 +638,7 @@ fn act(app: &App, c: &Connection, on: &On, a: &Value, f: &mut Facts, out: &mut O
     match a["type"].as_str().unwrap_or("") {
         "assign" => {
             let user = if a["auto"] == true {
-                match pick_agent(app, c, ws, f.team, a["max"].as_i64())? {
+                match pick_agent(app, c, ws, conv, f.team, a["max"].as_i64())? {
                     Some(u) => {
                         c.execute("UPDATE sp_members SET last_auto = ?1 WHERE workspace_id = ?2 AND user_id = ?3", params![now, ws, u])?;
                         Some(u)
@@ -611,7 +647,13 @@ fn act(app: &App, c: &Connection, on: &On, a: &Value, f: &mut Facts, out: &mut O
                 }
             } else if let Some(u) = a["user_id"].as_i64() {
                 match role_of(c, ws, u)? {
-                    Some(r) if r >= Role::Agent => Some(u),
+                    Some(r) if r >= Role::Agent => {
+                        let inbox: i64 = c.query_row_cached("SELECT inbox_id FROM sp_conversations WHERE id = ?1 AND workspace_id = ?2", params![conv, ws], |r| r.get(0))?;
+                        if !sees(c, ws, inbox, u)? {
+                            return Ok(Some("cannot_see"));
+                        }
+                        Some(u)
+                    }
                     _ => return Ok(Some("not_member")),
                 }
             } else {
@@ -684,6 +726,7 @@ fn act(app: &App, c: &Connection, on: &On, a: &Value, f: &mut Facts, out: &mut O
             else {
                 return Ok(Some("no_canned"));
             };
+            let text = super::more::fill(c, ws, conv, None, &text)?;
             let (inbox, kind, contact): (i64, String, i64) = c.query_row_cached(
                 "SELECT v.inbox_id, i.kind, v.contact_id FROM sp_conversations v JOIN sp_inboxes i ON i.id = v.inbox_id WHERE v.id = ?1 AND v.workspace_id = ?2",
                 params![conv, ws],
@@ -703,7 +746,7 @@ fn act(app: &App, c: &Connection, on: &On, a: &Value, f: &mut Facts, out: &mut O
         }
         "note" => {
             let inbox: i64 = c.query_row_cached("SELECT inbox_id FROM sp_conversations WHERE id = ?1 AND workspace_id = ?2", params![conv, ws], |r| r.get(0))?;
-            let text = a["text"].as_str().unwrap_or("").to_string();
+            let text = super::more::fill(c, ws, conv, None, a["text"].as_str().unwrap_or(""))?;
             c.execute(
                 "INSERT INTO sp_messages (workspace_id, conversation_id, inbox_id, kind, body, created) VALUES (?1, ?2, ?3, 'note', ?4, ?5)",
                 params![ws, conv, inbox, text, now],
@@ -742,12 +785,52 @@ fn act(app: &App, c: &Connection, on: &On, a: &Value, f: &mut Facts, out: &mut O
 /// tells the workspace what changed. `text`: the customer's message, for `msg.in` and
 /// `conv.created`. Never fails its caller: errors are logged and kept in the rule's runs.
 pub fn run(app: &App, c: &Connection, ws: i64, conv: i64, triggers: &[&str], text: &str) {
-    if let Err(e) = run_inner(app, c, ws, conv, triggers, text) {
+    if let Err(e) = run_inner(app, c, ws, conv, triggers, text, None) {
         tracing::warn!(ws, conv, "support rules: {}", e.msg);
     }
 }
 
-fn run_inner(app: &App, c: &Connection, ws: i64, conv: i64, triggers: &[&str], text: &str) -> Result<(), ApiError> {
+/// `conv.waiting` rules (every 30 s): conversations whose customer has waited as long as the
+/// rule says, once for each wait.
+pub fn waiting_tick(app: &App) {
+    let c = app.db.lock().unwrap();
+    if let Err(e) = waiting_run(app, &c, now_ms()) {
+        tracing::warn!("support waiting rules: {}", e.msg);
+    }
+}
+
+pub(super) fn waiting_run(app: &App, c: &Connection, now: i64) -> Result<(), ApiError> {
+    let rules: Vec<(i64, i64, i64)> = c
+        .prepare_cached("SELECT id, workspace_id, after_min FROM sp_rules WHERE trigger = 'conv.waiting' AND enabled = 1 AND after_min IS NOT NULL ORDER BY workspace_id, position, id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (rule, ws, after) in rules {
+        // Waiting since their first message after the last answer (the bot's count, the
+        // workspace's automatic ones do not), as the SLA sees it.
+        let due: Vec<(i64, i64)> = c
+            .prepare_cached(
+                "SELECT t.id, t.since FROM (
+                     SELECT v.id, (SELECT MIN(m.created) FROM sp_messages m WHERE m.conversation_id = v.id AND m.kind = 'in'
+                         AND m.id > COALESCE((SELECT MAX(o.id) FROM sp_messages o WHERE o.conversation_id = v.id AND o.kind = 'out' AND (o.auto = 0 OR o.bot = 1)), 0)) AS since
+                     FROM sp_conversations v WHERE v.workspace_id = ?1 AND v.status = 'open') t
+                 WHERE t.since IS NOT NULL AND t.since <= ?2
+                   AND NOT EXISTS (SELECT 1 FROM sp_rule_waits w WHERE w.rule_id = ?3 AND w.conversation_id = t.id AND w.since >= t.since)
+                 LIMIT 200",
+            )?
+            .query_map(params![ws, now - after * 60_000, rule], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (conv, since) in due {
+            // Counted before it runs: a rule that fails is not tried for ever.
+            c.execute("INSERT INTO sp_rule_waits (rule_id, conversation_id, since) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET since = excluded.since", params![rule, conv, since])?;
+            if let Err(e) = run_inner(app, c, ws, conv, &["conv.waiting"], "", Some(rule)) {
+                tracing::warn!(ws, conv, rule, "support waiting rule: {}", e.msg);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_inner(app: &App, c: &Connection, ws: i64, conv: i64, triggers: &[&str], text: &str, only: Option<i64>) -> Result<(), ApiError> {
     let mut out = Out::default();
     let mut facts_now: Option<Facts> = None;
     'triggers: for trig in triggers {
@@ -766,7 +849,7 @@ fn run_inner(app: &App, c: &Connection, ws: i64, conv: i64, triggers: &[&str], t
             let conds: Value = serde_json::from_str(&conds).unwrap_or_else(|_| json!([]));
             let list = conds.as_array().map(Vec::as_slice).unwrap_or(&[]);
             let matched = list.is_empty() || if any { list.iter().any(|x| holds(x, f)) } else { list.iter().all(|x| holds(x, f)) };
-            if !matched {
+            if !matched || only.is_some_and(|o| o != rid) {
                 continue;
             }
             let now = now_ms();
@@ -820,7 +903,7 @@ fn run_inner(app: &App, c: &Connection, ws: i64, conv: i64, triggers: &[&str], t
         send_msg_event(app, c, ws, &msg_row(c, ws, *m)?)?;
     }
     for (contact, mid, text) in &out.widget {
-        crate::widget::deliver(app, *contact, *mid, None, &inbox_name, text, now_ms());
+        crate::widget::deliver(app, c, *contact, *mid, None, &inbox_name, text, now_ms());
     }
     let cv = conv_row(c, ws, conv)?;
     conv_event(app, c, ws, &cv)?;
@@ -847,6 +930,7 @@ mod tests {
             labels: vec!["VIP".into()],
             assignee: None,
             team: Some(2),
+            attrs: (json!({"uye": "Altın", "no": 12}), json!({})),
         }
     }
 

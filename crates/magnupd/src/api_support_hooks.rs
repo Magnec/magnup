@@ -311,8 +311,8 @@ pub(super) fn conv_out(c: &Connection, ws: i64, conv: i64) -> Result<Value, ApiE
     let mut v = conv_row(c, ws, conv)?;
     let ext: Option<String> = c
         .query_row_cached(
-            "SELECT external_id FROM sp_contact_ids WHERE contact_id = ?1 AND inbox_id = ?2 ORDER BY id LIMIT 1",
-            params![v["contact"]["id"].as_i64(), v["inbox"].as_i64()],
+            "SELECT COALESCE((SELECT sender FROM sp_conversations WHERE id = ?3), (SELECT external_id FROM sp_contact_ids WHERE contact_id = ?1 AND inbox_id = ?2 ORDER BY id LIMIT 1))",
+            params![v["contact"]["id"].as_i64(), v["inbox"].as_i64(), conv],
             |r| r.get(0),
         )
         .optional()?;
@@ -350,7 +350,11 @@ pub(super) fn emit(app: &App, c: &Connection, ws: i64, conv: i64, event: &str, m
 pub(super) fn on_line(app: &App, c: &Connection, ws: i64, msg: &Value) {
     let Some(conv) = msg["conversation"].as_i64() else { return };
     match msg["kind"].as_str() {
-        Some("in" | "out") => emit(app, c, ws, conv, "message.created", json!({"message": msg})),
+        Some("in" | "out") => {
+            let mut m = msg.clone();
+            crate::support_files::with_base(&mut m["files"], &app.public_url());
+            emit(app, c, ws, conv, "message.created", json!({"message": m}))
+        }
         Some("system") => {
             let what: Value = msg["text"].as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
             match what["event"].as_str() {

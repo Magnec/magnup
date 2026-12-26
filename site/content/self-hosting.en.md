@@ -123,6 +123,9 @@ something happens to the server:
 ```bash
 rsync -a root@SERVER_IP:/var/backups/magnupd/ ~/magnup-backup/db/
 rsync -a root@SERVER_IP:/var/lib/magnupd/files/ ~/magnup-backup/files/
+# With the support centre on: customers' files and the key of the channels' secrets
+rsync -a root@SERVER_IP:/var/lib/magnupd/support-files/ ~/magnup-backup/support-files/
+rsync -a root@SERVER_IP:/var/lib/magnupd/support.key ~/magnup-backup/
 ```
 
 ## Files

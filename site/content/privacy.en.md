@@ -61,7 +61,8 @@ check that server's rules and privacy policy. Magnec has no access to data on th
   details of a bot submitted to the catalog, are public. The IP address of whoever reports a server or
   submits a bot is stored with the record to prevent abuse.
 - **Support centre:** where a business has opened a support workspace, its customers' names, e-mail
-  addresses, phone numbers, conversations and ratings are kept in it and seen by its members only. If
+  addresses, phone numbers, conversations, files they send and ratings are kept in it and seen by its
+  members only. The business chooses for how long, and can download or delete a customer's data. If
   the business has turned the AI assistant on, conversations are sent to the AI service it chose. The
   business is the controller of this data.
 - **Bridges:** where the server has them on and you connect an account of yours, its session

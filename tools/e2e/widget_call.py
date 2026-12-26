@@ -99,11 +99,11 @@ def main():
                 return False
 
             q(".btn").click()
-            check("the call buttons are there", until(lambda: q(".ic").first.is_visible()))
-            q(".ic").first.click()
+            check("the call buttons are there", until(lambda: q('[aria-label="Sesli görüşme iste"]').is_visible()))
+            q('[aria-label="Sesli görüşme iste"]').click()
             check("asked to write first", until(lambda: "Önce bir mesaj" in q(".list").inner_text()))
             q(".form textarea").fill("Merhaba, bir sorum var")
-            q(".form button").click()
+            q(".form button[type=submit]").click()
             until(lambda: q(".me").count() == 1)
             conv = req("support.conv.list", {"ws": ws, "status": "open"})["conversations"][0]["id"]
 
@@ -149,7 +149,7 @@ def main():
 
             # The visitor asks.
             agent.evaluate("() => { E2E.st.events.length = 0; return E2E.leave().catch(() => 0); }")
-            q(".ic").first.click()
+            q('[aria-label="Sesli görüşme iste"]').click()
             check("the agent hears of it", until(lambda: agent.evaluate("() => E2E.st.events.some(e => e.ev === 'support.call.asked' && !e.d.over)")))
             shot("3-waiting")
             c = req("call.start", {"ws": ws, "conversation": conv, "video": False})
@@ -160,7 +160,7 @@ def main():
             shot("4-after")
             agent.close()
             v.wait_for_timeout(500)
-            q(".ic").first.click()
+            q('[aria-label="Sesli görüşme iste"]').click()
             check("nobody is here", until(lambda: "kimse yok" in q(".list").inner_text()))
             check("no script errors", not errors, str(errors))
             b.close()

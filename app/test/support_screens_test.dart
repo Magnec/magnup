@@ -78,7 +78,7 @@ void main() {
   }, skip: !_on);
 
   // Every section of the manage page, as a person reaches it.
-  const sections = {'uyeler': 'Üyeler', 'ekipler': 'Ekipler', 'kanallar': 'Kanallar', 'hazir': 'Hazır yanıtlar', 'kurallar': 'Otomasyon kuralları', 'mesai': 'Mesai saatleri ve SLA', 'anket': 'Memnuniyet anketi', 'raporlar': 'Raporlar'};
+  const sections = {'uyeler': 'Üyeler', 'ekipler': 'Ekipler', 'kanallar': 'Kanallar', 'hazir': 'Hazır yanıtlar', 'makro': 'Makrolar', 'alan': 'Özel alanlar', 'saklama': 'Saklama ve KVKK', 'kurallar': 'Otomasyon kuralları', 'mesai': 'Mesai saatleri ve SLA', 'anket': 'Memnuniyet anketi', 'raporlar': 'Raporlar'};
   for (final (kind, size, palette) in [('masa', const Size(1280, 900), themeNight), ('gunduz', const Size(1280, 900), themeDay), ('tel', const Size(360, 760), themeNight)]) {
     testWidgets('manage sections, $kind', (tester) async {
       final (app, s) = supportFixture();
@@ -121,7 +121,7 @@ void main() {
         await tester.tap(find.byIcon(Icons.arrow_back));
         await settle();
       }
-      await tester.tap(find.byIcon(Icons.tune));
+      await tester.tap(find.byTooltip(l10n.supportManage));
       await settle();
       if (size.width < 600) await _save(tester, key, '$kind-menu');
       for (final MapEntry(key: name, value: title) in sections.entries) {
@@ -157,6 +157,122 @@ void main() {
           await settle();
         }
       }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 2));
+      tester.view.reset();
+    }, skip: !_on);
+  }
+
+  // What the sixth round added: each opened the way a person opens it.
+  for (final (kind, size, palette) in [('masa', const Size(1280, 860), themeNight), ('gunduz', const Size(1280, 860), themeDay), ('tel', const Size(360, 760), themeNight)]) {
+    testWidgets('daily tools, $kind', (tester) async {
+      final (app, s) = supportFixture();
+      final small = size.width < 600;
+      if (small) s.support.openConv = null;
+      app.debugCore = (cmd) {
+        if (cmd['cmd'] == 'magnup_request') {
+          final r = switch (cmd['m']) {
+            'support.contact.list' => {'contacts': [for (final (i, n) in ['Ayşe Demir', 'Mehmet Öz', 'Selin Arslan', 'Can Yıldız', 'Zeynep Kılıç'].indexed) {'id': (i + 1) * 10, 'name': n, 'email': 'musteri$i@example.com', 'phone': '', 'attrs': {}, 'blocked': i == 3, 'verified': i == 0, 'updated': minutesAgo(i * 400)}], 'more': false},
+            'support.labels' => {'labels': [{'label': 'kargo', 'count': 121}, {'label': 'iade', 'count': 96}]},
+            'support.identity.new' => {'secret': 'w7Qm2vRk9TzL4bXc8NpJ6hYd3FsGa5Ue'},
+            'support.member.notify' => {'notify': <String, dynamic>{}},
+            _ => <String, dynamic>{},
+          };
+          Future<void>.delayed(Duration.zero, () => app.debugMagnupReply(s, cmd['req'] as int, r));
+        }
+        return {'ok': true};
+      };
+      MagnupColors.palette = palette;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      final key = GlobalKey();
+      await tester.pumpWidget(AppScope(state: app, child: RepaintBoundary(key: key, child: MaterialApp(debugShowCheckedModeBanner: false, theme: magnupTheme(), locale: const Locale('tr'), localizationsDelegates: AppLocalizations.localizationsDelegates, supportedLocales: AppLocalizations.supportedLocales, home: Scaffold(body: SupportView(session: s))))));
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.takeException(), isNull);
+      }
+
+      await settle();
+      Future<void> shot(String n) => _save(tester, key, '$kind-yeni-$n');
+      Future<void> tap(Finder f) async {
+        await tester.tap(f);
+        await settle();
+      }
+
+      Future<void> menu(String item) async {
+        await tap(find.byTooltip('Liste işlemleri'));
+        await tap(find.text(item));
+      }
+
+      await shot('liste');
+      await tap(find.byTooltip('Süz'));
+      await shot('suz');
+      await tester.tapAt(const Offset(5, 5));
+      await settle();
+      await menu('Birden çok seç');
+      await tap(find.text('Mehmet Öz').first);
+      await tap(find.text('Can Yıldız').first);
+      await shot('toplu');
+      await tap(find.byTooltip('Kapat').first);
+      await menu('Bildirimlerim');
+      await shot('bildirim');
+      await tap(find.text('Kapat'));
+      await menu('Klavye kısayolları');
+      await shot('kisayol');
+      await tap(find.text('Kapat'));
+      await menu('Müşteriler');
+      await shot('musteriler');
+      await tap(find.text('Ayşe Demir').last);
+      await shot('musteri');
+      await tap(find.text('Düzenle'));
+      await shot('musteri-duzenle');
+      await tap(find.text('Vazgeç'));
+      await tap(find.byTooltip('Müşteri işlemleri'));
+      await shot('musteri-menu');
+      await tap(find.text('Başka kayıtla birleştir'));
+      await shot('birlestir');
+      await tap(find.text('Vazgeç').last);
+      if (small) await tap(find.byType(BackButton).last);
+      await tap(find.byType(BackButton).last);
+      if (small) await tap(find.text('Ayşe Demir').first);
+      await tester.enterText(find.byType(TextField).last, 'Merhaba @e');
+      await tap(find.text('İç not'));
+      await shot('anma');
+      await tester.enterText(find.byType(TextField).last, '');
+      await tap(find.byTooltip('Makrolar'));
+      await shot('makro-sec');
+      await tester.tapAt(const Offset(5, 5));
+      await settle();
+      if (small) await tap(find.byIcon(Icons.arrow_back));
+      await tap(find.byTooltip(l10n.supportManage));
+      await tester.ensureVisible(find.text('Makrolar').first);
+      await tap(find.text('Makrolar').first);
+      await tap(find.text('Kargoya verildi, kapat'));
+      await shot('makro');
+      await tap(small ? find.byTooltip('Kapat').first : find.text('Vazgeç'));
+      if (small) await tap(find.byType(BackButton));
+      await tester.ensureVisible(find.text('Özel alanlar').first);
+      await tap(find.text('Özel alanlar').first);
+      await tap(find.text('Şehir'));
+      await shot('alan');
+      await tap(find.text('Vazgeç'));
+      if (small) await tap(find.byType(BackButton));
+      await tester.ensureVisible(find.text('Kanallar').first);
+      await tap(find.text('Kanallar').first);
+      await tester.ensureVisible(find.byTooltip('Diğer işlemler').at(2));
+      await tap(find.byTooltip('Diğer işlemler').at(2));
+      await shot('kanal-menu');
+      await tap(find.text('Kimler görebilir'));
+      await tap(find.text('Yalnız seçtiklerim'));
+      await shot('erisim');
+      await tap(find.text('Vazgeç'));
+      await tap(find.byTooltip('Diğer işlemler').at(2));
+      await tap(find.text('İmzalı müşteri kimliği'));
+      await tap(find.text('Anahtar oluştur'));
+      await shot('kimlik');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 2));
       tester.view.reset();

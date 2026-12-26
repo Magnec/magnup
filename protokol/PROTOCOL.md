@@ -2669,7 +2669,7 @@ server's owner) or `"everyone"` (any verified account, at most `max_owned` works
 | `support.ws.list` | — | → `{workspaces: [Workspace], invites: [{ws: {id, name}, role, by, created}]}` |
 | `support.ws.create` | see above | `{name}` → `{workspace}` |
 | `support.ws.get` | viewer | `{ws}` → `{workspace}`; admins also get `invites: [{user, role, by, created}]` |
-| `support.ws.update` | admin | `{ws, name?, settings?: {timezone?, lang?: "" \| "tr" \| "en", hours?, sla?, csat?}}` → `{workspace}`; each setting given replaces that one; unknown settings are refused (see **Business hours and SLA**) |
+| `support.ws.update` | admin | `{ws, name?, settings?: {timezone?, lang?: "" \| "tr" \| "en", hours?, sla?, csat?, fields?, keep_days?, away_release?}}` → `{workspace}`; each setting given replaces that one; unknown settings are refused (see **Business hours and SLA**, **Own fields**, **Keeping times**) |
 | `support.ws.delete` | owner | `{ws, confirm: <exact name>}` |
 | `support.member.list` | viewer | `{ws}` → `{members: [{user, display_name, role, availability, added}]}` |
 | `support.member.invite` | admin | `{ws, user, role}`; the person gets `support.invited` and must accept |
@@ -2677,27 +2677,39 @@ server's owner) or `"everyone"` (any verified account, at most `max_owned` works
 | `support.invite.cancel` | admin | `{ws, user}` |
 | `support.member.role` | admin | `{ws, user, role}`; a viewer loses their assignments |
 | `support.member.remove` | anyone for themselves; admin | `{ws, user}` |
-| `support.member.availability` | viewer | `{ws, availability: online \| busy \| away}` (own) |
+| `support.member.availability` | viewer | `{ws, availability: online \| busy \| away}` (own); with `settings.away_release`, `away` unassigns the caller's open and pending conversations |
+| `support.member.notify` | viewer | `{ws, new?, reply?, mention?, sla?: bool}` (own) → `{notify}`: what the caller is told of; all on by default |
+| `support.member.views` | viewer | `{ws, views?: [{name, filter: mine \| unassigned \| all, status, team?, inbox?, label?, priority?, mentioned?}]}` (own, ≤ 20, the whole list) → `{views}` |
 | `support.team.list` | viewer | `{ws}` → `{teams: [{id, name, members: [user]}]}` |
 | `support.team.create` / `.update` / `.delete` | admin | `{ws, name}` → `{id}` / `{ws, team, name}` / `{ws, team}` |
 | `support.team.members` | admin | `{ws, team, users: [user]}` (the whole list; members only) |
 | `support.inbox.list` | viewer | `{ws}` → `{inboxes: [{id, kind, name, team, enabled, created, config, status, has_secrets, templates}]}`; secrets are never sent; `templates` (WhatsApp): `[{name, language, body, params}]` |
 | `support.inbox.create` | admin | `{ws, kind, name, team?, config?, secrets?}` → `{id}`; see **Inbox kinds** |
 | `support.inbox.update` | admin | `{ws, inbox, name?, team?: id \| null, enabled?, config?, secrets?}`; `secrets` is merged into the current ones (one password can change alone) |
+| `support.inbox.access` | admin | `{ws, inbox, restricted: bool, users?: [user], teams?: [id]}`: who sees a restricted inbox (see **Who sees an inbox**) |
+| `support.identity.new` | admin | `{ws, inbox, off?: true}` → `{secret}` (a widget's; only now): see **Signed-in customers** |
 | `support.inbox.delete` | owner | `{ws, inbox, confirm: <exact name>}`; its conversations go with it |
 | `support.contact.list` | viewer | `{ws, q?, before?: [updated, id]}` → `{contacts, more}` |
-| `support.contact.get` | viewer | `{ws, contact}` → `{contact}` with `identities: [{inbox, external_id}]` and `conversations: [id]` |
+| `support.contact.get` | viewer | `{ws, contact}` → `{contact}` with `identities: [{inbox, external_id}]` and `history: [Conversation]` (theirs, newest first, those the caller sees) |
 | `support.contact.create` | agent | `{ws, name?, email?, phone?, lang?, attrs?}` (one of name/email/phone) → `{contact}` |
 | `support.contact.update` | agent (admin for `blocked`) | `{ws, contact, …fields, blocked?}` → `{contact}` |
-| `support.contact.delete` | admin | `{ws, contact}`: the contact and all their conversations |
-| `support.conv.list` | viewer | `{ws, status?: open (default) \| pending \| snoozed \| resolved \| all, assignee?: me \| none \| <user>, team?, inbox?, label?, before?: [updated, id]}` → `{conversations, more, waiting?}`, latest activity first, 50 a page. `waiting` (first page only): whatever the filter, the open conversations with customer messages the caller has not read that are theirs or nobody's, `[{conversation, mine, unread}]`, at most 200 |
+| `support.contact.delete` | admin | `{ws, contact}`: the contact, all their conversations and files |
+| `support.contact.merge` | admin | `{ws, into, from}`: `from`'s conversations, channel ids and missing details move to `into`; replies still go to whom each conversation is with |
+| `support.contact.export` | admin | `{ws, contact}` → `{url}`: a ZIP of everything kept about them (JSON and their files), for a day |
+| `support.conv.list` | viewer | `{ws, status?: open (default) \| pending \| snoozed \| resolved \| all, assignee?: me \| none \| <user>, team?, inbox?, label?, priority?, mentioned?: true, q?, before?: [updated, id]}` → `{conversations, more, waiting?}`, latest activity first, 50 a page. `waiting` (first page only): whatever the filter, the open conversations with customer messages the caller has not read that are theirs or nobody's, `[{conversation, mine, unread}]`, at most 200 |
+| `support.conv.typing` | agent | `{ws, conversation, note?: true}`: told to the others and (not for a note) to a visitor on the site |
+| `support.conv.fields` | agent | `{ws, conversation, attrs}` (null removes) → `{conversation}` |
+| `support.conv.bulk` | agent | `{ws, conversations: [id] (≤ 100), do: assign \| status \| priority \| labels \| read, …that method's fields}` → `{done: [id], failed: [{conversation, error}]}` |
+| `support.labels` | viewer | `{ws}` → `{labels: [{label, count}]}` |
+| `support.macro.list` / `.save` / `.delete` | viewer / admin | `{ws}` / `{ws, macro?, name, actions}` / `{ws, macro}` → `{macros: [{id, name, actions}]}` (see **Macros**) |
+| `support.macro.run` | agent | `{ws, macro, conversation}` → `{conversation}` |
 | `support.conv.get` | viewer | `{ws, conversation}` → `{conversation}` |
 | `support.conv.messages` | viewer | `{ws, conversation, before?: id}` → `{messages, more}`, oldest first |
 | `support.conv.assign` | agent | `{ws, conversation, user?: <agent or above> \| null, team?: id \| null}` |
 | `support.conv.status` | agent | `{ws, conversation, status, snooze_until?}` (`snoozed` needs a time within a year) |
 | `support.conv.priority` | agent | `{ws, conversation, priority: none \| low \| medium \| high \| urgent}` |
 | `support.conv.labels` | agent | `{ws, conversation, add?: [label], remove?: [label]}`; at most 20, 1–40 characters, no commas |
-| `support.msg.send` | agent | `{ws, conversation, kind: reply \| note, text}` or, on WhatsApp, `{…, kind: template, template: {name, language, params: [text]}}` → `{message}`; a template must be one of the inbox's approved `templates` with exactly its `params` (no new lines, ≤ 1024 each); shares the message rate limit |
+| `support.msg.send` | agent | `{ws, conversation, kind: reply \| note, text, files?: [id] (≤ 10), seen?: message}` (`seen`: the last one on screen; `conflict` when a colleague has answered after it; `text` may be empty with files) or, on WhatsApp, `{…, kind: template, template: {name, language, params: [text]}}` → `{message}`; a template must be one of the inbox's approved `templates` with exactly its `params` (no new lines, ≤ 1024 each); shares the message rate limit |
 | `support.conv.read` | viewer | `{ws, conversation, message?}`: own read mark (default: the latest message); only moves forward; own devices get `support.conv.read {ws, conversation, message}` |
 | `support.canned.list` | viewer | `{ws}` → `{canned: [{id, short, text}]}` |
 | `support.canned.create` / `.update` / `.delete` | admin | `{ws, short, text}` → `{id}` / `{ws, canned, short?, text?}` / `{ws, canned}`; `short`: letters, digits, `-`, `_` (≤ 32), unique; `text` ≤ 4000 |
@@ -2731,7 +2743,7 @@ server's owner) or `"everyone"` (any verified account, at most `max_owned` works
 | `whatsapp` | `phone_number_id` (digits; needed), `waba_id` (digits; to read approved templates); `hook_key`, `verify_token` made by the server | `access_token`, `app_secret` |
 | `messenger` | `page_id` (digits; needed); `hook_key`, `verify_token` as above | `page_token`, `app_secret` |
 | `instagram` | `ig_id` (digits; needed); `hook_key`, `verify_token` as above | `access_token`, `app_secret` |
-| `widget` | `origins` (≤ 20, `https://host[:port]`), `color` (`#RRGGBB`), `greeting` (≤ 200), `position` (`right` \| `left`), `branding` (bool, default true); `key` is made by the server and read-only | — |
+| `widget` | `origins` (≤ 20, `https://host[:port]`), `color` (`#RRGGBB`), `greeting` (≤ 200), `position` (`right` \| `left`), `branding` (bool, default true), `calls` (bool), `form` (`off` \| `optional` \| `required`: name and e-mail before the first message), `articles` (bool: published articles can be searched), `reply_time` (bool, default true), `logo` (`data:image/png\|jpeg\|webp;base64,…`, ≤ 40 000); `key` is made by the server and read-only | — |
 
 `config` on update changes only the fields given. The site widget's visitor protocol is
 below (**Site widget**).
@@ -2741,22 +2753,67 @@ appear in answers, events or the audit log (it names which secrets changed). `st
 what magnup-omni last reported: `{ok, error, info: {bot_username?, address?}, at}`. The
 `telegram` and `email` kinds are run by magnup-omni (docs/OMNI-IC-PROTOKOL.md).
 
-**Contact:** `{id, name, email, phone, lang, attrs, blocked, created, updated}`. `attrs` is a
+**Contact:** `{id, name, email, phone, lang, attrs, blocked, verified, created, updated}` (`verified`: the site signed who they are). `attrs` is a
 flat object of short scalars (at most 8 KB).
 
 **Conversation:** `{id, inbox, contact: {id, name, email, phone}, status, priority,
 assignee, team, subject, snooze_until, created, updated, last_incoming, first_reply_at,
-resolved_at, labels, last, sla}`; `sla` is `{first_due, next_due, resolve_due, breached}`
+resolved_at, labels, last, sla, attrs, seen}`, `contact.verified`; `attrs`: its own fields; `seen`: the last reply the customer has read; in a search `hit: {message, kind, text}` is the line found; `sla` is `{first_due, next_due, resolve_due, breached}`
 (times or null; `breached` is a bit set: 1 first response, 2 next response, 4 resolution);
 `csat` is the customer's satisfaction rating (1–5) or null; `last` is `{kind: in | out, text (≤ 140 characters), created}`
 of the latest message to or from the customer, or null. Answers to `support.conv.list` and `support.conv.get` also carry
 `unread`: the caller's own count of customer messages after their read mark (events do not).
 
 **Message:** `{id, conversation, kind: in | out | note | system, author, text, delivery,
-error, template, auto, created}` (`template`: a WhatsApp template's name; `auto`: true for
+error, template, auto, files, created}` (`files`: `[{id, name, mime, size, width, height, url}]`, see **Files**; `template`: a WhatsApp template's name; `auto`: true for
 the out-of-hours reply, sent by the workspace with no `author`). `in` comes from the customer; `out` is a reply, with `delivery` `queued` →
 `sending` → `sent` → `delivered` → `read` (or `failed`, with the channel's reason in `error`); `note` never leaves the server; `system` holds
 machine-readable JSON (`{"event": "assigned" | "status", …}`) that apps turn into a sentence.
+
+### Files
+
+`POST /api/support/files/{ws}` (Bearer; the file is the body; `X-Filename`, percent-encoded) → `{file:
+{id, name, mime, size, width, height}}`; its uploader puts the `id` in `support.msg.send`'s `files`. ≤
+25 MB each, 10 a message; programs and scripts are refused; a workspace's total is its quota. An upload
+no message takes goes after a day. `url` is a path of this server, `/support/files/{id}/{name}?e&s`,
+signed for two days at most: anyone who has it can open it until then, nobody without. Only pictures
+open in place, everything else downloads (`nosniff`, a sandboxed CSP). Files go with their message.
+
+### Who sees an inbox
+
+A `restricted` inbox (and its conversations, customers known only there, events, notifications,
+mentions and reports' names) exists only for admins, the owner, the `users` and members of the `teams`
+given. For the others every id in it is `not_found`. Nobody can be assigned what they cannot see.
+Inboxes carry `restricted`; admins also get `access: {users, teams}`.
+
+### Own fields
+
+`settings.fields`: `[{key (a-z, 0-9, _), label, for: contact | conversation, type: text | number | date
+| list | check, options? (list)}]`, ≤ 30. Values are in the contact's or conversation's `attrs`.
+
+### Words filled in
+
+In canned replies (by the app when picked), macros, rules' replies and notes and the out-of-hours
+reply: `{{contact.name}}`, `.first_name`, `.email`, `.phone`, `{{conversation.id}}`, `{{agent.name}}`,
+and `{{contact.KEY}}` / `{{conversation.KEY}}` for own fields; `{{contact.name|dear customer}}` says what
+to write when there is none. Anything else in braces stays.
+
+### Macros
+
+`actions`: 1–10 of a rule's `assign` (`{me: true}`: whoever runs it), `team`, `label_add`,
+`label_remove`, `priority`, `status`, `reply`, `note`, and `{type: text, text}` (a reply). They are done
+in order as the caller, with the caller's rights, and stop at the first that fails.
+
+### Keeping times
+
+`settings.keep_days` (0: for good; 30–3650): resolved conversations untouched for longer are deleted
+with their files, checked every hour, then customers left without any (blocked ones stay).
+
+### Quotas
+
+`[support.quota]` (`agents`, `inboxes`, `files_mb`, `conversations`, `ai_calls`; 0: no limit), or a
+workspace's own from the server's panel. `conversations` (a month) only warns: a customer's message is
+never refused; the workspace has `over: true`. A workspace the server's owner `suspended` is read-only.
 
 ### Business hours and SLA
 
@@ -2780,12 +2837,13 @@ next round. Changing the settings recomputes the open conversations.
 ### Automation rules
 
 `{id, name, enabled, trigger, match, conditions, actions, stop, position, runs, last_run,
-created, updated}`. When `trigger` happens to a conversation and its `conditions` hold (all
+created, updated, after}`. When `trigger` happens to a conversation and its `conditions` hold (all
 of them, or `match: any`; none: always), the `actions` run in order. Rules run by `position`;
 one with `stop` ends the round when it matched.
 
 Triggers: `conv.created` (a customer's first message; `msg.in` follows it), `msg.in` (every
-customer message), `conv.status` and `conv.assigned` (an agent's change), `sla.missed`.
+customer message), `conv.status` and `conv.assigned` (an agent's change), `sla.missed`,
+`conv.waiting` (the customer has waited `after` minutes, 1–10080, for an answer; once for each wait).
 **Only people trigger rules:** what a rule does never triggers another. A rule runs at most
 3 times an hour on one conversation (the run is kept with `limited: true`).
 
@@ -2802,6 +2860,8 @@ Conditions `{field, op, value}`:
 | `team`, `assignee` | `is` | `none` \| `any` |
 | `hours` | `is` | `open` \| `closed` |
 | `label` | `has`, `not_has` | a label |
+| `attr` with `on: contact \| conversation` and `key` | `is`, `is_not` | the own field's value |
+| | `set`, `not_set` | — |
 
 Text is compared folded: lower case, with Turkish İ and ı read as i.
 
@@ -2817,7 +2877,7 @@ account's address; ≤ 200 a day per workspace; the customer's words are not in 
 added and its team set; skipped with `ai_off`). Everything named is
 checked when the rule is saved and again when it runs; an action that cannot run is
 skipped, and its run says why (`nobody_available`, `not_member`, `no_team`, `no_canned`,
-`unchanged`, `too_many_labels`, `no_webhook`, `webhook_off`, `no_mail`, `mail_limit`). System lines written by a rule have `by: null` and `rule`
+`cannot_see`, `unchanged`, `too_many_labels`, `no_webhook`, `webhook_off`, `no_mail`, `mail_limit`). System lines written by a rule have `by: null` and `rule`
 (its name).
 
 ### Assistant
@@ -2921,7 +2981,13 @@ and who has the conversation, or null) ·
 `support.canned {ws, canned}` · `support.msg.updated {ws, message}` (a reply's delivery) ·
 `support.sla.missed {ws, conversation, kinds: ["first" | "next" | "resolve"]}` (apps alert
 the assignee, or everyone when nobody is assigned). ·
-`support.rules {ws, rules}` (to admins and owners).
+`support.rules {ws, rules}` (to admins and owners) ·
+`support.typing {ws, conversation, user | null (the customer), note}` (fades after 5 s) ·
+`support.conv.seen {ws, conversation, message}` (the customer has read up to it) ·
+`support.mentioned {ws, conversation, message, by, customer, text}` (to whom a note names as
+`@username`) · `support.macros {ws, macros}` · `support.conv.removed {ws, conversations}` ·
+`support.contact.removed` has `into` after a merge · `support.member.notify {ws, notify}` and
+`support.member.views {ws, views}` (own devices).
 
 ### Phones and browsers (§13)
 
@@ -2945,16 +3011,26 @@ Support page. A tap opens that conversation.
 the support centre is off or the key is not an enabled widget's, and 403 unless the
 browser's `Origin` is one of the inbox's `origins`. Frames (JSON):
 
-- visitor → `{t: "hello", visitor?: token, name?, email?}`, first, within 10 s;
+- visitor → `{t: "hello", visitor?: token, name?, email?, identity?}`, first, within 10 s;
 - server → `{t: "welcome", visitor?: token (only when newly made), config: {title, color,
-  greeting, position, branding}, messages: [VisitorMsg]}` (their latest conversation);
+  greeting, position, branding, calls, form, articles, open, reply_minutes, logo}, messages:
+  [VisitorMsg], read, upload}` (their latest conversation; `form` is `off` once we can get back to
+  them, and `optional` out of hours where it is off; `open`: in opening hours; `reply_minutes`: the
+  median first reply of 30 days, once there are 5, under a day; `upload`: a ticket for files, for as
+  long as the connection);
+- visitor → `{t: "who", name, email}` → `{t: "who", ok}`: fills in what is not known; never `verified`;
+- visitor → `{t: "articles", q}` → `{t: "articles", q, items: [{id, title, text}]}` (≤ 5, published ones);
+- `POST /support/widget/files?key=KEY` (`X-Visitor: <upload ticket>`, `X-Filename`) → `{file: id}`,
+  ≤ 10 MB; then `files: [id]` in `msg`;
+- visitor → `{t: "typing"}`, `{t: "read", id}`; server → the same, about the agent;
 - visitor → `{t: "msg", id, text}` (≤ 2000 characters; a burst of 5, then one every 3 s) →
   `{t: "ack", id, message}`;
 - visitor → `{t: "survey", rating: 1–5, comment?}` (answers the satisfaction survey of their
   latest conversation; again to change it or add a comment) → `{t: "survey", rating}` or
   `{t: "error", code: "error"}`;
 - server → `{t: "msg", message}` (an agent's reply, or their own from another tab) ·
-  `{t: "error", code: too_long | too_fast | busy | closed | error}`.
+  `{t: "error", code: too_long | too_fast | busy | closed | who | email | identity | error}` (`who`:
+  the required form is missing).
 
 VisitorMsg is `{id, from: me | agent, name, text, ts, survey?: {rating}}` (`survey` marks a
 satisfaction survey: `rating` is null until answered); `name` is the agent's display name
@@ -2963,6 +3039,11 @@ reach a visitor. The visitor token is 32 random bytes; the server keeps only its
 the contact's id on the inbox (`v:<hex>`). Limits: 10 visitor connections per address,
 5000 on the server, 30 new conversations per inbox per minute. Replies in a widget inbox
 are `sent` at once (no connector).
+
+**Signed-in customers.** `identity: {id, email?, name?, exp, hash}`: `hash` is the HMAC-SHA256 (hex) of
+`id\nemail\nname\nexp` under the secret `support.identity.new` gave; `exp` in seconds, at most 30 days
+ahead. A right one is the same `verified` contact on every device; a wrong one is an unknown visitor and
+an `identity` error for the page's developer. Examples: docs/DESTEK-API.md §3.
 
 ### Calls with a site's visitor (K3e)
 

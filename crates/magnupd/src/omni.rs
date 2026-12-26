@@ -56,10 +56,16 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/omni/v1/outbox", post(outbox))
         .route("/omni/v1/delivery", post(delivery))
         .route("/omni/v1/templates", post(templates))
+        .route("/omni/v1/media", post(media))
+        .route("/omni/v1/media/{id}", post(media_done))
         .layer(DefaultBodyLimit::max(256 * 1024))
+        .route("/omni/v1/files/{id}", get(file_get).post(file_put).layer(DefaultBodyLimit::max(crate::support_files::MAX_CHANNEL + 1024)))
         .merge(crate::omni_bridges::router())
         .with_state(app)
 }
+
+/// When magnup-omni last asked for something (0: not since the server started).
+pub static LAST_SEEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -79,6 +85,7 @@ pub(crate) fn authorized(app: &App, headers: &HeaderMap) -> Result<(), Response>
     if !ct_eq(got.as_bytes(), want.as_bytes()) {
         return Err((StatusCode::UNAUTHORIZED, "bad token").into_response());
     }
+    LAST_SEEN.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
@@ -183,7 +190,92 @@ async fn templates(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Jso
     Json(json!({"templates": list.as_array().map(Vec::len).unwrap_or(0)})).into_response()
 }
 
-/// `POST /omni/v1/inbound {inbox, sender, name?, email?, phone?, external_id?, subject?, text}`
+/// `POST /omni/v1/files/{inbox}`: a file a customer sent (the body; `X-Filename`), to be named in
+/// `inbound {files}` → `{file}`; `{refused: kind | size}` for one that is not taken. With
+/// `X-Media: id` it is the medium `/omni/v1/media` asked for, and goes into its message.
+async fn file_put(State(app): State<Arc<App>>, axum::extract::Path(inbox): axum::extract::Path<i64>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+    use crate::support_files as files;
+    if let Err(r) = authorized(&app, &headers) {
+        return r;
+    }
+    let ws: Option<i64> = app.db.lock().unwrap().query_row("SELECT workspace_id FROM sp_inboxes WHERE id = ?1", [inbox], |r| r.get(0)).optional().ok().flatten();
+    let Some(ws) = ws else { return (StatusCode::NOT_FOUND, "no such inbox").into_response() };
+    let name = files::clean_name(files::text(&headers, "x-filename"));
+    if files::risky(&name) {
+        return Json(json!({"refused": "kind"})).into_response();
+    }
+    if body.is_empty() || body.len() > files::MAX_CHANNEL {
+        return Json(json!({"refused": "size"})).into_response();
+    }
+    let medium: Option<i64> = files::text(&headers, "x-media").parse().ok();
+    let r = tokio::task::spawn_blocking(move || {
+        let f = files::store(&app, &files::New { ws, inbox: Some(inbox), owner: "omni", name: &name, mime: files::text(&headers, "content-type") }, &body)?;
+        if let Some(m) = medium {
+            support::media_arrived(&app, inbox, m, f["id"].as_str().unwrap_or(""));
+        }
+        Ok(f["id"].clone())
+    })
+    .await;
+    match r {
+        Ok(Ok(id)) => Json(json!({"file": id})).into_response(),
+        // No room: the message still comes, with the file's name.
+        Ok(Err(files::Refused::Full)) => Json(json!({"refused": "size"})).into_response(),
+        Ok(Err(e)) => files::refusal(e),
+        Err(_) => internal("file"),
+    }
+}
+
+/// `GET /omni/v1/files/{id}`: the bytes of a file a reply carries.
+async fn file_get(State(app): State<Arc<App>>, axum::extract::Path(id): axum::extract::Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = authorized(&app, &headers) {
+        return r;
+    }
+    match tokio::task::spawn_blocking(move || crate::support_files::read(&app, &id)).await {
+        Ok(Some((_, _, bytes))) => bytes.into_response(),
+        _ => (StatusCode::NOT_FOUND, "no such file").into_response(),
+    }
+}
+
+/// `POST /omni/v1/media {limit?}` → `{items: [{id, inbox, ref}]}`: media Meta's webhooks only
+/// named. Taken for two minutes; five tries, then given up.
+async fn media(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<Value>) -> Response {
+    if let Err(r) = authorized(&app, &headers) {
+        return r;
+    }
+    let limit = p.get("limit").and_then(Value::as_i64).unwrap_or(10).clamp(1, 50);
+    let now = now_ms();
+    let c = app.db.lock().unwrap();
+    let r = (|| -> rusqlite::Result<Vec<Value>> {
+        let tx = c.unchecked_transaction()?;
+        tx.execute("DELETE FROM sp_media WHERE tries >= 5 AND next_at <= ?1", [now])?;
+        let rows: Vec<(i64, i64, String)> = tx
+            .prepare_cached("SELECT id, inbox_id, ref FROM sp_media WHERE next_at <= ?1 ORDER BY next_at LIMIT ?2")?
+            .query_map([now, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, _, _) in &rows {
+            tx.execute("UPDATE sp_media SET tries = tries + 1, next_at = ?1 WHERE id = ?2", [now + 120_000, *id])?;
+        }
+        tx.commit()?;
+        Ok(rows.into_iter().map(|(id, inbox, r)| json!({"id": id, "inbox": inbox, "ref": serde_json::from_str::<Value>(&r).unwrap_or_default()})).collect())
+    })();
+    match r {
+        Ok(items) => Json(json!({"items": items})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// `POST /omni/v1/media/{id}`: it cannot be fetched (gone, too big, a program): given up.
+async fn media_done(State(app): State<Arc<App>>, axum::extract::Path(id): axum::extract::Path<i64>, headers: HeaderMap) -> Response {
+    if let Err(r) = authorized(&app, &headers) {
+        return r;
+    }
+    match app.db.lock().unwrap().execute("DELETE FROM sp_media WHERE id = ?1", [id]) {
+        Ok(_) => Json(json!({})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// `POST /omni/v1/inbound {inbox, sender, name?, email?, phone?, external_id?, subject?, text, files?}`
 /// → `{result: new | duplicate | dropped, conversation?, message?}`.
 async fn inbound(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<Value>) -> Response {
     if let Err(r) = authorized(&app, &headers) {
@@ -191,7 +283,8 @@ async fn inbound(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<
     }
     let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
     let Some(inbox) = p.get("inbox").and_then(Value::as_i64) else { return bad("inbox") };
-    let m = Inbound { inbox, sender: s("sender"), name: s("name"), email: s("email"), phone: s("phone"), external_id: p.get("external_id").and_then(Value::as_str), subject: s("subject"), text: s("text") };
+    let Some(files) = crate::support_files::ids(p.get("files")) else { return bad("files") };
+    let m = Inbound { inbox, sender: s("sender"), name: s("name"), email: s("email"), phone: s("phone"), external_id: p.get("external_id").and_then(Value::as_str), subject: s("subject"), text: s("text"), files, owner: "omni", ..Default::default() };
     match support::ingest(&app, &m) {
         Ok(Ingested::New { conversation, message }) => Json(json!({"result": "new", "conversation": conversation, "message": message})).into_response(),
         Ok(Ingested::Duplicate) => Json(json!({"result": "duplicate"})).into_response(),
@@ -218,7 +311,7 @@ async fn outbox(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<V
         let rows: Vec<Value> = tx
             .prepare(&format!(
                 "SELECT m.id, m.inbox_id, i.kind, m.body, m.created, v.id, v.subject, k.name, k.email,
-                        (SELECT external_id FROM sp_contact_ids WHERE contact_id = v.contact_id AND inbox_id = m.inbox_id ORDER BY id LIMIT 1),
+                        COALESCE(v.sender, (SELECT external_id FROM sp_contact_ids WHERE contact_id = v.contact_id AND inbox_id = m.inbox_id ORDER BY id LIMIT 1)),
                         (SELECT external_id FROM sp_messages WHERE conversation_id = v.id AND kind = 'in' AND external_id IS NOT NULL ORDER BY id DESC LIMIT 1),
                         (SELECT username FROM users WHERE id = m.author_id), m.template
                  FROM sp_messages m JOIN sp_inboxes i ON i.id = m.inbox_id JOIN sp_conversations v ON v.id = m.conversation_id
@@ -236,6 +329,12 @@ async fn outbox(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<V
                 }))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let mut rows = rows;
+        for r in rows.iter_mut() {
+            let mut f = Value::Array(crate::support_files::of(&tx, r["id"].as_i64().unwrap_or(0))?);
+            crate::support_files::with_base(&mut f, &app.public_url());
+            r["files"] = f;
+        }
         for r in &rows {
             tx.execute("UPDATE sp_messages SET delivery = 'sending', claimed_at = ?1 WHERE id = ?2 AND delivery = 'queued'", params![now, r["id"].as_i64()])?;
         }

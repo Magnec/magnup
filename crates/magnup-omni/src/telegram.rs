@@ -6,7 +6,7 @@
 //! customer. The bot token is in every address; errors are reported without the address
 //! ([`crate::clean_err`]).
 
-use crate::{clean_err, Magnupd, Sent, Settings};
+use crate::{clean_err, stopped, Attached, Magnupd, Sent, Settings};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +28,10 @@ impl Bot {
 
     /// One Bot API call: its `result`, or Telegram's description (and `retry_after`).
     async fn call(&self, method: &str, body: Value) -> Result<Value, (u16, String, Option<u64>)> {
-        let r = self.http.post(self.url(method)).json(&body).send().await.map_err(|e| (0, clean_err(e), None))?;
+        Self::answer(self.http.post(self.url(method)).json(&body).send().await.map_err(|e| (0, clean_err(e), None))?).await
+    }
+
+    async fn answer(r: reqwest::Response) -> Result<Value, (u16, String, Option<u64>)> {
         let status = r.status().as_u16();
         let v: Value = r.json().await.map_err(|e| (status, clean_err(e), None))?;
         if v["ok"] == true {
@@ -38,17 +41,40 @@ impl Bot {
         Err((status, desc, v["parameters"]["retry_after"].as_u64()))
     }
 
-    /// Sends one reply (in parts when longer than Telegram allows).
-    pub async fn send(&self, item: &Value) -> Sent {
+    /// A photo or file to a chat. The form is built anew for each try.
+    async fn send_file(&self, chat: &str, f: &Attached) -> Result<Value, (u16, String, Option<u64>)> {
+        // Telegram shows pictures of up to 10 MB in the chat; the rest goes as files.
+        let photo = matches!(f.mime.as_str(), "image/jpeg" | "image/png" | "image/webp") && f.bytes.len() <= 10 * 1024 * 1024;
+        let (method, field) = if photo { ("sendPhoto", "photo") } else { ("sendDocument", "document") };
+        let part = reqwest::multipart::Part::bytes(f.bytes.clone()).file_name(f.name.clone());
+        let form = reqwest::multipart::Form::new().text("chat_id", chat.to_string()).part(field, part);
+        let r = self.http.post(self.url(method)).multipart(form).timeout(Duration::from_secs(120)).send().await.map_err(|e| (0, clean_err(e), None))?;
+        Self::answer(r).await
+    }
+
+    /// Fetches what a customer sent (Telegram gives bots files of up to 20 MB).
+    async fn fetch(&self, file_id: &str) -> Result<Vec<u8>, bool> {
+        let f = self.call("getFile", json!({"file_id": file_id})).await.map_err(|(s, _, _)| (400..429).contains(&s))?;
+        let path = f["file_path"].as_str().filter(|p| !p.contains("..") && !p.contains(['?', '#'])).ok_or(true)?;
+        Ok(crate::download(self.http.get(format!("{}/file/bot{}/{path}", self.api, self.token))).await?.1)
+    }
+
+    /// Sends one reply (in parts when longer than Telegram allows), then its files.
+    pub async fn send(&self, item: &Value, files: Vec<Attached>) -> Sent {
         let Some(chat) = item["to"]["external_id"].as_str().filter(|c| !c.is_empty()) else {
             return Sent::Failed("no Telegram chat for this customer".into());
         };
         let text = item["text"].as_str().unwrap_or("");
         let mut first: Option<String> = None;
-        for part in split(text, MAX_TEXT) {
+        let texts = split(text, MAX_TEXT);
+        for n in 0..texts.len() + files.len() {
             let mut tries = 0;
             loop {
-                match self.call("sendMessage", json!({"chat_id": chat, "text": part})).await {
+                let r = match texts.get(n) {
+                    Some(part) => self.call("sendMessage", json!({"chat_id": chat, "text": part})).await,
+                    None => self.send_file(chat, &files[n - texts.len()]).await,
+                };
+                match r {
                     Ok(m) => {
                         if first.is_none() {
                             first = m["message_id"].as_i64().map(|id| format!("{chat}:{id}"));
@@ -61,8 +87,8 @@ impl Bot {
                         tokio::time::sleep(Duration::from_secs(retry.unwrap_or(1).min(60))).await;
                         let _ = d;
                     }
-                    Err((0, e, _)) => return Sent::Later(e),
-                    Err((s, _, _)) if s >= 500 || s == 429 => return Sent::Later(format!("Telegram {s}")),
+                    Err((0, e, _)) => return stopped(&first, Sent::Later(e)),
+                    Err((s, _, _)) if s >= 500 || s == 429 => return stopped(&first, Sent::Later(format!("Telegram {s}"))),
                     // Blocked by the user, chat not found, bad request: for good.
                     Err((_, d, _)) => return Sent::Failed(d),
                 }
@@ -89,8 +115,8 @@ pub fn inbound_of(inbox: i64, u: &Value) -> Option<Value> {
     }
     let chat = m["chat"]["id"].as_i64()?;
     let id = m["message_id"].as_i64()?;
-    let text = m["text"].as_str().or(m["caption"].as_str()).map(str::to_string).unwrap_or_else(|| {
-        // Not supported yet: the agent at least sees what came.
+    let text = m["text"].as_str().or(m["caption"].as_str()).map(str::to_string).or_else(|| place_or_person(m)).unwrap_or_else(|| {
+        // Stands until the file itself is here; stays when it cannot be fetched.
         let kind = ["photo", "document", "voice", "audio", "video", "video_note", "sticker", "location", "contact"]
             .into_iter()
             .find(|k| !m[*k].is_null())
@@ -101,6 +127,34 @@ pub fn inbound_of(inbox: i64, u: &Value) -> Option<Value> {
     Some(json!({
         "inbox": inbox, "sender": chat.to_string(), "name": name, "external_id": format!("{chat}:{id}"), "text": text,
     }))
+}
+
+fn place_or_person(m: &Value) -> Option<String> {
+    if let (Some(a), Some(b)) = (m["location"]["latitude"].as_f64(), m["location"]["longitude"].as_f64()) {
+        return Some(format!("📍 {a}, {b}"));
+    }
+    let k = &m["contact"];
+    let phone = k["phone_number"].as_str()?;
+    let name = [k["first_name"].as_str(), k["last_name"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    Some(format!("👤 {name} {phone}"))
+}
+
+/// The file in a message: (Telegram's id, name, type).
+pub fn file_of(u: &Value) -> Option<(String, String, String)> {
+    let m = &u["message"];
+    // Sizes of one photo, the largest last.
+    if let Some(p) = m["photo"].as_array().and_then(|l| l.last()) {
+        return Some((p["file_id"].as_str()?.to_string(), "photo.jpg".into(), "image/jpeg".into()));
+    }
+    for (k, mime) in [("document", ""), ("voice", "audio/ogg"), ("audio", "audio/mpeg"), ("video", "video/mp4"), ("video_note", "video/mp4"), ("sticker", "image/webp")] {
+        let f = &m[k];
+        if let Some(id) = f["file_id"].as_str() {
+            let mime = f["mime_type"].as_str().unwrap_or(mime).to_string();
+            let name = f["file_name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| crate::name_for(k, &mime));
+            return Some((id.to_string(), name, mime));
+        }
+    }
+    None
 }
 
 /// Starts an inbox's bot: checks the token (`getMe`), reports the bot's name, then polls.
@@ -150,7 +204,17 @@ async fn poll(inbox: i64, bot: Arc<Bot>, api: Magnupd, wait: u64) {
                 backoff = 1;
                 for u in updates.as_array().cloned().unwrap_or_default() {
                     let Some(uid) = u["update_id"].as_i64() else { continue };
-                    if let Some(msg) = inbound_of(inbox, &u) {
+                    if let Some(mut msg) = inbound_of(inbox, &u) {
+                        if let Some((fid, name, mime)) = file_of(&u) {
+                            if let Ok(bytes) = bot.fetch(&fid).await {
+                                if let Ok(Some(f)) = api.put_file(inbox, &name, &mime, bytes, None).await {
+                                    msg["files"] = json!([f]);
+                                    if u["message"]["caption"].is_null() {
+                                        msg["text"] = json!("");
+                                    }
+                                }
+                            }
+                        }
                         // Not handed over (magnupd down): stop here; Telegram gives it again.
                         if let Err(e) = api.inbound(msg).await {
                             tracing::warn!("kutu {inbox}: {e}");
@@ -190,6 +254,12 @@ mod tests {
         assert!(inbound_of(3, &json!({"update_id": 2, "edited_message": {}})).is_none());
         let photo = json!({"update_id": 3, "message": {"message_id": 8, "chat": {"id": 42, "type": "private"}, "from": {"first_name": "Ali"}, "photo": [{}]}});
         assert_eq!(inbound_of(3, &photo).unwrap()["text"], "📎 [photo]");
+        let doc = json!({"message": {"document": {"file_id": "F1", "file_name": "fatura.pdf", "mime_type": "application/pdf"}}});
+        assert_eq!(file_of(&doc).unwrap(), ("F1".into(), "fatura.pdf".into(), "application/pdf".into()));
+        assert_eq!(file_of(&json!({"message": {"photo": [{"file_id": "s"}, {"file_id": "L"}]}})).unwrap().0, "L");
+        assert!(file_of(&json!({"message": {"text": "x"}})).is_none());
+        let loc = json!({"message": {"message_id": 8, "chat": {"id": 42, "type": "private"}, "from": {"first_name": "Ali"}, "location": {"latitude": 41.01, "longitude": 28.97}}});
+        assert_eq!(inbound_of(3, &loc).unwrap()["text"], "📍 41.01, 28.97");
         let cap = json!({"update_id": 4, "message": {"message_id": 9, "chat": {"id": 42, "type": "private"}, "from": {"first_name": "Ali"}, "photo": [{}], "caption": "fatura"}});
         assert_eq!(inbound_of(3, &cap).unwrap()["text"], "fatura");
     }

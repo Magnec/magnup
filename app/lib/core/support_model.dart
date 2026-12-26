@@ -23,8 +23,11 @@ const supportRoles = ['viewer', 'agent', 'admin', 'owner'];
 int supportRank(String role) => supportRoles.indexOf(role);
 
 class SupportWs {
-  SupportWs(this.id, this.name, this.role, [this.settings = const {}, this.ai = false]);
-  factory SupportWs.fromJson(Map<String, dynamic> j) => SupportWs(_i(j['id']), _s(j['name']), _s(j['role']), _m(j['settings']) ?? const {}, j['ai'] == true);
+  SupportWs(this.id, this.name, this.role, [this.settings = const {}, this.ai = false, this.suspended = false, this.over = false]);
+  factory SupportWs.fromJson(Map<String, dynamic> j) => SupportWs(_i(j['id']), _s(j['name']), _s(j['role']), _m(j['settings']) ?? const {}, j['ai'] == true, j['suspended'] == true, j['over'] == true);
+
+  /// Stopped by the server's owner (read only); more conversations this month than planned.
+  final bool suspended, over;
   final int id;
 
   /// The workspace has turned the assistant on.
@@ -34,8 +37,85 @@ class SupportWs {
 
   /// timezone, hours {days, holidays, auto_reply}, sla {enabled, business_hours, default, urgent, high}.
   Map<String, dynamic> settings;
-  bool get canWrite => supportRank(role) >= supportRank('agent');
+  bool get canWrite => !suspended && supportRank(role) >= supportRank('agent');
   bool get isAdmin => supportRank(role) >= supportRank('admin');
+}
+
+/// A field the workspace defined for its customers or conversations.
+class SupportField {
+  SupportField(this.key, this.label, this.on, this.type, this.options);
+  SupportField.fromJson(Map<String, dynamic> j)
+      : key = _s(j['key']),
+        label = _s(j['label']),
+        on = _s(j['for']),
+        type = _s(j['type']),
+        options = [for (final o in _l(j['options'])) if (o is String) o];
+  final String key, label, on, type;
+  final List<String> options;
+  Map<String, dynamic> toJson() => {'key': key, 'label': label, 'for': on, 'type': type, if (type == 'list') 'options': options};
+}
+
+/// A photo or file of a message; [url] is the server's path (or, from other places, whole).
+class SupportFile {
+  SupportFile.fromJson(Map<String, dynamic> j)
+      : id = _s(j['id']),
+        name = _s(j['name']),
+        mime = _s(j['mime']),
+        url = _s(j['url']),
+        size = _i(j['size']),
+        width = _oi(j['width']),
+        height = _oi(j['height']);
+  final String id, name, mime, url;
+  final int size;
+  final int? width, height;
+
+  String address(String server) => url.startsWith('/') ? '${server.replaceAll(RegExp(r'/+$'), '')}$url' : url;
+}
+
+/// A customer's whole record (`support.contact.get`).
+class SupportContact {
+  SupportContact.fromJson(Map<String, dynamic> j)
+      : id = _i(j['id']),
+        name = _s(j['name']),
+        email = _s(j['email']),
+        phone = _s(j['phone']),
+        lang = _s(j['lang']),
+        attrs = _m(j['attrs']) ?? const {},
+        blocked = j['blocked'] == true,
+        verified = j['verified'] == true,
+        updated = _i(j['updated']),
+        inboxes = [for (final x in supportMaps(j['identities'])) _i(x['inbox'])],
+        history = [for (final x in supportMaps(j['history'])) SupportConv.fromJson(x)];
+  final int id, updated;
+  final String name, email, phone, lang;
+  final Map<String, dynamic> attrs;
+
+  /// The website signed who they are.
+  final bool blocked, verified;
+
+  /// The channels they are known on.
+  final List<int> inboxes;
+  final List<SupportConv> history;
+  String get who => name.isNotEmpty ? name : (email.isNotEmpty ? email : phone);
+}
+
+/// Several actions under one name (`support.macro.*`).
+class SupportMacro {
+  SupportMacro.fromJson(Map<String, dynamic> j)
+      : id = _i(j['id']),
+        name = _s(j['name']),
+        actions = supportMaps(j['actions']);
+  final int id;
+  final String name;
+  final List<Map<String, dynamic>> actions;
+}
+
+/// Somebody is writing in a conversation: an agent, or the customer ([user] null).
+class SupportTyping {
+  SupportTyping(this.user, this.note, this.at);
+  final String? user;
+  final bool note;
+  final int at;
 }
 
 class SupportInvite {
@@ -66,7 +146,7 @@ class SupportTeam {
 /// An automation rule (PROTOCOL §41 **Automation rules**): kept as the server sends it, so
 /// the editor sends back exactly the conditions and actions it did not touch.
 class SupportRule {
-  SupportRule(this.id, this.name, this.enabled, this.trigger, this.any, this.conditions, this.actions, this.stop, this.runs, this.lastRun);
+  SupportRule(this.id, this.name, this.enabled, this.trigger, this.any, this.conditions, this.actions, this.stop, this.runs, this.lastRun, [this.after]);
   factory SupportRule.fromJson(Map<String, dynamic> j) => SupportRule(
         _i(j['id']),
         _s(j['name']),
@@ -78,7 +158,11 @@ class SupportRule {
         j['stop'] == true,
         _i(j['runs']),
         _oi(j['last_run']),
+        _oi(j['after']),
       );
+
+  /// `conv.waiting`: how many minutes the customer has waited.
+  final int? after;
   final int id;
   final String name, trigger;
   final bool enabled, any, stop;
@@ -148,6 +232,14 @@ class SupportInbox {
         color = _s(_m(j['config'])?['color']),
         left = _m(j['config'])?['position'] == 'left',
         calls = _m(j['config'])?['calls'] == true,
+        identity = _m(j['config'])?['identity'] == true,
+        form = _s(_m(j['config'])?['form']).isEmpty ? 'off' : _s(_m(j['config'])?['form']),
+        articles = _m(j['config'])?['articles'] == true,
+        replyTime = _m(j['config'])?['reply_time'] != false,
+        logo = _s(_m(j['config'])?['logo']),
+        restricted = j['restricted'] == true,
+        accessUsers = [for (final u in _l(_m(j['access'])?['users'])) if (u is String) u],
+        accessTeams = [for (final t in _l(_m(j['access'])?['teams'])) _i(t)],
         branding = _m(j['config'])?['branding'] != false;
   final int id;
   final String kind, name, statusError, botUsername, widgetKey, address, hookKey, verifyToken;
@@ -162,6 +254,19 @@ class SupportInbox {
   /// The site widget's look: its first words, its colour (#RRGGBB), its corner, "by Magnup".
   final String greeting, color;
   final bool left, branding;
+
+  /// The widget: name and e-mail before the first message (off | optional | required), help
+  /// topics, how soon an answer usually comes, a small picture (`data:` address).
+  final String form, logo;
+  final bool articles, replyTime;
+
+  /// The site signs who its signed-in customers are.
+  final bool identity;
+
+  /// Only [accessUsers], the members of [accessTeams] and admins see it.
+  final bool restricted;
+  final List<String> accessUsers;
+  final List<int> accessTeams;
 
   /// A site's visitors and the agents may talk (sound and video).
   final bool calls;
@@ -186,6 +291,9 @@ class SupportConv {
         contactName = _s(_m(j['contact'])?['name']),
         contactEmail = _s(_m(j['contact'])?['email']),
         contactPhone = _s(_m(j['contact'])?['phone']),
+        verified = _m(j['contact'])?['verified'] == true,
+        attrs = _m(j['attrs']) ?? const {},
+        hit = _s(_m(j['hit'])?['text']),
         status = _s(j['status']),
         priority = _s(j['priority']),
         assignee = j['assignee'] is String ? j['assignee'] as String : null,
@@ -205,6 +313,15 @@ class SupportConv {
         resolveDue = _oi(_m(j['sla'])?['resolve_due']),
         breached = _i(_m(j['sla'])?['breached']),
         unread = unread ?? _i(j['unread']);
+
+  /// The website vouched for the customer.
+  final bool verified;
+
+  /// The conversation's own fields.
+  final Map<String, dynamic> attrs;
+
+  /// In a search: the line that matched.
+  final String hit;
 
   final int id, inbox, contactId, created, updated;
   final String contactName, contactEmail, contactPhone, status, priority, subject, lastKind, lastText;
@@ -242,8 +359,13 @@ class SupportWaiting {
 }
 
 class SupportMsg {
+  /// The same message, read by the customer.
+  SupportMsg seen() => SupportMsg.fromJson({..._json, 'delivery': 'read'});
+  final Map<String, dynamic> _json;
+
   SupportMsg.fromJson(Map<String, dynamic> j)
-      : id = _i(j['id']),
+      : _json = j,
+        id = _i(j['id']),
         conversation = _i(j['conversation']),
         kind = _s(j['kind']),
         author = j['author'] is String ? j['author'] as String : null,
@@ -254,7 +376,9 @@ class SupportMsg {
         auto = j['auto'] == true,
         via = j['via'] is String ? j['via'] as String : null,
         bot = j['bot'] == true,
+        files = [for (final f in supportMaps(j['files'])) SupportFile.fromJson(f)],
         created = _i(j['created']);
+  final List<SupportFile> files;
   final int id, conversation, created;
   final String kind, text;
   final String? author, delivery;
@@ -382,7 +506,7 @@ class SupportAsk {
 }
 
 class SupportAlert {
-  SupportAlert(this.title, this.body, {this.invite = false, this.sla = false, this.handoff = false, this.ask = false, this.conv});
+  SupportAlert(this.title, this.body, {this.invite = false, this.sla = false, this.handoff = false, this.ask = false, this.mention = false, this.conv});
   final String title, body;
   final bool invite;
 
@@ -395,6 +519,9 @@ class SupportAlert {
   /// A visitor of the site asks to be called.
   final bool ask;
 
+  /// A colleague named me in a note ([title]: who, [body]: the note).
+  final bool mention;
+
   /// The conversation a click opens.
   final int? conv;
 }
@@ -405,6 +532,17 @@ class SupportData {
   int? wsId;
   SupportFilter filter = SupportFilter.mine;
   String status = 'open';
+
+  /// Narrower still: a team, a channel, a label, a priority, notes that name me; and words.
+  int? byTeam, byInbox;
+  String? byLabel, byPriority;
+  bool mentioned = false;
+  String query = '';
+  int get narrowed => [byTeam, byInbox, byLabel, byPriority, if (mentioned) true].whereType<Object>().length;
+
+  /// Conversations chosen for one action on all of them; null: not choosing.
+  Set<int>? chosen;
+
   List<SupportConv> convs = [];
   bool more = false;
   bool loading = false;
@@ -420,6 +558,84 @@ class SupportData {
   List<SupportCanned> canned = [];
   List<SupportInbox> inboxes = [];
   List<SupportTeam> teams = [];
+  List<SupportMacro> macros = [];
+
+  /// Customers' records as last read, by id.
+  final Map<int, SupportContact> contacts = {};
+
+  /// Being read (null), or why they could not be: not asked for again by themselves.
+  final Map<int, String?> contactAsked = {};
+
+  /// Who is writing, by conversation.
+  final Map<int, SupportTyping> typing = {};
+
+  /// My saved views of the list, as the server keeps them.
+  List<Map<String, dynamic>> views = [];
+
+  /// The list as it is narrowed now, as a view.
+  Map<String, dynamic> view(String name) => {
+        'name': name,
+        'filter': filter.name,
+        'status': status,
+        'mentioned': mentioned,
+        if (byPriority != null) 'priority': byPriority,
+        if (byTeam != null) 'team': byTeam,
+        if (byInbox != null) 'inbox': byInbox,
+        if (byLabel != null) 'label': byLabel,
+      };
+  bool shows(Map<String, dynamic> v) => query.isEmpty && const ['filter', 'status', 'priority', 'team', 'inbox', 'label'].every((k) => view('')[k] == v[k]) && mentioned == (v['mentioned'] == true);
+
+  void take(Map<String, dynamic> v) {
+    filter = SupportFilter.values.firstWhere((f) => f.name == v['filter'], orElse: () => SupportFilter.all);
+    status = _s(v['status']);
+    mentioned = v['mentioned'] == true;
+    byPriority = v['priority'] is String ? v['priority'] as String : null;
+    byLabel = v['label'] is String ? v['label'] as String : null;
+    // What is gone (or not mine to see any more) narrows nothing.
+    byTeam = teams.any((t) => t.id == v['team']) ? v['team'] as int : null;
+    byInbox = inboxes.any((i) => i.id == v['inbox']) ? v['inbox'] as int : null;
+    query = '';
+  }
+
+  /// `{{contact.name}}` and the like filled in, as the server does for macros and rules.
+  String fill(String text, SupportConv c, String agent) {
+    if (!text.contains('{{')) return text;
+    final k = contacts[c.contactId];
+    // The widget's own name for somebody who did not say theirs is not one to greet.
+    final name = c.contactName.startsWith('Site · ') ? '' : c.contactName;
+    String plain(Object? v) => v == null || v == false ? '' : '$v'.trim();
+    String? value(String key) {
+      switch (key) {
+        case 'contact.name':
+          return name;
+        case 'contact.first_name':
+          return name.split(RegExp(r'\s+')).first;
+        case 'contact.email':
+          return c.contactEmail;
+        case 'contact.phone':
+          return c.contactPhone;
+        case 'conversation.id':
+          return '${c.id}';
+        case 'agent.name':
+          return agent;
+      }
+      final dot = key.indexOf('.');
+      final on = dot < 0 ? '' : key.substring(0, dot), f = key.substring(dot + 1);
+      if ((on != 'contact' && on != 'conversation') || !fields(on).any((x) => x.key == f)) return null;
+      return plain((on == 'contact' ? k?.attrs : c.attrs)?[f]);
+    }
+
+    return text.replaceAllMapped(RegExp(r'\{\{([^{}|]*)(?:\|([^{}]*))?\}\}'), (m) {
+      final v = value(m[1]!.trim());
+      return v == null ? m[0]! : (v.isEmpty ? (m[2] ?? '').trim() : v);
+    });
+  }
+
+  /// What I want to be told: new, reply, mention, sla (absent: yes).
+  Map<String, dynamic> notify = {};
+  bool wants(String what) => notify[what] != false;
+
+  List<SupportField> fields(String on) => [for (final f in supportMaps(ws?.settings['fields'])) if (f['for'] == on) SupportField.fromJson(f)];
 
   /// Admins only, loaded when the rules window opens; null until then.
   List<SupportRule>? rules;
@@ -474,6 +690,12 @@ class SupportData {
   /// Whether a conversation belongs in the list as it is filtered now.
   bool matches(SupportConv c, String me) {
     if (status != 'all' && c.status != status) return false;
+    // Words and mentions are the server's to match: what it did not list stays out.
+    if ((query.isNotEmpty || mentioned) && conv(c.id) == null) return false;
+    if (byTeam != null && c.team != byTeam) return false;
+    if (byInbox != null && c.inbox != byInbox) return false;
+    if (byPriority != null && c.priority != byPriority) return false;
+    if (byLabel != null && !c.labels.any((l) => l.toLowerCase() == byLabel!.toLowerCase())) return false;
     return switch (filter) {
       SupportFilter.mine => c.assignee == me,
       SupportFilter.unassigned => c.assignee == null,
@@ -501,6 +723,17 @@ class SupportData {
     apiKeys = null;
     articles = null;
     drafts.clear();
+    macros = [];
+    contacts.clear();
+    contactAsked.clear();
+    typing.clear();
+    notify = {};
+    views = [];
+    byTeam = byInbox = null;
+    byLabel = byPriority = null;
+    mentioned = false;
+    query = '';
+    chosen = null;
     error = null;
   }
 
@@ -580,6 +813,9 @@ class SupportData {
         final m = SupportMsg.fromJson(j);
         final list = messages[m.conversation];
         if (list != null && !list.any((x) => x.id == m.id)) list.add(m);
+        // Whoever was writing it has written it.
+        final t = typing[m.conversation];
+        if (t != null && (m.kind == 'in' ? t.user == null : t.user == m.author)) typing.remove(m.conversation);
         if (m.kind != 'in') return null;
         final c = conv(m.conversation);
         final looking = viewing && openConv == m.conversation;
@@ -592,7 +828,8 @@ class SupportData {
         if (d['bot'] == true) return null;
         final w = waiting.putIfAbsent(m.conversation, () => SupportWaiting(mine: whose != null, unread: 0));
         w.unread++;
-        return SupportAlert(c?.who ?? _s(d['from']), m.text, conv: m.conversation);
+        if (!wants(whose == null ? 'new' : 'reply')) return null;
+        return SupportAlert(c?.who ?? _s(d['from']), m.text.isEmpty && m.files.isNotEmpty ? '📎 ${m.files.first.name}' : m.text, conv: m.conversation);
       case 'support.msg.updated':
         final j = _m(d['message']);
         if (j == null) return null;
@@ -616,8 +853,36 @@ class SupportData {
         final c = SupportConv.fromJson(j);
         _track(c, me);
         _upsert(SupportConv.fromJson(j, unread: conv(c.id)?.unread ?? waiting[c.id]?.unread ?? 0), me);
-        if (c.assignee != null && c.assignee != me) return null;
+        if (c.assignee != null && c.assignee != me || !wants('sla')) return null;
         return SupportAlert(c.who, '', sla: true, conv: c.id);
+      // The server tells only whom it concerns, and who wants to know.
+      case 'support.mentioned':
+        final id = _i(d['conversation']);
+        if (viewing && openConv == id) return null;
+        return SupportAlert(_s(d['by']), _s(d['text']), mention: true, conv: id);
+      case 'support.typing':
+        typing[_i(d['conversation'])] = SupportTyping(d['user'] is String ? d['user'] as String : null, d['note'] == true, DateTime.now().millisecondsSinceEpoch);
+      case 'support.conv.seen':
+        final upto = _i(d['message']);
+        final list = messages[_i(d['conversation'])];
+        for (var i = 0; i < (list?.length ?? 0); i++) {
+          final m = list![i];
+          if (m.kind == 'out' && m.id <= upto && (m.delivery == 'sent' || m.delivery == 'delivered')) list[i] = m.seen();
+        }
+      case 'support.member.notify':
+        notify = _m(d['notify']) ?? {};
+      case 'support.member.views':
+        views = supportMaps(d['views']);
+      case 'support.macros':
+        macros = [for (final m in supportMaps(d['macros'])) SupportMacro.fromJson(m)];
+      case 'support.conv.removed':
+        _forget({for (final x in _l(d['conversations'])) _i(x)});
+      case 'support.contact.updated':
+        final j = _m(d['contact']);
+        if (j == null) return null;
+        // Read again when it is next shown: its history is not in the event.
+        contacts.remove(_i(j['id']));
+        contactAsked.remove(_i(j['id']));
       case 'support.conv.read':
         markRead(_i(d['conversation']));
       case 'support.member.updated':
@@ -629,6 +894,10 @@ class SupportData {
         members = members.where((x) => x.user != d['user']).toList();
       case 'support.inboxes':
         inboxes = [for (final x in _l(d['inboxes'])) if (_m(x) case final m?) SupportInbox.fromJson(m)];
+        // A channel I no longer see (or that is gone) takes its conversations along.
+        final left = {for (final i in inboxes) i.id};
+        _forget({for (final c in convs) if (!left.contains(c.inbox)) c.id});
+        if (byInbox != null && !left.contains(byInbox)) byInbox = null;
       case 'support.canned':
         canned = [for (final x in _l(d['canned'])) if (_m(x) case final m?) SupportCanned.fromJson(m)];
       case 'support.teams':
@@ -638,15 +907,23 @@ class SupportData {
       case 'support.rules':
         rules = [for (final m in supportMaps(d['rules'])) SupportRule.fromJson(m)];
       case 'support.contact.removed':
-        final gone = {for (final x in _l(d['conversations'])) _i(x)};
-        convs.removeWhere((c) => gone.contains(c.id));
-        for (final id in gone) {
-          messages.remove(id);
-          waiting.remove(id);
-        }
-        if (gone.contains(openConv)) openConv = null;
+        contacts.remove(_i(d['contact']));
+        contacts.remove(_i(d['into']));
+        _forget({for (final x in _l(d['conversations'])) _i(x)});
     }
     return null;
+  }
+
+  void _forget(Set<int> gone) {
+    if (gone.isEmpty) return;
+    convs.removeWhere((c) => gone.contains(c.id));
+    for (final id in gone) {
+      messages.remove(id);
+      waiting.remove(id);
+      typing.remove(id);
+      chosen?.remove(id);
+    }
+    if (gone.contains(openConv)) openConv = null;
   }
 
   /// Canned replies whose shortcut starts with what follows `/` in [text].

@@ -37,6 +37,9 @@ mod privacy_admin;
 mod community_admin;
 #[path = "admin_store.rs"]
 mod store_admin;
+#[path = "admin_support.rs"]
+mod support_admin;
+pub use support_admin::routes as support_routes;
 
 pub use backup_admin::auto as auto_backup;
 pub use community_admin::routes as community_routes;

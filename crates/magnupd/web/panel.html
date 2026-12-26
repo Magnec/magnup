@@ -793,6 +793,7 @@ const CTX = {info: null, badges: {}};
 // ---- icons (24×24, stroke)
 const IC = {
   grid: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  headset: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M18 19a2 2 0 0 0 2-2v-3h-3v5zM6 19a2 2 0 0 1-2-2v-3h3v5zM18 19c0 1.7-2 2.5-5 2.5"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
@@ -873,7 +874,7 @@ const NAV = [
   [t("common.general"), [["overview", t("common.overview"), "grid"]]],
   [t("common.community"), [["users", t("common.users"), "users"], ["roles", t("common.roles"), "shield"], ["invites", t("common.invites"), "ticket"], ["reports", t("common.reports"), "flag"], ["welcome", t("common.welcome"), "wave"], ["automod", t("common.automatic_moderation"), "shieldcheck"], ["rewards", t("common.rewards"), "award"]]],
   [t("common.server"), [["brand", t("common.brand"), "palette"], ["channels", t("common.channels"), "hash"], ["rules", t("common.rules_announcements"), "megaphone"], ["events", t("common.events"), "calendar"], ["guvendeyim", t("common.g_vendeyim"), "shieldcheck"], ["radio", t("common.radio"), "radio"], [t("common.emoji"), t("common.emoji_2"), "smile"], ["templates", t("common.message_snippets"), "filetext"], ["discovery", t("common.discovery"), "compass"]]],
-  [t("common.fun_tools"), [["games", t("common.games"), "game"], ["bots", t("common.bots_webhooks"), t("common.bot")], ["store", t("common.store"), "gift"], ["scripts", t("common.scripts"), "code"], ["commands", t("common.commands"), "zap"]]],
+  [t("common.fun_tools"), [["games", t("common.games"), "game"], ["bots", t("common.bots_webhooks"), t("common.bot")], ["store", t("common.store"), "gift"], ["scripts", t("common.scripts"), "code"], ["commands", t("common.commands"), "zap"], ["support", t("common.support"), "headset"]]],
   [t("common.maintenance"), [["files", t("common.files_storage"), "folder"], ["backups", t("common.backups"), "db"], ["system", t("common.system"), "cpu"], ["audit", t("common.audit_log"), "list"]]],
   [t("common.settings"), [["security", t("common.security"), "lock"], ["retention", t("common.retention"), "archive"], ["mail", t("common.e_mail"), "mail"], ["settings", t("common.general_settings"), "sliders"]]],
 ];
@@ -1557,6 +1558,38 @@ PAGES.invites = async function () {
     }}));
   $("#main").querySelectorAll("[data-rev]").forEach(b => b.addEventListener("click", () => confirmAct({title: t("content.cancel_invite"), text: `<span class="mono">${esc(b.dataset.rev)}</span> ${t("content.cancel_code_can_no")}`, ok: t("content.cancel_2"),
     run: async () => { await api("/api/admin/invites/" + encodeURIComponent(b.dataset.rev), {method: "DELETE"}); toast(t("content.invite_cancelled")); PAGES.invites(); }})));
+};
+
+// ---------------------------------------------------------------- Destek (5.0)
+PAGES.support = async function (given) {
+  const d = given || await api("/api/admin/support");
+  const head = pageHead(t("common.support"), t("support.sub"));
+  if (!d.enabled) { $("#main").innerHTML = head + `<div class="cd">${emptyBox("headset", t("support.off"), t("support.off_text"))}</div>`; return; }
+  const cols = [["agents", t("support.agents")], ["inboxes", t("support.inboxes")], ["files_mb", t("support.files")], ["conversations", t("support.conversations")], ["ai_calls", t("support.ai_calls")]];
+  const cell = (w, k) => { const over = w.max[k] > 0 && w.used[k] > w.max[k]; return `<td class="num ${over ? "" : ""}">${over ? `<span class="chip warn" title="${esc(t("support.over"))}">` : ""}${nf(w.used[k])}${w.max[k] > 0 ? ` <span class="muted">/ ${nf(w.max[k])}</span>` : ""}${over ? "</span>" : ""}</td>`; };
+  $("#main").innerHTML = head + `<div class="cd">
+      <div class="flex wrap" style="gap:24px"><div><div class="small muted">${t("support.omni")}</div>${d.omni.here ? `<span class="chip ok">${t("support.omni_here")}</span>` : `<span class="chip warn">${t("support.omni_gone")}</span>`}</div>
+      <div><div class="small muted">${t("support.who")}</div><b>${d.create === "everyone" ? t("support.who_everyone") : t("support.who_admins")}</b></div>
+      <div><div class="small muted">${t("support.networks")}</div><b>${esc(d.bridges.join(", ") || t("support.none"))}</b></div></div>
+      ${d.omni.here ? "" : `<p class="small muted" style="margin:12px 0 0">${t("support.omni_help")}</p>`}</div>
+    <div class="cd flush mt16">${cardH(t("support.workspaces"), "")}
+    ${d.workspaces.length ? `<div class="tw free"><table><thead><tr><th>${t("support.name")}</th>${cols.map(c => `<th class="num">${c[1]}</th>`).join("")}<th></th></tr></thead><tbody>
+      ${d.workspaces.map(w => `<tr><td><b>${esc(w.name)}</b> ${w.suspended ? `<span class="chip warn">${t("support.suspended")}</span>` : ""}<div class="small muted">${esc(w.owners.join(", "))}</div></td>${cols.map(c => cell(w, c[0])).join("")}
+        <td class="act"><button class="btn sm" data-lim="${w.id}">${t("support.limits")}</button><button class="btn sm ${w.suspended ? "" : "danger"}" data-sus="${w.id}">${w.suspended ? t("support.resume") : t("support.suspend")}</button></td></tr>`).join("")}</tbody></table></div>`
+      : emptyBox("headset", t("support.no_workspaces"), t("support.no_workspaces_text"))}</div>`;
+  const find = b => d.workspaces.find(w => w.id === Number(b));
+  const save = async (id, body) => { const r = await api("/api/admin/support/" + id, {body}); toast(t("support.saved")); PAGES.support(r); };
+  $("#main").querySelectorAll("[data-lim]").forEach(b => b.addEventListener("click", () => {
+    const w = find(b.dataset.lim);
+    gModal({title: `${t("support.limits")} · ${esc(w.name)}`, ok: t("directory.save"),
+      body: `<p class="small muted mt0">${t("support.limits_text")}</p>` + cols.map(([k, n]) => `<div class="fg"><label for="s-${k}">${n}</label><input id="s-${k}" type="number" min="0" value="${w.own[k] ?? ""}" placeholder="${w.max[k]}"></div>`).join(""),
+      onOk: async ctx => { const quota = {}; for (const [k] of cols) { const v = $("#s-" + k, ctx.el).value.trim(); quota[k] = v === "" ? null : Number(v); } await save(w.id, {quota}); }});
+  }));
+  $("#main").querySelectorAll("[data-sus]").forEach(b => b.addEventListener("click", () => {
+    const w = find(b.dataset.sus);
+    if (w.suspended) { save(w.id, {suspended: false}).catch(e => toast(e.message, "bad")); return; }
+    confirmAct({title: `${t("support.suspend")} · ${esc(w.name)}`, text: t("support.suspend_text"), ok: t("support.suspend"), run: () => save(w.id, {suspended: true})});
+  }));
 };
 
 // ---------------------------------------------------------------- Şikâyetler

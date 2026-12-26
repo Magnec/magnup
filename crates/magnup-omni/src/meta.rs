@@ -11,7 +11,7 @@
 //! window a free-text reply is refused (`window_closed`: the app says so in the agent's
 //! language).
 
-use crate::{clean_err, Magnupd, Sent, Settings};
+use crate::{clean_err, stopped, Attached, Magnupd, Sent, Settings};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,7 +115,102 @@ impl Meta {
         json!({"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "template", "template": template})
     }
 
-    pub async fn send(&self, item: &Value) -> Sent {
+    /// Where Meta keeps customers' media. Nothing else is fetched, whatever a webhook says.
+    fn media_host(&self, url: &str) -> bool {
+        let Ok(u) = reqwest::Url::parse(url) else { return false };
+        // Tests: the stand-in for Meta.
+        if !self.graph.ends_with(".facebook.com") {
+            return url.starts_with(&self.graph);
+        }
+        let h = u.host_str().unwrap_or("");
+        u.scheme() == "https" && ["fbsbx.com", "fbcdn.net", "facebook.com", "cdninstagram.com", "whatsapp.net"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
+    }
+
+    /// Fetches a customer's medium: (name, type, bytes). Err(true): gone or not to be had.
+    pub async fn fetch(&self, r: &Value) -> Result<(String, String, Vec<u8>), bool> {
+        let kind = r["kind"].as_str().unwrap_or("file");
+        let (url, own) = match r["media"].as_str() {
+            // WhatsApp: the id leads to an address that also wants the token.
+            Some(id) => {
+                let a = self.http.get(format!("{}/{}/{id}", self.graph, self.version)).bearer_auth(&self.token).send().await.map_err(|_| false)?;
+                if !a.status().is_success() {
+                    return Err(a.status().is_client_error() && a.status().as_u16() != 429);
+                }
+                let v: Value = a.json().await.map_err(|_| false)?;
+                (v["url"].as_str().unwrap_or("").to_string(), true)
+            }
+            None => (r["url"].as_str().unwrap_or("").to_string(), false),
+        };
+        if !self.media_host(&url) {
+            tracing::warn!("Meta media at an unknown host, not fetched");
+            return Err(true);
+        }
+        let mut req = self.http.get(&url);
+        if own {
+            req = req.bearer_auth(&self.token);
+        }
+        let (mime, bytes) = crate::download(req).await?;
+        let name = r["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| crate::name_for(kind, &mime));
+        Ok((name, mime, bytes))
+    }
+
+    /// How a file goes on this channel: `image`, `video`, `audio`, or WhatsApp's `document` and
+    /// the others' `file`.
+    fn file_kind(&self, f: &Attached) -> &'static str {
+        let (n, m) = (f.bytes.len(), f.mime.as_str());
+        const MB: usize = 1024 * 1024;
+        if self.kind == "whatsapp" {
+            return match m {
+                "image/jpeg" | "image/png" if n <= 5 * MB => "image",
+                "video/mp4" | "video/3gpp" if n <= 16 * MB => "video",
+                "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/aac" | "audio/amr" if n <= 16 * MB => "audio",
+                _ => "document",
+            };
+        }
+        match m.split('/').next().unwrap_or("") {
+            "image" => "image",
+            "video" => "video",
+            "audio" => "audio",
+            _ => "file",
+        }
+    }
+
+    /// The request that sends a file (for WhatsApp after giving Meta the file itself).
+    async fn file_request(&self, to: &str, f: &Attached) -> Result<reqwest::RequestBuilder, Sent> {
+        let kind = self.file_kind(f);
+        let part = || reqwest::multipart::Part::bytes(f.bytes.clone()).file_name(f.name.clone()).mime_str(&f.mime).map_err(|_| Sent::Failed("file type".into()));
+        let post = self.http.post(self.send_url()).bearer_auth(&self.token).timeout(Duration::from_secs(120));
+        Ok(match self.kind.as_str() {
+            "whatsapp" => {
+                let form = reqwest::multipart::Form::new().text("messaging_product", "whatsapp").text("type", f.mime.clone()).part("file", part()?);
+                let url = format!("{}/{}/{}/media", self.graph, self.version, self.own);
+                let r = self.http.post(url).bearer_auth(&self.token).multipart(form).timeout(Duration::from_secs(120)).send().await.map_err(|e| Sent::Later(clean_err(e)))?;
+                let status = r.status().as_u16();
+                let v: Value = r.json().await.unwrap_or_default();
+                let Some(id) = v["id"].as_str() else {
+                    return Err(if status >= 500 || status == 429 { Sent::Later(format!("Meta {status}")) } else { Sent::Failed(said(&v)) });
+                };
+                let mut m = json!({"id": id});
+                if kind == "document" {
+                    m["filename"] = json!(f.name);
+                }
+                post.json(&json!({"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": kind, kind: m}))
+            }
+            "messenger" => {
+                let form = reqwest::multipart::Form::new()
+                    .text("recipient", json!({"id": to}).to_string())
+                    .text("messaging_type", "RESPONSE")
+                    .text("message", json!({"attachment": {"type": kind, "payload": {"is_reusable": false}}}).to_string())
+                    .part("filedata", part()?);
+                post.multipart(form)
+            }
+            // Instagram takes an address, not the file, and only these kinds.
+            _ if kind != "file" => post.json(&json!({"recipient": {"id": to}, "message": {"attachment": {"type": kind, "payload": {"url": f.url}}}})),
+            _ => post.json(&self.body(to, &format!("📎 {}\n{}", f.name, f.url))),
+        })
+    }
+
+    pub async fn send(&self, item: &Value, files: Vec<Attached>) -> Sent {
         let Some(to) = item["to"]["external_id"].as_str().filter(|t| !t.is_empty()) else {
             return Sent::Failed("no recipient on this channel".into());
         };
@@ -125,10 +220,17 @@ impl Meta {
             t if t.is_object() && self.kind == "whatsapp" => vec![Self::template_body(to, t)],
             _ => self.parts(item["text"].as_str().unwrap_or("")).iter().map(|p| self.body(to, p)).collect(),
         };
-        for body in bodies {
-            let r = match self.http.post(self.send_url()).bearer_auth(&self.token).json(&body).send().await {
+        for n in 0..bodies.len() + files.len() {
+            let req = match bodies.get(n) {
+                Some(b) => self.http.post(self.send_url()).bearer_auth(&self.token).json(b),
+                None => match self.file_request(to, &files[n - bodies.len()]).await {
+                    Ok(r) => r,
+                    Err(s) => return stopped(&first, s),
+                },
+            };
+            let r = match req.send().await {
                 Ok(r) => r,
-                Err(e) => return Sent::Later(clean_err(e)),
+                Err(e) => return stopped(&first, Sent::Later(clean_err(e))),
             };
             let status = r.status().as_u16();
             let v: Value = r.json().await.unwrap_or_default();
@@ -140,18 +242,23 @@ impl Meta {
                 continue;
             }
             let code = v["error"]["code"].as_i64().unwrap_or(0);
-            let msg: String = v["error"]["message"].as_str().unwrap_or("error").chars().filter(|c| !c.is_control()).take(200).collect();
-            return match code {
+            let msg = said(&v);
+            return stopped(&first, match code {
                 // WhatsApp: more than 24 hours since the customer last wrote.
                 131047 => Sent::Failed("window_closed".into()),
                 // Rate limits and temporary trouble: later.
                 4 | 17 | 32 | 613 | 80007 | 130429 | 131048 | 131056 => Sent::Later(msg),
                 _ if status >= 500 => Sent::Later(format!("Meta {status}")),
                 _ => Sent::Failed(msg),
-            };
+            });
         }
         Sent::Ok { external_id: first }
     }
+}
+
+/// Meta's own words about an error, short.
+fn said(v: &Value) -> String {
+    v["error"]["message"].as_str().unwrap_or("error").chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
 /// Starts an inbox's sender and checks its token (now and every 30 minutes).

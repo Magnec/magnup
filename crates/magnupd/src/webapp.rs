@@ -44,7 +44,7 @@ pub async fn cors(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         }
         return next.run(req).await;
     }
-    let cross = path.starts_with("/api/info") || path.starts_with("/api/upload") || path.starts_with("/api/avatar") || path.starts_with("/media/");
+    let cross = path.starts_with("/api/info") || path.starts_with("/api/upload") || path.starts_with("/api/avatar") || path.starts_with("/api/support/files/") || path.starts_with("/media/");
     if !cross || !allowed {
         return next.run(req).await;
     }

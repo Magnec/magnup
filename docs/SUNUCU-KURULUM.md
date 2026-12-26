@@ -96,6 +96,8 @@ runuser -u magnupd -- magnupd $C user reset-password ayse
 ```bash
 rsync -a root@SUNUCU_IP:/var/backups/magnupd/ ~/magnup-yedek/db/
 rsync -a root@SUNUCU_IP:/var/lib/magnupd/files/ ~/magnup-yedek/files/
+rsync -a root@SUNUCU_IP:/var/lib/magnupd/support-files/ ~/magnup-yedek/support-files/   # destek merkezi açıksa
+rsync -a root@SUNUCU_IP:/var/lib/magnupd/support.key ~/magnup-yedek/                    # kanal sırlarının anahtarı
 ```
 
 ## Ters vekil arkasında (ör. aynı makinede başka siteler)
@@ -141,6 +143,21 @@ dosyasına (sahip `root:magnup-omni`, izin `640`) koyun ([OMNI-IC-PROTOKOL.md](O
 omni_listen = "127.0.0.1:8092"   # yalnız yerel; genel dinleyicide ve Caddy'de bu yollar yok
 omni_token = "…"                  # en az 32 karakter: openssl rand -base64 33
 ```
+
+Çalışma alanlarına sınır koymak için (isteğe bağlı; `0` sınırsız):
+
+```toml
+[support.quota]
+agents = 0            # alan başına temsilci (yönetici ve sahip dahil)
+inboxes = 0           # kanal
+files_mb = 5120       # müşteri dosyalarının toplamı (MB)
+conversations = 0     # ayda konuşma: aşılınca alan uyarılır, müşteri mesajı reddedilmez
+ai_calls = 0          # ayda yapay zekâ isteği
+```
+
+Yönetim panelinde (`/dashboard`) **Destek** sayfası alanları, kullanımlarını ve `magnup-omni` servisinin
+çalışıp çalışmadığını gösterir; bir alana ayrı sınır verilebilir, alan durdurulabilir (salt okunur olur).
+Müşteri dosyaları veri klasöründe `support-files/` altındadır: yedeğe onu da katın.
 
 Kanal sırları (bot jetonu, posta parolaları) veri klasöründeki `support.key` ile şifreli saklanır.
 **Bu dosyayı yedekleyin ve kimseyle paylaşmayın:** kaybolursa sırlar açılamaz, kanalların

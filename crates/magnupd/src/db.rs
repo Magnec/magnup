@@ -12,7 +12,7 @@ pub type MemberRow = (i64, String, String, Option<i64>);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1683,6 +1683,128 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
              BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
              CREATE TRIGGER IF NOT EXISTS sp_message_frozen BEFORE UPDATE OF workspace_id, conversation_id, inbox_id ON sp_messages
              BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;",
+        )?;
+    }
+    // 5.0, support centre (karar 0062, sixth round): files, search, who sees which channel,
+    // mentions, macros, custom fields, verified customers, keeping times and quotas.
+    if version < 39 {
+        let has = |t: &str, col: &str| -> rusqlite::Result<bool> {
+            Ok(conn.query_row("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2", [t, col], |r| r.get::<_, i64>(0))? > 0)
+        };
+        for (t, col, decl) in [
+            // Set by the server's owner: {agents, inboxes, files_mb, conversations, ai_calls}.
+            ("sp_workspaces", "quota", "TEXT NOT NULL DEFAULT '{}'"),
+            ("sp_workspaces", "suspended", "INTEGER NOT NULL DEFAULT 0"),
+            // What the member wants to be told: {new, reply, mention, sla} (absent: yes).
+            ("sp_members", "notify", "TEXT NOT NULL DEFAULT '{}'"),
+            ("sp_members", "views", "TEXT NOT NULL DEFAULT '[]'"),
+            ("sp_rules", "after_min", "INTEGER"),
+            // Only those in sp_inbox_access, and admins, see its conversations.
+            ("sp_inboxes", "restricted", "INTEGER NOT NULL DEFAULT 0"),
+            // The site vouched for who they are (a signed identity in the widget).
+            ("sp_contacts", "verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("sp_conversations", "attrs", "TEXT NOT NULL DEFAULT '{}'"),
+            // The customer's id on the channel it runs on: a customer may have several after
+            // two records were joined, and a reply must reach the one who wrote.
+            ("sp_conversations", "sender", "TEXT"),
+            // The customer has read up to this message (the site widget).
+            ("sp_conversations", "seen_by_customer", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !has(t, col)? {
+                conn.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN {col} {decl};"))?;
+            }
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sp_inbox_access (
+                 id INTEGER PRIMARY KEY,
+                 inbox_id INTEGER NOT NULL REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                 team_id INTEGER REFERENCES sp_teams(id) ON DELETE CASCADE,
+                 CHECK ((user_id IS NULL) <> (team_id IS NULL))
+             );
+             CREATE INDEX IF NOT EXISTS sp_inbox_access_inbox ON sp_inbox_access (inbox_id);
+             CREATE INDEX IF NOT EXISTS sp_inbox_access_user ON sp_inbox_access (user_id);
+             CREATE INDEX IF NOT EXISTS sp_inbox_access_team ON sp_inbox_access (team_id);
+             CREATE TRIGGER IF NOT EXISTS sp_inbox_access_ws BEFORE INSERT ON sp_inbox_access
+             WHEN (NEW.team_id IS NOT NULL AND (SELECT workspace_id FROM sp_teams WHERE id = NEW.team_id) IS NOT (SELECT workspace_id FROM sp_inboxes WHERE id = NEW.inbox_id))
+               OR (NEW.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sp_members m JOIN sp_inboxes i ON i.workspace_id = m.workspace_id WHERE i.id = NEW.inbox_id AND m.user_id = NEW.user_id))
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_member_left_access AFTER DELETE ON sp_members
+             BEGIN
+                 DELETE FROM sp_inbox_access WHERE user_id = OLD.user_id
+                     AND inbox_id IN (SELECT id FROM sp_inboxes WHERE workspace_id = OLD.workspace_id);
+                 DELETE FROM sp_mentions WHERE user_id = OLD.user_id AND workspace_id = OLD.workspace_id;
+             END;
+             -- Files of support conversations: apart from chat uploads, in `support-files/`,
+             -- served only through signed addresses that run out (support_files.rs).
+             CREATE TABLE IF NOT EXISTS sp_files (
+                 id TEXT PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 inbox_id INTEGER REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 message_id INTEGER REFERENCES sp_messages(id) ON DELETE CASCADE,
+                 -- Who may still put it in a message: `u:<user>`, `v:<visitor>`, `omni` or `k:<API key>`.
+                 owner TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 mime TEXT NOT NULL,
+                 size INTEGER NOT NULL,
+                 width INTEGER,
+                 height INTEGER,
+                 created INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_files_message ON sp_files (message_id);
+             CREATE INDEX IF NOT EXISTS sp_files_ws ON sp_files (workspace_id);
+             CREATE INDEX IF NOT EXISTS sp_files_loose ON sp_files (created) WHERE message_id IS NULL;
+             CREATE TRIGGER IF NOT EXISTS sp_files_ws_check BEFORE UPDATE OF message_id ON sp_files
+             WHEN NEW.message_id IS NOT NULL AND (SELECT workspace_id FROM sp_messages WHERE id = NEW.message_id) IS NOT NEW.workspace_id
+             BEGIN SELECT RAISE(ABORT, 'sp_ws_mismatch'); END;
+             -- Whatever removes the row (a message, a customer, a workspace), the file on disk follows.
+             CREATE TABLE IF NOT EXISTS sp_files_gone (id TEXT PRIMARY KEY) WITHOUT ROWID;
+             CREATE TRIGGER IF NOT EXISTS sp_files_del AFTER DELETE ON sp_files
+             BEGIN INSERT OR IGNORE INTO sp_files_gone (id) VALUES (OLD.id); END;
+             -- Media Meta only names in its webhooks: magnup-omni fetches it.
+             CREATE TABLE IF NOT EXISTS sp_media (
+                 id INTEGER PRIMARY KEY,
+                 message_id INTEGER NOT NULL REFERENCES sp_messages(id) ON DELETE CASCADE,
+                 inbox_id INTEGER NOT NULL REFERENCES sp_inboxes(id) ON DELETE CASCADE,
+                 ref TEXT NOT NULL,
+                 tries INTEGER NOT NULL DEFAULT 0,
+                 next_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS sp_media_next ON sp_media (next_at);
+             CREATE TABLE IF NOT EXISTS sp_mentions (
+                 message_id INTEGER NOT NULL REFERENCES sp_messages(id) ON DELETE CASCADE,
+                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 PRIMARY KEY (message_id, user_id)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS sp_mentions_user ON sp_mentions (user_id, workspace_id, conversation_id);
+             -- `conv.waiting` rules run once for each time a customer waits (since: that message).
+             CREATE TABLE IF NOT EXISTS sp_rule_waits (
+                 rule_id INTEGER NOT NULL REFERENCES sp_rules(id) ON DELETE CASCADE,
+                 conversation_id INTEGER NOT NULL REFERENCES sp_conversations(id) ON DELETE CASCADE,
+                 since INTEGER NOT NULL,
+                 PRIMARY KEY (rule_id, conversation_id)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS sp_macros (
+                 id INTEGER PRIMARY KEY,
+                 workspace_id INTEGER NOT NULL REFERENCES sp_workspaces(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 actions TEXT NOT NULL,
+                 created INTEGER NOT NULL
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS sp_macros_name ON sp_macros (workspace_id, name COLLATE NOCASE);
+             CREATE INDEX IF NOT EXISTS sp_conv_old ON sp_conversations (workspace_id, updated) WHERE status = 'resolved';
+             -- Search in conversations. `ws` holds the workspace's own word, so a search never
+             -- even reads another workspace's rows. ı and İ as i, like search_norm.
+             CREATE VIRTUAL TABLE IF NOT EXISTS sp_messages_fts USING fts5(body, ws, content='', contentless_delete=1, tokenize = 'unicode61 remove_diacritics 2');
+             CREATE TRIGGER IF NOT EXISTS sp_messages_fts_in AFTER INSERT ON sp_messages WHEN NEW.kind IN ('in', 'out', 'note')
+             BEGIN INSERT INTO sp_messages_fts (rowid, body, ws) VALUES (NEW.id, replace(replace(NEW.body, 'ı', 'i'), 'İ', 'i'), 'w' || NEW.workspace_id || 'w'); END;
+             CREATE TRIGGER IF NOT EXISTS sp_messages_fts_out AFTER DELETE ON sp_messages WHEN OLD.kind IN ('in', 'out', 'note')
+             BEGIN DELETE FROM sp_messages_fts WHERE rowid = OLD.id; END;
+             INSERT INTO sp_messages_fts (rowid, body, ws)
+                 SELECT id, replace(replace(body, 'ı', 'i'), 'İ', 'i'), 'w' || workspace_id || 'w' FROM sp_messages
+                 WHERE kind IN ('in', 'out', 'note') AND id NOT IN (SELECT rowid FROM sp_messages_fts);",
         )?;
     }
     // 4.1: the account signing key's signature over the first-stage end-to-end key

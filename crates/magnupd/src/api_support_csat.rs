@@ -151,7 +151,7 @@ fn send(app: &App, c: &Connection, ws: i64, conv: i64) -> Result<(), ApiError> {
     tx.commit()?;
     send_msg_event(app, c, ws, &msg_row(c, ws, mid)?)?;
     if widget {
-        crate::widget::deliver_survey(app, contact, mid, &inbox_name, &text, now);
+        crate::widget::deliver_survey(app, c, contact, mid, &inbox_name, &text, now);
     }
     Ok(())
 }

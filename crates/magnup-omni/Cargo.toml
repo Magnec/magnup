@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-webpki-roots"] }
 serde_json = { workspace = true }
 sha2 = "0.10"
 tracing = { workspace = true }
@@ -19,6 +19,7 @@ rustls = { workspace = true }
 webpki-roots = { workspace = true }
 futures-util = "0.3"
 mail-parser = "0.11"
+percent-encoding = "2"
 # Bridges (K7): Slack and Discord over WebSocket, Telegram as a person (MTProto).
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 grammers-client = { version = "0.12", default-features = false }

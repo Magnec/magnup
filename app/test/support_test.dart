@@ -2,7 +2,10 @@
 // knows, and the page at phone, tablet and desktop sizes in Turkish and English, with
 // normal and large text — nothing overflows, a reply and a note go out as what they are.
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magnup/core/app_state.dart';
 import 'package:magnup/core/models.dart';
@@ -271,6 +274,105 @@ void main() {
       expect(supportSystem('{"event":"status","status":"resolved","by":"ece"}')?['status'], 'resolved');
       expect(supportSystem('düz metin'), isNull);
     });
+
+    test('files, the customer writing, what they have read', () {
+      final d = data()..filter = SupportFilter.all;
+      d.convs = [SupportConv.fromJson(_conv(1))];
+      d.messages[1] = [SupportMsg.fromJson(_msg(1, 1, 'out', 'a', author: 'ece', delivery: 'sent')), SupportMsg.fromJson(_msg(2, 1, 'out', 'b', author: 'ece', delivery: 'sent')), SupportMsg.fromJson(_msg(3, 1, 'out', 'c', author: 'ece', delivery: 'failed'))];
+      d.apply('support.typing', {'ws': 7, 'conversation': 1, 'user': null, 'note': false}, 'deniz', viewing: true);
+      expect(d.typing[1]!.user, isNull);
+      d.apply('support.conv.seen', {'ws': 7, 'conversation': 1, 'message': 1}, 'deniz', viewing: true);
+      expect([for (final m in d.messages[1]!) m.delivery], ['read', 'sent', 'failed']);
+      d.apply('support.conv.seen', {'ws': 7, 'conversation': 1, 'message': 9}, 'deniz', viewing: true);
+      expect([for (final m in d.messages[1]!) m.delivery], ['read', 'read', 'failed'], reason: 'what never left cannot have been read');
+      // The message is there: they are no longer writing.
+      final alert = d.apply('support.msg.new', {'ws': 7, 'message': {..._msg(4, 1, 'in', ''), 'files': [{'id': 'f', 'name': 'fatura.pdf', 'mime': 'application/pdf', 'size': 9, 'url': '/support/files/f/fatura.pdf?e=1&s=2'}]}, 'from': 'Ayşe'}, 'deniz', viewing: false);
+      expect(d.typing, isEmpty);
+      expect(alert!.body, contains('fatura.pdf'));
+      final f = d.messages[1]!.last.files.single;
+      expect(f.address('https://chat.example/'), 'https://chat.example/support/files/f/fatura.pdf?e=1&s=2');
+      expect(SupportFile.fromJson({'url': 'https://x.example/a'}).address('https://chat.example'), 'https://x.example/a');
+    });
+
+    test('a narrowed list takes only what fits; a search takes nothing by itself', () {
+      final d = data()..filter = SupportFilter.all;
+      SupportConv c(int id, {List<String> labels = const [], int inbox = 1}) => SupportConv.fromJson({..._conv(id), 'labels': labels, 'inbox': inbox});
+      d.byLabel = 'Kargo';
+      expect(d.matches(c(5, labels: ['kargo']), 'deniz'), isTrue);
+      expect(d.matches(c(5, labels: ['iade']), 'deniz'), isFalse);
+      d
+        ..byLabel = null
+        ..byInbox = 2;
+      expect(d.matches(c(5), 'deniz'), isFalse);
+      expect(d.matches(c(5, inbox: 2), 'deniz'), isTrue);
+      d
+        ..byInbox = null
+        ..query = 'kargo';
+      expect(d.matches(c(5), 'deniz'), isFalse);
+      d.convs = [c(5)];
+      expect(d.matches(c(5), 'deniz'), isTrue, reason: 'the server had listed it');
+      expect(d.narrowed, 0);
+    });
+
+    test('a channel taken from me takes its conversations; what I turned off stays quiet', () {
+      final d = data()..filter = SupportFilter.all;
+      d.convs = [SupportConv.fromJson(_conv(1)), SupportConv.fromJson({..._conv(2), 'inbox': 2})];
+      d.openConv = 2;
+      d.chosen = {1, 2};
+      d.messages[2] = [];
+      d.apply('support.inboxes', {'ws': 7, 'inboxes': [{'id': 1, 'kind': 'widget', 'name': 'Site', 'enabled': true, 'config': <String, dynamic>{}, 'status': <String, dynamic>{}}]}, 'deniz', viewing: true);
+      expect([for (final c in d.convs) c.id], [1]);
+      expect(d.openConv, isNull);
+      expect(d.chosen, {1});
+      expect(d.messages.containsKey(2), isFalse);
+
+      expect(d.apply('support.mentioned', {'ws': 7, 'conversation': 1, 'by': 'ece', 'text': '@deniz bakar mısın'}, 'deniz', viewing: false)!.mention, isTrue);
+      d.apply('support.member.notify', {'ws': 7, 'notify': {'new': false}}, 'deniz', viewing: false);
+      expect(d.apply('support.msg.new', {'ws': 7, 'message': _msg(9, 1, 'in', 'selam'), 'from': 'Ayşe'}, 'deniz', viewing: false), isNull);
+      expect(d.conv(1)!.unread, greaterThan(0), reason: 'still counted');
+    });
+
+    test('a saved view puts the list back as it was; what is gone narrows nothing', () {
+      final d = data()
+        ..filter = SupportFilter.unassigned
+        ..status = 'pending'
+        ..byLabel = 'iade'
+        ..byTeam = 3
+        ..teams = [SupportTeam(3, 'İade', const [])];
+      final v = d.view('Bekleyenler');
+      expect(d.shows(v), isTrue);
+      d
+        ..filter = SupportFilter.mine
+        ..status = 'open'
+        ..byLabel = null
+        ..byTeam = null;
+      expect(d.shows(v), isFalse);
+      d.take(v);
+      expect((d.filter, d.status, d.byLabel, d.byTeam), (SupportFilter.unassigned, 'pending', 'iade', 3));
+      d
+        ..teams = []
+        ..take(v);
+      expect(d.byTeam, isNull);
+    });
+
+    test('words are filled in as the server does', () {
+      final d = SupportData()
+        ..workspaces = [SupportWs(7, 'Dükkan', 'agent', {'fields': [{'key': 'uyelik', 'label': 'Üyelik', 'for': 'contact', 'type': 'text'}]})]
+        ..wsId = 7;
+      final c = SupportConv.fromJson(_conv(5));
+      d.contacts[c.contactId] = SupportContact.fromJson({'id': c.contactId, 'attrs': {'uyelik': 'Altın'}});
+      expect(d.fill('Merhaba {{contact.first_name}}, {{ contact.uyelik }} / {{contact.nerede}} / {{conversation.id}} {{agent.name}}', c, 'Deniz'), 'Merhaba Ayşe, Altın / {{contact.nerede}} / 5 Deniz');
+      final nameless = SupportConv.fromJson({..._conv(6), 'contact': {'id': 60, 'name': 'Site · ab12cd', 'email': '', 'phone': ''}});
+      expect(d.fill('Merhaba {{contact.name|değerli müşterimiz}} {{contact.phone}}!', nameless, ''), 'Merhaba değerli müşterimiz !');
+    });
+
+    test('a field gets a key once, from its name', () {
+      expect(supportFieldKey('Üyelik No', const []), 'uyelik_no');
+      expect(supportFieldKey('Üyelik no', const ['uyelik_no', 'uyelik_no_2']), 'uyelik_no_3');
+      expect(supportFieldKey('İl / ilçe', const []), 'il_ilce');
+      expect(supportFieldKey('名前', const []), 'field');
+      expect(supportFieldKey('a' * 60, const []).length, lessThanOrEqualTo(40));
+    });
   });
 
   group('the page', () {
@@ -389,6 +491,23 @@ void main() {
                 ]
               },
             'support.report' => _reportJson,
+            'support.contact.get' => {
+                'contact': {'id': p['contact'], 'name': 'Ayşe Demir', 'email': 'ayse@example.com', 'phone': '', 'lang': 'tr', 'attrs': {'uyelik': 'A-12'}, 'blocked': false, 'updated': 3000,
+                  'identities': [{'inbox': 1}], 'history': [_conv(1), _conv(44, status: 'resolved')]}
+              },
+            'support.contact.list' => {
+                'contacts': [
+                  {'id': 10, 'name': 'Ayşe Demir', 'email': 'ayse@example.com', 'phone': '', 'attrs': {}, 'blocked': false, 'updated': 3000},
+                  {'id': 11, 'name': 'Ayşe D.', 'email': '', 'phone': '+90 555', 'attrs': {}, 'blocked': false, 'updated': 2000},
+                ],
+                'more': false,
+              },
+            'support.macro.list' => {'macros': [{'id': 1, 'name': 'Kargo kapanışı', 'actions': [{'type': 'reply', 'canned': 1}, {'type': 'status', 'status': 'resolved'}]}]},
+            'support.member.notify' => {'notify': {'new': true, 'reply': true, 'mention': true, 'sla': true, ...p}..remove('ws')},
+            'support.member.views' => {'views': p['views'] ?? <Object>[]},
+            'support.labels' => {'labels': [{'label': 'kargo', 'count': 4}]},
+            'support.conv.bulk' => {'done': (p['conversations'] as List).length, 'failed': <Object>[]},
+            'support.identity.new' => {'secret': 'gizli_bir_kez'},
             'support.ws.update' => {
                 'workspace': {'id': 7, 'name': 'Dükkan Destek Ekibi', 'role': 'admin', 'created': 1, 'settings': p['settings']}
               },
@@ -445,6 +564,7 @@ void main() {
             expect(sent.any((x) => x['m'] == 'support.conv.read' && x['conversation'] == 1), isTrue);
             expect(s.support.conv(1)!.unread, 0);
             await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 1));
           });
         }
       }
@@ -537,7 +657,7 @@ void main() {
 
     /// The manage page, at one of its sections (the menu is a page of its own on a phone).
     Future<void> openSection(WidgetTester tester, String title) async {
-      await tester.tap(find.byIcon(Icons.tune));
+      await tester.tap(find.byTooltip(l10n.supportManage));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text(title).first);
@@ -783,7 +903,7 @@ void main() {
         await tester.pump();
         final u = sent.lastWhere((x) => x['m'] == 'support.inbox.update');
         expect((u['inbox'], u['name']), (4, 'Site'));
-        expect(u['config'], {'origins': ['https://dukkan.example.com'], 'greeting': '', 'color': '#15803D', 'position': 'left', 'branding': true, 'calls': false});
+        expect(u['config'], {'origins': ['https://dukkan.example.com'], 'greeting': '', 'color': '#15803D', 'position': 'left', 'branding': true, 'calls': false, 'form': 'off', 'articles': false, 'reply_time': true, 'logo': ''});
         await tester.pumpWidget(const SizedBox());
       });
     }
@@ -1097,7 +1217,7 @@ void main() {
       });
     }
 
-    for (final sec in const ['Üyeler', 'Ekipler', 'Kanallar', 'Hazır yanıtlar', 'Otomasyon kuralları', 'Mesai saatleri ve SLA', 'Memnuniyet anketi', 'Raporlar']) {
+    for (final sec in const ['Üyeler', 'Ekipler', 'Kanallar', 'Hazır yanıtlar', 'Makrolar', 'Özel alanlar', 'Saklama ve KVKK', 'Otomasyon kuralları', 'Mesai saatleri ve SLA', 'Memnuniyet anketi', 'Raporlar']) {
       for (final size in const [Size(320, 568), Size(900, 600)]) {
         testWidgets('manage: $sec fits ${size.width.toInt()} with 1.5× text', (tester) async {
           final (a, s) = app();
@@ -1138,6 +1258,296 @@ void main() {
       expect(note['ws'], 7);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+    });
+
+    Future<void> rest(WidgetTester tester) async {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> done(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 40));
+    }
+
+    for (final size in const [Size(320, 568), Size(1440, 900)]) {
+      final w = size.width.toInt();
+      testWidgets('finding $w: words and filters go to the server, several are resolved at once', (tester) async {
+        final (a, s) = app();
+        await tester.runAsync(() => a.supportLoad(s));
+        await pump(tester, a, s, size, 1.3);
+        Map<String, dynamic> list() => sent.lastWhere((x) => x['m'] == 'support.conv.list');
+        await tester.tap(find.byTooltip('Ara'));
+        await rest(tester);
+        await tester.enterText(find.byType(TextField).first, 'kargom nerede');
+        await tester.pump(const Duration(milliseconds: 400));
+        await rest(tester);
+        expect(list()['q'], 'kargom nerede');
+        await tester.tap(find.byTooltip('Aramayı kapat'));
+        await rest(tester);
+        expect(list().containsKey('q'), isFalse);
+
+        await tester.tap(find.byTooltip('Süz'));
+        await rest(tester);
+        await tester.ensureVisible(find.text('Etiket'));
+        await tester.tap(find.ancestor(of: find.text('Etiket'), matching: find.byWidgetPredicate((w) => w is DropdownButtonFormField<String?>)));
+        await rest(tester);
+        await tester.tap(find.text('kargo (4)').last);
+        await rest(tester);
+        await tester.ensureVisible(find.text('Beni anan notlar'));
+        await tester.tap(find.text('Beni anan notlar'));
+        await tester.tap(find.text('Uygula'));
+        await rest(tester);
+        expect(list()['label'], 'kargo');
+        expect(list()['mentioned'], true);
+        expect(find.descendant(of: find.byType(Badge), matching: find.text('2')), findsWidgets);
+
+        await tester.longPress(find.text('Ayşe Yılmaz').first);
+        await rest(tester);
+        expect(find.text('1 seçili'), findsOneWidget);
+        await tester.tap(find.text('Hepsini seç'));
+        await rest(tester);
+        await tester.tap(find.byTooltip('Çöz').first);
+        await rest(tester);
+        final bulk = sent.lastWhere((x) => x['m'] == 'support.conv.bulk');
+        expect(bulk['do'], 'status');
+        expect(bulk['status'], 'resolved');
+        expect((bulk['conversations'] as List).toSet(), {1, 2});
+        expect(s.support.chosen, isNull);
+        await done(tester);
+      });
+
+      testWidgets('customers $w: the record, its earlier conversations, joined with another', (tester) async {
+        final (a, s) = app();
+        await tester.runAsync(() => a.supportLoad(s));
+        await pump(tester, a, s, size, 1.3);
+        await tester.tap(find.byTooltip('Liste işlemleri'));
+        await rest(tester);
+        await tester.tap(find.text('Müşteriler'));
+        await rest(tester);
+        await tester.tap(find.text('Ayşe Demir').first);
+        await rest(tester);
+        expect(find.textContaining('#44'), findsOneWidget);
+        await tester.tap(find.byTooltip('Müşteri işlemleri'));
+        await rest(tester);
+        await tester.tap(find.text('Başka kayıtla birleştir'));
+        await rest(tester);
+        await tester.tap(find.text('Ayşe D.').last);
+        await rest(tester);
+        expect(sent.any((x) => x['m'] == 'support.contact.merge'), isFalse, reason: 'asks first');
+        await tester.tap(find.text('Birleştir'));
+        await rest(tester);
+        final j = sent.lastWhere((x) => x['m'] == 'support.contact.merge');
+        expect([j['into'], j['from']], [10, 11]);
+        // An earlier conversation opens on the page behind.
+        await tester.pump(const Duration(seconds: 6)); // the notice at the bottom goes
+        await rest(tester);
+        await tester.ensureVisible(find.textContaining('#44'));
+        await rest(tester);
+        await tester.tap(find.textContaining('#44'));
+        await rest(tester);
+        expect(s.support.openConv, 44);
+        expect(find.text('Müşteriler'), findsNothing);
+        await done(tester);
+      });
+
+      testWidgets('daily tools $w: a colleague named in a note, a macro run, an answer given meanwhile', (tester) async {
+        final (a, s) = app();
+        final base = a.debugCore!;
+        var taken = true;
+        a.debugCore = (cmd) {
+          final p = cmd['p'];
+          if (cmd['m'] == 'support.msg.send' && (p as Map)['seen'] != null && taken) {
+            taken = false;
+            sent.add({'m': 'conflict', ...p.cast<String, dynamic>()});
+            Future<void>.delayed(Duration.zero, () => a.debugMagnupReply(s, cmd['req'] as int, const {}, err: {'code': 'conflict', 'msg': '@ece bu arada yanıt verdi', 'key': 'error.support_answered'}));
+            return {'ok': true};
+          }
+          return base(cmd);
+        };
+        await tester.runAsync(() => a.supportLoad(s));
+        await tester.runAsync(() => a.supportOpen(s, 1));
+        await pump(tester, a, s, size, 1.3);
+        final box = find.byType(TextField).last;
+        await tester.enterText(box, 'Merhaba');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Gönder'));
+        await rest(tester);
+        expect(sent.last['m'], 'conflict');
+        expect(find.textContaining('@ece bu arada yanıt verdi'), findsOneWidget);
+        expect(tester.widget<TextField>(box).controller!.text, 'Merhaba', reason: 'nothing written is lost');
+        await tester.tap(find.text('Yine de gönder'));
+        await rest(tester);
+        final again = sent.lastWhere((x) => x['m'] == 'support.msg.send');
+        expect(again.containsKey('seen'), isFalse);
+        expect(again['text'], 'Merhaba');
+        expect(sent.any((x) => x['m'] == 'support.conv.typing'), isTrue);
+
+        await tester.tap(find.byTooltip('Makrolar'));
+        await rest(tester);
+        await tester.tap(find.text('Kargo kapanışı'));
+        await rest(tester);
+        expect(sent.lastWhere((x) => x['m'] == 'support.macro.run')['conversation'], 1);
+
+        await tester.tap(find.descendant(of: find.byType(SegmentedButton<bool>), matching: find.byIcon(Icons.lock_outline)));
+        await rest(tester);
+        await tester.enterText(box, 'bakar mısın @ec');
+        await rest(tester);
+        await tester.tap(find.text('@ece').last);
+        await rest(tester);
+        expect(tester.widget<TextField>(box).controller!.text, 'bakar mısın @ece ');
+        await done(tester);
+      });
+
+      testWidgets('owner\'s choices $w: who sees a channel, a signed site, a field, how long things stay', (tester) async {
+        final (a, s) = app();
+        await tester.runAsync(() => a.supportLoad(s));
+        await pump(tester, a, s, size, 1.3);
+        await openSection(tester, 'Kanallar');
+        final more = find.byTooltip('Diğer işlemler').at(1);
+        await tester.ensureVisible(more);
+        await tester.tap(more);
+        await rest(tester);
+        await tester.tap(find.text('Kimler görebilir'));
+        await rest(tester);
+        await tester.tap(find.text('Yalnız seçtiklerim'));
+        await rest(tester);
+        await tester.ensureVisible(find.text('İade').last);
+        await tester.tap(find.text('İade').last);
+        await rest(tester);
+        await tester.tap(find.text('Kaydet'));
+        await rest(tester);
+        final acc = sent.lastWhere((x) => x['m'] == 'support.inbox.access');
+        expect([acc['restricted'], acc['teams'], acc['users']], [true, [3], <String>[]]);
+        final site = find.byTooltip('Diğer işlemler').at(4);
+        await tester.ensureVisible(site);
+        await rest(tester);
+        await tester.tap(site);
+        await rest(tester);
+        await tester.tap(find.text('İmzalı müşteri kimliği'));
+        await rest(tester);
+        await tester.tap(find.text('Anahtar oluştur'));
+        await rest(tester);
+        expect(find.text('gizli_bir_kez'), findsOneWidget);
+        await tester.tap(find.text('Kapat').last);
+        await rest(tester);
+        await done(tester);
+      });
+
+      testWidgets('keeping $w: shorter asks first, then is saved', (tester) async {
+        final (a, s) = app();
+        await tester.runAsync(() => a.supportLoad(s));
+        await pump(tester, a, s, size, 1.3);
+        await openSection(tester, 'Saklama ve KVKK');
+        await tester.ensureVisible(find.text('1 yıl'));
+        await tester.tap(find.text('1 yıl'));
+        await rest(tester);
+        await tester.tap(find.text('Kaydet'));
+        await rest(tester);
+        expect(sent.any((x) => x['m'] == 'support.ws.update'), isFalse, reason: 'asks first');
+        await tester.tap(find.text('Kaydet ve sil'));
+        await rest(tester);
+        expect((sent.lastWhere((x) => x['m'] == 'support.ws.update')['settings'] as Map)['keep_days'], 365);
+        await done(tester);
+      });
+    }
+
+    testWidgets('the keyboard moves, replies and resolves; letters typed into a box stay letters', (tester) async {
+      final (a, s) = app();
+      await tester.runAsync(() => a.supportLoad(s));
+      await pump(tester, a, s, const Size(1440, 900), 1);
+      Future<void> key(LogicalKeyboardKey k, [String? c]) async {
+        await tester.sendKeyEvent(k, character: c);
+        await rest(tester);
+      }
+
+      await key(LogicalKeyboardKey.keyJ, 'j');
+      expect(s.support.openConv, 1);
+      await key(LogicalKeyboardKey.keyJ, 'j');
+      expect(s.support.openConv, 2);
+      await key(LogicalKeyboardKey.keyK, 'k');
+      expect(s.support.openConv, 1);
+      await key(LogicalKeyboardKey.keyE, 'e');
+      expect(sent.lastWhere((x) => x['m'] == 'support.conv.status')['status'], 'resolved');
+      await key(LogicalKeyboardKey.keyR, 'r');
+      final before = sent.length;
+      await key(LogicalKeyboardKey.keyJ, 'j');
+      expect(s.support.openConv, 1, reason: 'the box has the keyboard');
+      expect(sent.length, before);
+      await key(LogicalKeyboardKey.escape);
+      await key(LogicalKeyboardKey.escape);
+      expect(s.support.openConv, isNull);
+      await key(LogicalKeyboardKey.slash, '/');
+      expect(find.byTooltip('Aramayı kapat'), findsOneWidget);
+      await done(tester);
+    });
+
+    for (final size in const [Size(320, 568), Size(1440, 900)]) {
+      testWidgets('mine ${size.width.toInt()}: my state, a saved view, a rule for who waits', (tester) async {
+        final (a, s) = app();
+        await tester.runAsync(() => a.supportLoad(s));
+        await pump(tester, a, s, size, 1.3);
+        await tester.tap(find.byTooltip('Liste işlemleri'));
+        await rest(tester);
+        await tester.tap(find.text('Uzakta'));
+        await rest(tester);
+        expect(sent.lastWhere((x) => x['m'] == 'support.member.availability')['availability'], 'away');
+        await tester.tap(find.byTooltip('Süz'));
+        await rest(tester);
+        await tester.ensureVisible(find.text('Beni anan notlar'));
+        await tester.tap(find.text('Beni anan notlar'));
+        await tester.ensureVisible(find.text('Görünüm olarak kaydet'));
+        await rest(tester);
+        await tester.tap(find.text('Görünüm olarak kaydet'));
+        await rest(tester);
+        await tester.enterText(find.byType(TextField).last, 'Anıldıklarım');
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Kaydet').last);
+        await rest(tester);
+        final v = (sent.lastWhere((x) => x['m'] == 'support.member.views' && x['views'] != null)['views'] as List).single as Map;
+        expect([v['name'], v['filter'], v['mentioned']], ['Anıldıklarım', 'mine', true]);
+        await tester.tap(find.text('Uygula'));
+        await rest(tester);
+        expect(find.widgetWithText(ChoiceChip, 'Anıldıklarım'), findsOneWidget);
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Anıldıklarım'));
+        await rest(tester);
+        expect(s.support.mentioned, isFalse, reason: 'a second tap leaves the view');
+
+        await openSection(tester, 'Otomasyon kuralları');
+        await tester.tap(find.text('Yeni kural').first);
+        await rest(tester);
+        await tester.enterText(find.byType(TextField).first, 'Bekleyenler');
+        await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+        await rest(tester);
+        await tester.tap(find.text('Müşteri yanıt beklerken').last);
+        await rest(tester);
+        await tester.enterText(find.byType(TextField).at(1), '45');
+        await tester.ensureVisible(find.text('Eylem ekle').last);
+        await rest(tester);
+        await tester.tap(find.text('Eylem ekle').last);
+        await rest(tester);
+        await tester.tap(find.text('Öncelik ver').last);
+        await rest(tester);
+        await tester.tap(find.text('Kaydet').last);
+        await rest(tester);
+        final r = sent.lastWhere((x) => x['m'] == 'support.rule.create');
+        expect([r['trigger'], r['after']], ['conv.waiting', 45]);
+        await done(tester);
+      });
+    }
+
+    testWidgets('a logo is made small enough to keep', (tester) async {
+      await tester.runAsync(() async {
+        final rec = ui.PictureRecorder();
+        Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 900, 500), Paint()..color = const Color(0xFF1D4ED8));
+        final img = await rec.endRecording().toImage(900, 500);
+        final out = await supportLogo((await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
+        expect(out, startsWith('data:image/png;base64,iVBOR'));
+        expect(out!.length, lessThan(40000));
+        expect(await supportLogo(Uint8List.fromList([1, 2, 3])), isNull);
+      });
     });
   });
 }

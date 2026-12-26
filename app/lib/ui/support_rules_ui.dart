@@ -3,8 +3,10 @@
 
 part of 'support_ui.dart';
 
-const _triggers = ['conv.created', 'msg.in', 'conv.status', 'conv.assigned', 'sla.missed'];
-const _condFields = ['text', 'subject', 'email', 'inbox', 'channel', 'priority', 'status', 'hours', 'label', 'assignee', 'team'];
+const _triggers = ['conv.created', 'msg.in', 'conv.waiting', 'conv.status', 'conv.assigned', 'sla.missed'];
+const _condFields = ['text', 'subject', 'email', 'inbox', 'channel', 'priority', 'status', 'hours', 'label', 'assignee', 'team', 'attr'];
+/// What a macro may do: what the person running it could do by hand.
+const _macroTypes = ['assign', 'team', 'label_add', 'label_remove', 'priority', 'status', 'text', 'reply', 'note'];
 const _actionTypes = ['assign', 'team', 'label_add', 'label_remove', 'priority', 'status', 'reply', 'note', 'email', 'webhook', 'ai'];
 const _priorities = ['none', 'low', 'medium', 'high', 'urgent'];
 const _statuses = ['open', 'pending', 'snoozed', 'resolved'];
@@ -15,6 +17,7 @@ List<String> _opsFor(String field) => switch (field) {
       'inbox' || 'channel' || 'priority' || 'status' => const ['in', 'not_in'],
       'team' => const ['in', 'not_in', 'is'],
       'label' => const ['has', 'not_has'],
+      'attr' => const ['is', 'is_not', 'set', 'not_set'],
       _ => const ['is'],
     };
 
@@ -22,7 +25,7 @@ List<String> _opsFor(String field) => switch (field) {
 Object _blankValue(String field, String op) => switch ((field, op)) {
       ('hours', _) => 'open',
       ('assignee', _) || ('team', 'is') => 'none',
-      (_, 'matches') || ('label', _) => '',
+      (_, 'matches') || ('label', _) || ('attr', _) => '',
       _ => <Object>[],
     };
 
@@ -131,21 +134,7 @@ class _TeamMembersDialogState extends State<_TeamMembersDialog> {
       );
 }
 
-Future<String?> _nameDialog(BuildContext context, String title, String label, String initial) {
-  final c = TextEditingController(text: initial);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      scrollable: true,
-      content: TextField(controller: c, autofocus: true, maxLength: 80, decoration: InputDecoration(labelText: label), onSubmitted: (v) => Navigator.pop(ctx, v)),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: Text(l10n.commonSave)),
-      ],
-    ),
-  ).whenComplete(c.dispose);
-}
+Future<String?> _nameDialog(BuildContext context, String title, String label, String initial) => _askText(context, title, label, text: initial);
 
 Future<bool> _confirm(BuildContext context, String title, String body, {String? action}) async =>
     await showDialog<bool>(
@@ -375,22 +364,27 @@ class _RunsDialogState extends State<_RunsDialog> {
 // ------------------------------------------------------------------ rules: the editor
 
 class _RuleEditor extends StatefulWidget {
-  const _RuleEditor({required this.session, this.rule});
+  const _RuleEditor({required this.session, this.rule, this.macro, this.forMacro = false});
   final AccountSession session;
   final SupportRule? rule;
+
+  /// A macro instead: a name and what it does, nothing on when.
+  final SupportMacro? macro;
+  final bool forMacro;
 
   @override
   State<_RuleEditor> createState() => _RuleEditorState();
 }
 
 class _RuleEditorState extends State<_RuleEditor> {
-  late final _name = TextEditingController(text: widget.rule?.name ?? '');
+  late final _name = TextEditingController(text: widget.rule?.name ?? widget.macro?.name ?? '');
   late String _trigger = widget.rule?.trigger ?? 'conv.created';
   late bool _any = widget.rule?.any ?? false;
+  late final _after = TextEditingController(text: '${widget.rule?.after ?? 15}');
   late bool _stop = widget.rule?.stop ?? false;
   // Edited in place; text fields keep their own controllers, keyed by the map.
   late final List<Map<String, dynamic>> _conds = [for (final c in widget.rule?.conditions ?? const <Map<String, dynamic>>[]) {...c}];
-  late final List<Map<String, dynamic>> _acts = [for (final a in widget.rule?.actions ?? const <Map<String, dynamic>>[]) {...a}];
+  late final List<Map<String, dynamic>> _acts = [for (final a in widget.rule?.actions ?? widget.macro?.actions ?? const <Map<String, dynamic>>[]) {...a}];
   final Map<Map<String, dynamic>, TextEditingController> _text = {};
   String? _problem;
 
@@ -399,6 +393,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   @override
   void dispose() {
     _name.dispose();
+    _after.dispose();
     for (final c in _text.values) {
       c.dispose();
     }
@@ -410,41 +405,48 @@ class _RuleEditorState extends State<_RuleEditor> {
   /// The rule as the server takes it, or null with [_problem] set.
   Map<String, dynamic>? _result() {
     final name = _name.text.trim();
-    if (name.isEmpty) return _fail(l10n.supportRuleNeedsName);
+    if (name.isEmpty) return _fail(widget.forMacro ? l10n.supportMacroNeedsName : l10n.supportRuleNeedsName);
     if (_acts.isEmpty) return _fail(l10n.supportRuleNeedsAction);
     final conds = <Map<String, dynamic>>[];
     for (final c in _conds) {
       final f = '${c['field']}', op = '${c['op']}';
       Object? v = c['value'];
-      if (_text[c] case final t?) v = op == 'matches' || f == 'label' ? t.text.trim() : _words(t.text);
+      if (f == 'attr' && (op == 'set' || op == 'not_set')) {
+        conds.add({'field': f, 'op': op, 'on': c['on'], 'key': c['key'], 'value': true});
+        continue;
+      }
+      if (_text[c] case final t?) v = op == 'matches' || f == 'label' || f == 'attr' ? t.text.trim() : _words(t.text);
       if ((v is String && v.isEmpty) || (v is List && v.isEmpty)) return _fail(l10n.supportRuleIncomplete(l10n.supportCondField(f)));
-      conds.add({'field': f, 'op': op, 'value': v});
+      conds.add({'field': f, 'op': op, if (f == 'attr') 'on': c['on'], if (f == 'attr') 'key': c['key'], 'value': v});
     }
     final acts = <Map<String, dynamic>>[];
     for (final a in _acts) {
       final t = '${a['type']}';
       final out = <String, dynamic>{...a};
       if (_text[a] case final c?) {
-        if (t == 'note' || t == 'email') out['text'] = c.text.trim();
+        if (t == 'note' || t == 'email' || t == 'text') out['text'] = c.text.trim();
         if (t == 'label_add' || t == 'label_remove') out['labels'] = _words(c.text);
         if (t == 'assign' && out['auto'] == true) out['max'] = int.tryParse(c.text.trim());
       }
       final empty = switch (t) {
-        'note' => '${out['text'] ?? ''}'.isEmpty,
+        'note' || 'text' => '${out['text'] ?? ''}'.isEmpty,
         'label_add' || 'label_remove' => (out['labels'] as List? ?? const []).isEmpty,
         'reply' => out['canned'] == null,
         'email' => out['user'] == null,
         'webhook' => out['webhook'] == null,
         'ai' => (out['options'] as List? ?? const []).where((o) => '${(o as Map)['label'] ?? ''}'.trim().isNotEmpty).length < 2,
         'team' => !out.containsKey('team'),
-        'assign' => !out.containsKey('user') && out['auto'] != true,
+        'assign' => !out.containsKey('user') && out['auto'] != true && out['me'] != true,
         _ => false,
       };
       if (empty) return _fail(l10n.supportRuleIncomplete(l10n.supportActionName(t)));
       if (t == 'ai') out['options'] = [for (final o in out['options'] as List) if ('${(o as Map)['label'] ?? ''}'.trim().isNotEmpty) o];
       acts.add(out);
     }
-    return {'name': name, 'trigger': _trigger, 'match': _any ? 'any' : 'all', 'conditions': conds, 'actions': acts, 'stop': _stop};
+    if (widget.forMacro) return {'name': name, 'actions': acts};
+    final after = int.tryParse(_after.text.trim());
+    if (_trigger == 'conv.waiting' && (after == null || after < 1 || after > 10080)) return _fail(l10n.supportRuleAfterBad);
+    return {'name': name, if (_trigger == 'conv.waiting') 'after': after, 'trigger': _trigger, 'match': _any ? 'any' : 'all', 'conditions': conds, 'actions': acts, 'stop': _stop};
   }
 
   Null _fail(String why) {
@@ -456,7 +458,8 @@ class _RuleEditorState extends State<_RuleEditor> {
   Widget build(BuildContext context) {
     // Not lazy: a rule is short, and every field must exist to be validated and scrolled to.
     final body = SingleChildScrollView(padding: const EdgeInsets.only(top: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(controller: _name, maxLength: 80, decoration: InputDecoration(labelText: l10n.supportRuleName, counterText: '')),
+      TextField(controller: _name, maxLength: 80, decoration: InputDecoration(labelText: widget.forMacro ? l10n.supportMacroName : l10n.supportRuleName, counterText: '')),
+      if (!widget.forMacro) ...[
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
         initialValue: _trigger,
@@ -465,6 +468,10 @@ class _RuleEditorState extends State<_RuleEditor> {
         items: [for (final t in _triggers) DropdownMenuItem(value: t, child: Text(l10n.supportTriggerName(t.replaceAll('.', '_')), overflow: TextOverflow.ellipsis))],
         onChanged: (v) => setState(() => _trigger = v ?? _trigger),
       ),
+      if (_trigger == 'conv.waiting') ...[
+        const SizedBox(height: 12),
+        TextField(controller: _after, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: l10n.supportRuleAfter, helperText: l10n.supportRuleAfterHelp, helperMaxLines: 3)),
+      ],
       const SizedBox(height: 16),
       Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
         Text(l10n.supportRuleIf, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -484,21 +491,22 @@ class _RuleEditorState extends State<_RuleEditor> {
           tooltip: l10n.supportAddCondition,
           onSelected: (f) => setState(() {
             final op = _opsFor(f).first;
-            _conds.add({'field': f, 'op': op, 'value': _blankValue(f, op)});
+            _conds.add({'field': f, 'op': op, 'value': _blankValue(f, op), if (f == 'attr') ..._ownFields.first.$1});
           }),
-          itemBuilder: (_) => [for (final f in _condFields) if (f != 'team' || _sp.teams.isNotEmpty) PopupMenuItem(value: f, child: Text(l10n.supportCondField(f)))],
+          itemBuilder: (_) => [for (final f in _condFields) if ((f != 'team' || _sp.teams.isNotEmpty) && (f != 'attr' || _ownFields.isNotEmpty)) PopupMenuItem(value: f, child: Text(l10n.supportCondField(f)))],
           child: _addLabel(l10n.supportAddCondition),
         ),
       ),
+      ],
       const SizedBox(height: 12),
-      Text(l10n.supportRuleThen, style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(widget.forMacro ? l10n.supportMacroDoes : l10n.supportRuleThen, style: const TextStyle(fontWeight: FontWeight.w700)),
       for (final a in _acts) _actRow(a),
       Align(
         alignment: AlignmentDirectional.centerStart,
         child: PopupMenuButton<String>(
           tooltip: l10n.supportAddAction,
           onSelected: (t) => setState(() => _acts.add(switch (t) {
-                'assign' => {'type': t, 'auto': true, 'max': null},
+                'assign' => widget.forMacro ? {'type': t, 'me': true} : {'type': t, 'auto': true, 'max': null},
                 'priority' => {'type': t, 'priority': 'high'},
                 'status' => {'type': t, 'status': 'resolved'},
                 'team' => {'type': t, if (_sp.teams.isNotEmpty) 'team': _sp.teams.first.id},
@@ -509,17 +517,17 @@ class _RuleEditorState extends State<_RuleEditor> {
                 _ => {'type': t},
               })),
           itemBuilder: (_) => [
-            for (final t in _actionTypes)
+            for (final t in widget.forMacro ? _macroTypes : _actionTypes)
               if ((t != 'team' || _sp.teams.isNotEmpty) && (t != 'reply' || _sp.canned.isNotEmpty) && (t != 'webhook' || (_sp.webhooks ?? const []).isNotEmpty) && (t != 'ai' || _sp.ws!.ai)) PopupMenuItem(value: t, child: Text(l10n.supportActionName(t))),
           ],
           child: _addLabel(l10n.supportAddAction),
         ),
       ),
       const SizedBox(height: 8),
-      SwitchListTile(contentPadding: EdgeInsets.zero, value: _stop, onChanged: (v) => setState(() => _stop = v), title: Text(l10n.supportRuleStop), subtitle: Text(l10n.supportRuleStopHelp)),
+      if (!widget.forMacro) SwitchListTile(contentPadding: EdgeInsets.zero, value: _stop, onChanged: (v) => setState(() => _stop = v), title: Text(l10n.supportRuleStop), subtitle: Text(l10n.supportRuleStopHelp)),
       const SizedBox(height: 12),
     ]));
-    return _bigDialog(context, title: widget.rule == null ? l10n.supportAddRule : l10n.supportEditRule, body: body, actions: [
+    return _bigDialog(context, title: widget.forMacro ? (widget.macro == null ? l10n.supportAddMacro : l10n.supportEditMacro) : (widget.rule == null ? l10n.supportAddRule : l10n.supportEditRule), body: body, actions: [
       // Next to the button that raised it, where a phone shows it too.
       if (_problem != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(_problem!, style: TextStyle(color: MagnupColors.danger))),
       TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
@@ -588,6 +596,11 @@ class _RuleEditorState extends State<_RuleEditor> {
         },
       );
 
+  /// The workspace's own fields: (what a condition says of it, its name).
+  List<(Map<String, dynamic>, String)> get _ownFields => [
+        for (final on in const ['contact', 'conversation']) for (final f in _sp.fields(on)) ({'on': on, 'key': f.key}, f.label),
+      ];
+
   Widget _condRow(Map<String, dynamic> c) {
     final f = '${c['field']}';
     final op = '${c['op']}';
@@ -606,8 +619,8 @@ class _RuleEditorState extends State<_RuleEditor> {
           maxLength: op == 'matches' ? 200 : null,
           decoration: InputDecoration(
             isDense: true,
-            labelText: op == 'matches' ? l10n.supportPattern : (f == 'label' ? l10n.supportLabel : l10n.supportWordsLabel),
-            helperText: op == 'matches' ? l10n.supportPatternHelp : (f == 'label' ? null : l10n.supportWordsHelp),
+            labelText: op == 'matches' ? l10n.supportPattern : (f == 'label' ? l10n.supportLabel : (f == 'attr' ? l10n.supportCondValue : l10n.supportWordsLabel)),
+            helperText: op == 'matches' ? l10n.supportPatternHelp : (f == 'label' || f == 'attr' ? null : l10n.supportWordsHelp),
             helperMaxLines: 2,
           ),
         ),
@@ -619,12 +632,15 @@ class _RuleEditorState extends State<_RuleEditor> {
       }),
       children: [
         _pair(
-          _drop(l10n.supportCondFieldLabel, f, [for (final x in _condFields) if (x != 'team' || _sp.teams.isNotEmpty) (x, l10n.supportCondField(x))], (v) {
+          _drop(l10n.supportCondFieldLabel, f, [for (final x in _condFields) if ((x != 'team' || _sp.teams.isNotEmpty) && (x != 'attr' || _ownFields.isNotEmpty)) (x, l10n.supportCondField(x))], (v) {
             final nop = _opsFor(v).first;
             c
               ..['field'] = v
               ..['op'] = nop
-              ..['value'] = _blankValue(v, nop);
+              ..['value'] = _blankValue(v, nop)
+              ..remove('on')
+              ..remove('key')
+              ..addAll(v == 'attr' ? _ownFields.first.$1 : const {});
             _text.remove(c)?.dispose();
           }),
           ops.length < 2
@@ -638,8 +654,11 @@ class _RuleEditorState extends State<_RuleEditor> {
                   }
                 }),
         ),
-        const SizedBox(height: 12),
-        value,
+        if (f == 'attr') ...[
+          const SizedBox(height: 12),
+          _drop<String>(l10n.supportFieldName, '${c['on']}.${c['key']}', [for (final (k, t) in _ownFields) ('${k['on']}.${k['key']}', t)], (v) => c.addAll(_ownFields.firstWhere((x) => '${x.$1['on']}.${x.$1['key']}' == v).$1)),
+        ],
+        if (op != 'set' && op != 'not_set') ...[const SizedBox(height: 12), value],
       ],
     );
   }
@@ -649,14 +668,16 @@ class _RuleEditorState extends State<_RuleEditor> {
     final agents = _sp.members.where((m) => m.role != 'viewer').toList();
     final Widget value = switch (t) {
       'assign' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _drop<String>(l10n.supportAssignTo, a['auto'] == true ? '~auto' : (a['user'] == null ? '~none' : '${a['user']}'), [
-            ('~auto', l10n.supportAssignAuto),
+          _drop<String>(l10n.supportAssignTo, a['auto'] == true ? '~auto' : a['me'] == true ? '~me' : (a['user'] == null ? '~none' : '${a['user']}'), [
+            if (widget.forMacro) ('~me', l10n.supportAssignRunner) else ('~auto', l10n.supportAssignAuto),
             ('~none', l10n.supportNobody),
             for (final m in agents) (m.user, '${m.shown} (@${m.user})'),
           ], (v) {
             a.removeWhere((k, _) => k != 'type');
             if (v == '~auto') {
               a.addAll({'auto': true, 'max': null});
+            } else if (v == '~me') {
+              a['me'] = true;
             } else {
               a['user'] = v == '~none' ? null : v;
               _text.remove(a)?.dispose();
@@ -674,13 +695,16 @@ class _RuleEditorState extends State<_RuleEditor> {
       'priority' => _drop(l10n.supportPriority, '${a['priority']}', [for (final p in _priorities) (p, l10n.supportPriorityName(p))], (v) => a['priority'] = v),
       'status' => _drop(l10n.supportStatusLabel, '${a['status']}', [for (final s in const ['open', 'pending', 'resolved']) (s, supportStatusName(s))], (v) => a['status'] = v),
       'reply' => _drop<int>(l10n.supportCanned, a['canned'] is int ? a['canned'] as int : -1, [for (final q in _sp.canned) (q.id, '/${q.short}')], (v) => a['canned'] = v),
-      'note' => TextField(
-          controller: _ctl(a, () => '${a['text'] ?? ''}'),
-          minLines: 2,
-          maxLines: 5,
-          maxLength: 2000,
-          decoration: InputDecoration(isDense: true, labelText: l10n.supportNote),
-        ),
+      'note' || 'text' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: _ctl(a, () => '${a['text'] ?? ''}'),
+            minLines: 2,
+            maxLines: 5,
+            maxLength: 2000,
+            decoration: InputDecoration(isDense: true, labelText: t == 'text' ? l10n.supportReply : l10n.supportNote),
+          ),
+          _Insert(into: _ctl(a, () => ''), fields: _fieldWords(_sp)),
+        ]),
       'webhook' => _drop<int>(l10n.supportWebhook, a['webhook'] is int ? a['webhook'] as int : -1, [for (final w in _sp.webhooks ?? const <SupportWebhook>[]) (w.id, w.url)], (v) => a['webhook'] = v),
       'ai' => _SortOptions(options: a['options'] as List, teams: _sp.teams),
       'email' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -707,7 +731,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       children: [
         Padding(padding: const EdgeInsets.only(bottom: 14), child: Text(l10n.supportActionName(t), style: const TextStyle(fontWeight: FontWeight.w600))),
         value,
-        if (t == 'reply') Padding(padding: const EdgeInsets.only(top: 4), child: Text(l10n.supportRuleReplyHelp, style: TextStyle(color: MagnupColors.muted, fontSize: 12))),
+        if (t == 'reply' && !widget.forMacro) Padding(padding: const EdgeInsets.only(top: 4), child: Text(l10n.supportRuleReplyHelp, style: TextStyle(color: MagnupColors.muted, fontSize: 12))),
       ],
     );
   }

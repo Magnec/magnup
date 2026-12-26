@@ -11,10 +11,10 @@
 //!   own network (loopback, private, link-local addresses) is refused, so the official
 //!   server cannot be used to probe its own network.
 
-use crate::{Magnupd, Sent, Settings};
+use crate::{Attached, Magnupd, Sent, Settings};
 use futures_util::StreamExt;
 use lettre::message::header::{HeaderName as LHeaderName, HeaderValue as LHeaderValue};
-use lettre::message::{Mailbox, Message};
+use lettre::message::{header::ContentType, Attachment, Mailbox, Message, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
@@ -25,8 +25,10 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinHandle;
 
-/// Messages larger than this are not fetched (marked seen, an agent sees a note instead).
-pub const MAX_SIZE: usize = 10 * 1024 * 1024;
+/// Of a message larger than this only the beginning is read: its text comes, its files do not.
+pub const MAX_SIZE: usize = 40 * 1024 * 1024;
+/// The most a reply's files may weigh together (mail servers rarely take more).
+pub const MAX_FILES_SIZE: usize = 20 * 1024 * 1024;
 /// Unseen messages handed over per round.
 const PER_ROUND: usize = 50;
 
@@ -201,7 +203,7 @@ pub fn inbound_of(inbox: i64, own: &str, raw: &[u8], fallback_id: &str) -> Optio
         return None;
     }
     let mut text = body_text(&m);
-    if text.is_empty() {
+    if text.is_empty() && files_of(raw).is_empty() {
         text = "📎 [e-mail]".into();
     }
     let id = m.message_id().map(|i| format!("<{}>", i.trim_matches(|c| c == '<' || c == '>'))).unwrap_or_else(|| fallback_id.to_string());
@@ -209,6 +211,28 @@ pub fn inbound_of(inbox: i64, own: &str, raw: &[u8], fallback_id: &str) -> Optio
         "inbox": inbox, "sender": addr, "email": addr, "name": from.name().unwrap_or(""),
         "external_id": id, "subject": m.subject().unwrap_or(""), "text": text,
     }))
+}
+
+/// A message's files: (name, type, bytes), at most ten. Pictures inside a signature or a
+/// newsletter (inline and small) are left out.
+pub fn files_of(raw: &[u8]) -> Vec<(String, String, Vec<u8>)> {
+    use mail_parser::MimeHeaders;
+    let Some(m) = mail_parser::MessageParser::default().parse(raw) else { return vec![] };
+    m.attachments()
+        .filter(|a| !a.is_message())
+        .filter_map(|a| {
+            let mime = a.content_type().map(|t| format!("{}/{}", t.ctype(), t.subtype().unwrap_or("octet-stream"))).unwrap_or_else(|| "application/octet-stream".into()).to_ascii_lowercase();
+            let bytes = a.contents().to_vec();
+            let inline = a.content_disposition().is_none_or(|d| d.is_inline()) && a.content_id().is_some();
+            if bytes.is_empty() || (inline && mime.starts_with("image/") && bytes.len() < 20 * 1024) {
+                return None;
+            }
+            let kind = mime.split('/').next().unwrap_or("file").to_string();
+            let name = a.attachment_name().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| crate::name_for(&kind, &mime));
+            Some((name, mime, bytes))
+        })
+        .take(10)
+        .collect()
 }
 
 /// One round: unseen messages handed over, then marked seen.
@@ -226,19 +250,31 @@ async fn round(inbox: i64, a: &Account, insecure: bool, api: &Magnupd) -> Result
             let mut st = s.uid_fetch(uid.to_string(), "(UID RFC822.SIZE BODY.PEEK[])").await.map_err(|e| format!("IMAP: {e}"))?;
             while let Some(f) = st.next().await {
                 let f = f.map_err(|e| format!("IMAP: {e}"))?;
-                if f.size.is_some_and(|n| n as usize > MAX_SIZE) {
-                    too_big = true;
-                } else if let Some(b) = f.body() {
-                    raw = Some(b.to_vec());
+                if let Some(b) = f.body() {
+                    too_big = b.len() > MAX_SIZE || f.size.is_some_and(|n| n as usize > MAX_SIZE);
+                    raw = Some(b[..if too_big { b.len().min(1024 * 1024) } else { b.len() }].to_vec());
                 }
             }
         }
         let fallback = format!("imap:{validity}:{uid}");
-        let msg = match (&raw, too_big) {
-            (Some(r), false) => inbound_of(inbox, &a.address, r, &fallback),
-            _ => None,
-        };
-        if let Some(m) = msg {
+        let msg = raw.as_ref().and_then(|r| inbound_of(inbox, &a.address, r, &fallback));
+        if let Some(mut m) = msg {
+            let mut kept = Vec::new();
+            let mut lost = Vec::new();
+            if !too_big {
+                for (name, mime, bytes) in raw.as_deref().map(files_of).unwrap_or_default() {
+                    match api.put_file(inbox, &name, &mime, bytes, None).await? {
+                        Some(id) => kept.push(id),
+                        // Not taken (a program, too big, no room): the agent sees there was one.
+                        None => lost.push(format!("📎 [{name}]")),
+                    }
+                }
+            }
+            if !lost.is_empty() || (kept.is_empty() && m["text"] == "") {
+                let t = m["text"].as_str().unwrap_or("").to_string();
+                m["text"] = json!([vec![t], if lost.is_empty() { vec!["📎 [e-mail]".to_string()] } else { lost }].concat().join("\n").trim());
+            }
+            m["files"] = json!(kept);
             // Not handed over (magnupd down): left unseen for the next round.
             api.inbound(m).await?;
         }
@@ -257,9 +293,13 @@ pub struct Mailer {
 
 impl Mailer {
     /// Sends a reply in the customer's thread.
-    pub async fn send(&self, item: &Value) -> Sent {
+    pub async fn send(&self, item: &Value, files: Vec<Attached>) -> Sent {
         let a = &self.account;
-        let to = item["to"]["email"].as_str().unwrap_or("");
+        // The address they wrote from, whatever the customer's record says by now.
+        let to = item["to"]["external_id"].as_str().filter(|e| e.contains('@')).or(item["to"]["email"].as_str()).unwrap_or("");
+        if files.iter().map(|f| f.bytes.len()).sum::<usize>() > MAX_FILES_SIZE {
+            return Sent::Failed("the files are too big for an e-mail (20 MB)".into());
+        }
         let Ok(to_box) = to.parse::<lettre::Address>() else { return Sent::Failed("no e-mail address for this customer".into()) };
         let to_name = item["to"]["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string);
         let Ok(from_addr) = a.address.parse::<lettre::Address>() else { return Sent::Failed("the inbox's address is not valid".into()) };
@@ -281,7 +321,19 @@ impl Mailer {
         if let Some(r) = item["reply_to"].as_str().filter(|r| r.starts_with('<') && r.ends_with('>') && !r.contains(['\r', '\n'])) {
             b = b.in_reply_to(r.to_string()).references(r.to_string());
         }
-        let msg = match b.raw_header(LHeaderValue::new(LHeaderName::new_from_ascii_str("X-Mailer"), "Magnup".into())).body(item["text"].as_str().unwrap_or("").to_string()) {
+        let b = b.raw_header(LHeaderValue::new(LHeaderName::new_from_ascii_str("X-Mailer"), "Magnup".into()));
+        let text = item["text"].as_str().unwrap_or("").to_string();
+        let msg = if files.is_empty() {
+            b.body(text)
+        } else {
+            let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(text));
+            for f in files {
+                let kind = ContentType::parse(&f.mime).unwrap_or(ContentType::parse("application/octet-stream").expect("a type"));
+                parts = parts.singlepart(Attachment::new(f.name).body(f.bytes, kind));
+            }
+            b.multipart(parts)
+        };
+        let msg = match msg {
             Ok(m) => m,
             Err(e) => return Sent::Failed(format!("message: {e}")),
         };
@@ -371,6 +423,15 @@ mod tests {
 
     fn mail(headers: &str, body: &str) -> Vec<u8> {
         format!("From: Ayşe <ayse@example.com>\r\nTo: destek@dukkan.com\r\nSubject: Sipariş\r\nMessage-ID: <abc@example.com>\r\n{headers}\r\n{body}").into_bytes()
+    }
+
+    #[test]
+    fn files_in_mail() {
+        let raw = b"From: a@b.com\r\nSubject: Fatura\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain\r\n\r\nEkte.\r\n--X\r\nContent-Type: application/pdf; name=\"fatura.pdf\"\r\nContent-Disposition: attachment; filename=\"fatura.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--X\r\nContent-Type: image/png\r\nContent-Disposition: inline\r\nContent-ID: <logo>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--X--\r\n";
+        let f = files_of(raw);
+        assert_eq!(f.len(), 1, "not the signature's logo");
+        assert_eq!((f[0].0.as_str(), f[0].1.as_str(), f[0].2.as_slice()), ("fatura.pdf", "application/pdf", b"%PDF-1.4".as_slice()));
+        assert_eq!(inbound_of(3, "x@y.com", raw, "i").unwrap()["text"], "Ekte.");
     }
 
     #[test]

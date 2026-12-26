@@ -1598,5 +1598,14 @@
   "error.support_too_many_articles": "A workspace can have at most {max} articles.",
   "error.support_ai_failed": "The assistant's service could not answer: {why, select, key{the key is not valid} model{no such model} quota{your quota there is used up} timeout{no answer in time} connect{could not connect} address{address not found or not allowed} secret{the stored key cannot be read, enter it again} answer{its answer could not be read} other{service error}}",
   "error.support_too_many_rules": "A workspace can have at most {max} rules.",
-  "error.support_bad_range": "The range must be at most {days} days, with the end after the start."
+  "error.support_bad_range": "The range must be at most {days} days, with the end after the start.",
+  "error.support_suspended": "The server's owner has stopped this workspace; it can only be read",
+  "error.support_files_full": "This workspace has no room left for files",
+  "error.support_file_gone": "The file is no longer there; add it again",
+  "error.support_cannot_see": "{user} cannot see this channel; add them to the channel's access first",
+  "error.support_answered_meanwhile": "{user} answered while you were writing",
+  "error.support_too_many_macros": "This workspace has as many macros as it can hold",
+  "error.support_quota_agents": "This workspace can have at most {max} agents",
+  "error.support_quota_inboxes": "This workspace can have at most {max} channels",
+  "error.support_quota_ai": "This month's AI use has run out (at most {max})"
 }

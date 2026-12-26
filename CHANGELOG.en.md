@@ -30,6 +30,16 @@ Each release lists the highlights first, then the details.
 - **Calls from the site:** an agent calls a visitor on the site, by voice or video, without an account; visitors can ask for a call from the chat bubble. Turned on in the channel's settings; the visitor sees neither the agent's username nor address.
 - **Installation:** `install.sh` now also sets up the `magnup-omni` service, the WhatsApp helper `magnup-wa-bridge` and the token they share; the `[support]` and `[bridges]` sections are added to `magnupd.toml` turned off. The programs carry no folder paths of the machine that built them, and the Linux app loads libraries from its own folder only.
 - **Bridges** ([docs/KOPRULER.md](docs/KOPRULER.md)): where the server's owner turns them on, people connect their own Telegram, Matrix, Slack (and, accepting the risk, WhatsApp) accounts and read and answer their chats from Magnup; only they see them. Channel managers pair a channel with a Discord or Slack channel through their own bot: each side sees the other under their names, edits and deletions included. Off by default; an encrypted channel cannot be paired.
+- **Photos and files** on every channel, both ways: what a customer sends shows in the conversation, agents attach files to replies (25 MB at most; 10 MB from the site widget). Programs are refused; files open only through signed addresses that run out, and go with their conversation.
+- **Search and filters:** find conversations by words, customer or `#number`; filter by channel, team, label, priority and notes that mention you; keep a filter as a **view** and open it in one tap.
+- **Customers page:** search, details, earlier conversations, editing, blocking, merging two records of the same person, downloading all their data, and deleting for good.
+- **Working as a team:** see who is writing; if a colleague has answered meanwhile you are asked before yours goes out; mention people with `@name` in notes; see when the customer is typing and has read; act on many conversations at once; keyboard shortcuts (`?` lists them); your own status (Available, Busy, Away) and notification choices.
+- **Macros, custom fields, filled-in texts:** several steps in one tap; your own fields on customers and conversations (text, number, date, list, yes/no); `{{contact.name|dear customer}}` in canned replies.
+- **Rules:** a "the customer has waited this many minutes" trigger and conditions on custom fields. Open conversations of whoever goes away can go back to the team.
+- **Site widget:** a name and e-mail form before writing (optional or required), search in the help topics you publish, "We usually reply within 10 min", a logo; customers signed in on your site are known through a signed identity ([docs/DESTEK-API.en.md](docs/DESTEK-API.en.md) §3).
+- **Channel access and privacy:** only the people and teams you choose see a channel; resolved conversations are deleted by themselves after the time you set.
+- **For the server's owner:** a Support page in the admin panel with each workspace's usage, limits (`[support.quota]`) and a pause.
+- Small windows that ask for a name (a team's name, a reason for a kick) raised an error behind the scenes while closing; fixed.
 
 ## 4.2.3 — 2026-12-24
 

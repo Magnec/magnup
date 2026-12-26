@@ -237,7 +237,8 @@ fn with(who: &Caller, mut p: Value, more: Value) -> Value {
 /// A conversation as the API and webhooks show it: without what is only about the caller.
 fn shown(app: &App, who: &Caller, id: i64) -> R {
     let c = app.db.lock().unwrap();
-    access(&c, who.me.id, &json!({"ws": who.ws}), Role::Viewer)?;
+    let ws = access(&c, who.me.id, &json!({"ws": who.ws}), Role::Viewer)?;
+    conv_of(&c, &ws, id)?;
     Ok(json!({"conversation": hooks::conv_out(&c, who.ws, id)?}))
 }
 
@@ -259,6 +260,7 @@ pub fn router() -> axum::Router<Arc<App>> {
         .route("/api/support/v1/conversations/{id}/labels", post(labels))
         .route("/api/support/v1/messages/{id}/delivery", post(delivery))
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
+        .route("/api/support/v1/files", post(file_new).layer(DefaultBodyLimit::max(crate::support_files::MAX_CHANNEL + 1024)))
 }
 
 async fn me(St(app): S, h: HeaderMap) -> Response {
@@ -280,10 +282,12 @@ async fn inboxes(St(app): S, h: HeaderMap) -> Response {
         let c = app.db.lock().unwrap();
         access(&c, who.me.id, &json!({"ws": who.ws}), Role::Viewer)?;
         // Not their settings: a webhook address's key is nobody's business here.
-        let list: Vec<Value> = c
+        let h = hidden(&c, who.ws, who.me.id)?;
+        let mut list: Vec<Value> = c
             .prepare_cached("SELECT id, kind, name, enabled FROM sp_inboxes WHERE workspace_id = ?1 ORDER BY id")?
             .query_map([who.ws], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "enabled": r.get::<_, bool>(3)?})))?
             .collect::<rusqlite::Result<_>>()?;
+        list.retain(|i| !h.contains(&i["id"].as_i64().unwrap_or(0)));
         Ok(json!({"inboxes": list}))
     })
     .await
@@ -315,7 +319,7 @@ async fn contact_edit(St(app): S, h: HeaderMap, Path(id): Path<i64>, b: Bytes) -
 
 async fn convs(St(app): S, h: HeaderMap, Query(q): Q) -> Response {
     call(app, h, false, |app, who| {
-        let mut r = conv_list(app, &who.me, &with(who, from_query(q, &["status", "assignee", "team", "inbox", "label", "before"])?, json!({})))?;
+        let mut r = conv_list(app, &who.me, &with(who, from_query(q, &["status", "assignee", "team", "inbox", "label", "priority", "q", "before"])?, json!({})))?;
         r.as_object_mut().unwrap().remove("waiting");
         for v in r["conversations"].as_array_mut().into_iter().flatten() {
             v.as_object_mut().unwrap().remove("unread");
@@ -342,6 +346,9 @@ async fn messages(St(app): S, h: HeaderMap, Path(id): Path<i64>, Query(q): Q) ->
                 m.as_object_mut().unwrap().remove("text");
             }
         }
+        for m in r["messages"].as_array_mut().unwrap() {
+            crate::support_files::with_base(&mut m["files"], &app.public_url());
+        }
         r["before"] = if r["more"] == true { first } else { Value::Null };
         Ok(r)
     })
@@ -365,6 +372,31 @@ async fn reply(St(app): S, h: HeaderMap, Path(id): Path<i64>, b: Bytes) -> Respo
         msg_send_as(app, &who.me, &p, Some(Via { key: &who.name, idem }))
     })
     .await
+}
+
+/// A file to send (the body; its name in `X-Filename`): `{file: {id, …}}`, for `files` of a message.
+async fn file_new(St(app): S, h: HeaderMap, b: Bytes) -> Response {
+    use crate::support_files as files;
+    let r = tokio::task::spawn_blocking(move || {
+        let who = caller(&app, &h, true)?;
+        if !may_write(&app, who.ws, who.me.id) {
+            return Err(fail(StatusCode::FORBIDDEN, "forbidden", tx!("error.support_role_needed", role = "agent")));
+        }
+        if b.is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "bad_request", tx!("upload.err.empty")));
+        }
+        if b.len() > files::MAX_CHANNEL {
+            return Err(fail(StatusCode::PAYLOAD_TOO_LARGE, "too_large", tx!("upload.err.too_large")));
+        }
+        let new = files::New { ws: who.ws, inbox: None, owner: &format!("u:{}", who.me.id), name: &files::clean_name(files::text(&h, "x-filename")), mime: files::text(&h, "content-type") };
+        files::store(&app, &new, &b).map_err(files::refusal)
+    })
+    .await;
+    match r {
+        Ok(Ok(f)) => axum::Json(json!({"file": f})).into_response(),
+        Ok(Err(r)) => r,
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", tx!("error.internal")),
+    }
 }
 
 async fn assign(St(app): S, h: HeaderMap, Path(id): Path<i64>, b: Bytes) -> Response {
@@ -427,6 +459,9 @@ async fn incoming(St(app): S, h: HeaderMap, Path(inbox): Path<i64>, b: Bytes) ->
             external_id: p.get("external_id").and_then(Value::as_str),
             subject: t("subject"),
             text: t("text"),
+            files: crate::support_files::ids(p.get("files")).ok_or_else(|| bad(tx!("error.support_bad_field", key = "files")))?,
+            owner: &format!("u:{}", who.me.id),
+            ..Default::default()
         };
         Ok(match ingest(app, &m)? {
             Ingested::New { conversation, message } => json!({"result": "new", "conversation": conversation, "message": message}),

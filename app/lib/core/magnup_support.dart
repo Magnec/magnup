@@ -36,6 +36,9 @@ extension MagnupSupport on AppState {
       mreq(id, 'support.canned.list', {'ws': ws}),
       mreq(id, 'support.inbox.list', {'ws': ws}),
       mreq(id, 'support.team.list', {'ws': ws}),
+      mreq(id, 'support.macro.list', {'ws': ws}),
+      mreq(id, 'support.member.notify', {'ws': ws}),
+      mreq(id, 'support.member.views', {'ws': ws}),
     ]);
     if (sp.wsId != ws) return;
     if (results[0].ok) {
@@ -43,6 +46,9 @@ extension MagnupSupport on AppState {
     }
     if (results[2].ok) sp.inboxes = [for (final i in supportMaps(results[2].r['inboxes'])) SupportInbox.fromJson(i)];
     if (results[3].ok) sp.teams = [for (final t in supportMaps(results[3].r['teams'])) SupportTeam.fromJson(t)];
+    if (results[4].ok) sp.macros = [for (final m in supportMaps(results[4].r['macros'])) SupportMacro.fromJson(m)];
+    if (results[6].ok) sp.views = supportMaps(results[6].r['views']);
+    if (results[5].ok) sp.notify = supportMap(results[5].r['notify']) ?? {};
     if (results[1].ok) {
       sp.canned = [for (final c in supportMaps(results[1].r['canned'])) SupportCanned.fromJson(c)];
     }
@@ -56,6 +62,12 @@ extension MagnupSupport on AppState {
       'status': sp.status,
       if (sp.filter == SupportFilter.mine) 'assignee': 'me',
       if (sp.filter == SupportFilter.unassigned) 'assignee': 'none',
+      if (sp.byTeam != null) 'team': sp.byTeam,
+      if (sp.byInbox != null) 'inbox': sp.byInbox,
+      if (sp.byLabel != null) 'label': sp.byLabel,
+      if (sp.byPriority != null) 'priority': sp.byPriority,
+      if (sp.mentioned) 'mentioned': true,
+      if (sp.query.isNotEmpty) 'q': sp.query,
     };
   }
 
@@ -152,6 +164,7 @@ extension MagnupSupport on AppState {
     if (status != null) s.support.status = status;
     // Another list: the open conversation is left with the old one.
     s.support.openConv = null;
+    s.support.chosen = null;
     unawaited(supportReload(s));
   }
 
@@ -206,16 +219,113 @@ extension MagnupSupport on AppState {
     return null;
   }
 
-  Future<String?> supportSend(AccountSession s, int conv, String text, {required bool note}) async {
-    final r = await mreq(s.info.id, 'support.msg.send', {'ws': s.support.wsId, 'conversation': conv, 'kind': note ? 'note' : 'reply', 'text': text});
-    if (!r.ok) return r.message;
+  /// Sends a reply or a note. [seen]: the last line on screen; `conflict` in the answer means a
+  /// colleague has answered since: (what to show, whether it is that).
+  Future<(String?, bool)> supportSend(AccountSession s, int conv, String text, {required bool note, List<String> files = const [], int? seen}) async {
+    final r = await mreq(s.info.id, 'support.msg.send', {
+      'ws': s.support.wsId,
+      'conversation': conv,
+      'kind': note ? 'note' : 'reply',
+      'text': text,
+      if (files.isNotEmpty) 'files': files,
+      if (seen != null) 'seen': seen,
+    });
+    if (!r.ok) return (r.message, r.err['code'] == 'conflict' && seen != null);
     final j = supportMap(r.r['message']);
     if (j != null) {
       s.support.apply('support.msg.new', {'ws': s.support.wsId, 'message': j}, s.nick ?? '', viewing: true);
       changed();
     }
+    return (null, false);
+  }
+
+  /// Uploads a file for this workspace's customers: (its id, or the error to show).
+  Future<(String?, String?)> supportUpload(AccountSession s, String path) async {
+    final r = await _mupload(s.info.id, path, 'support:${s.support.wsId}');
+    if (!r.ok) return (null, r.message);
+    final id = supportMap(r.r['file'])?['id'];
+    return id is String ? (id, null) : (null, l10n.uploadFailedErr('?'));
+  }
+
+  /// I am writing: said to the others at most every few seconds.
+  void supportTyping(AccountSession s, int conv, {required bool note}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final last = _supportTyped;
+    if (last != null && last.$1 == conv && last.$2 == note && now - last.$3 < 3000) return;
+    _supportTyped = (conv, note, now);
+    unawaited(mreq(s.info.id, 'support.conv.typing', {'ws': s.support.wsId, 'conversation': conv, if (note) 'note': true}));
+  }
+
+  /// A customer's record with their earlier conversations: kept in `contacts`; the error, or null.
+  Future<String?> supportContact(AccountSession s, int contact) async {
+    final ws = s.support.wsId;
+    final r = await mreq(s.info.id, 'support.contact.get', {'ws': ws, 'contact': contact});
+    if (!r.ok) return r.message;
+    final j = supportMap(r.r['contact']);
+    if (s.support.wsId == ws && j != null) s.support.contacts[contact] = SupportContact.fromJson(j);
+    changed();
     return null;
   }
+
+  /// Reads a customer's record once, for a view that shows it as soon as it is there.
+  void supportWantContact(AccountSession s, int contact) {
+    final sp = s.support;
+    if (contact == 0 || sp.contacts.containsKey(contact) || sp.contactAsked.containsKey(contact)) return;
+    sp.contactAsked[contact] = null;
+    unawaited(supportContact(s, contact).then((err) {
+      if (err == null) {
+        sp.contactAsked.remove(contact);
+      } else {
+        sp.contactAsked[contact] = err;
+        changed();
+      }
+    }));
+  }
+
+  /// A page of customers, the most recently active first: (them, whether there are more, error).
+  Future<(List<SupportContact>, bool, String?)> supportContacts(AccountSession s, String q, [SupportContact? after]) async {
+    final r = await mreq(s.info.id, 'support.contact.list', {'ws': s.support.wsId, if (q.isNotEmpty) 'q': q, if (after != null) 'before': [after.updated, after.id]});
+    if (!r.ok) return (const <SupportContact>[], false, r.message);
+    return ([for (final c in supportMaps(r.r['contacts'])) SupportContact.fromJson(c)], r.r['more'] == true, null);
+  }
+
+  /// Starts choosing several, changes the choice, or ends it (null).
+  void supportChoose(AccountSession s, Set<int>? ids) {
+    s.support.chosen = ids;
+    changed();
+  }
+
+  /// Shows the list as a saved view has it.
+  void supportView(AccountSession s, Map<String, dynamic> v) {
+    s.support.take(v);
+    supportSetFilter(s);
+  }
+
+  /// Keeps my views: the error to show, or null.
+  Future<String?> supportSaveViews(AccountSession s, List<Map<String, dynamic>> views) async {
+    final r = await mreq(s.info.id, 'support.member.views', {'ws': s.support.wsId, 'views': views});
+    if (!r.ok) return r.message;
+    s.support.views = supportMaps(r.r['views']);
+    changed();
+    return null;
+  }
+
+  /// The same change on the chosen conversations: the error to show, or null.
+  Future<String?> supportBulk(AccountSession s, String what, Map<String, dynamic> params) async {
+    final ids = [...?s.support.chosen];
+    var failed = 0;
+    for (var i = 0; i < ids.length; i += 100) {
+      final r = await mreq(s.info.id, 'support.conv.bulk', {'ws': s.support.wsId, 'conversations': ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100), 'do': what, ...params}, const Duration(seconds: 60));
+      if (!r.ok) return r.message;
+      failed += supportMaps(r.r['failed']).length;
+    }
+    s.support.chosen = null;
+    await supportReload(s);
+    return failed == 0 ? null : l10n.supportBulkFailed(failed);
+  }
+
+  /// Opens a conversation from elsewhere (a customer's history).
+  Future<void> supportGoTo(AccountSession s, int conv) => _supportFetchOpen(s, conv);
 
   Future<String?> supportSendTemplate(AccountSession s, int conv, SupportTemplate t, List<String> params) async {
     final r = await mreq(s.info.id, 'support.msg.send', {
@@ -351,15 +461,28 @@ extension MagnupSupport on AppState {
     final viewing = selectedAccount == s.info.id && selectedBuffer == '~support' && appActive;
     final before = sp.wsId;
     final alert = sp.apply(ev, d, s.nick ?? '', viewing: viewing);
+    if (ev == 'support.typing') {
+      // Nobody says when they stop: it fades.
+      final id = d['conversation'];
+      Timer(const Duration(milliseconds: 5200), () {
+        final t = sp.typing[id];
+        if (t != null && DateTime.now().millisecondsSinceEpoch - t.at >= 5000) {
+          sp.typing.remove(id);
+          changed();
+        }
+      });
+    }
     // Chosen or lost a workspace: load the one now selected.
     if (sp.wsId != before && sp.wsId != null) unawaited(supportOpenWs(s, sp.wsId!));
+    // Their name is in the list too.
+    if (ev == 'support.contact.updated' && sp.convs.any((c) => c.contactId == supportMap(d['contact'])?['id'])) unawaited(supportReload(s));
     if (ev == 'support.msg.new' && viewing) {
       final cv = supportMap(d['message'])?['conversation'];
       final conv = cv is num ? cv.toInt() : null;
       if (conv != null && conv == sp.openConv) unawaited(supportMarkRead(s, conv));
     }
     if (alert != null) {
-      _notify(s, '~support', alert.invite ? l10n.supportInvitedTitle(alert.title) : (alert.title.isEmpty ? l10n.supportCustomer : alert.title),
+      _notify(s, '~support', alert.mention ? l10n.supportMentionedTitle(alert.title) : alert.invite ? l10n.supportInvitedTitle(alert.title) : (alert.title.isEmpty ? l10n.supportCustomer : alert.title),
           alert.invite ? l10n.supportInvitedBody(alert.body) : (alert.sla ? l10n.supportSlaMissedBody : (alert.handoff ? l10n.supportHandoffBody : (alert.ask ? l10n.supportAskBody : alert.body))),
           msgid: alert.conv == null ? null : 'c${alert.conv}');
     }

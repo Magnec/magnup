@@ -121,6 +121,9 @@ bir makineye de al:
 ```bash
 rsync -a root@SUNUCU_IP:/var/backups/magnupd/ ~/magnup-yedek/db/
 rsync -a root@SUNUCU_IP:/var/lib/magnupd/files/ ~/magnup-yedek/files/
+# Destek merkezi açıksa: müşteri dosyaları ve kanal sırlarının anahtarı
+rsync -a root@SUNUCU_IP:/var/lib/magnupd/support-files/ ~/magnup-yedek/support-files/
+rsync -a root@SUNUCU_IP:/var/lib/magnupd/support.key ~/magnup-yedek/
 ```
 
 ## Dosyalar

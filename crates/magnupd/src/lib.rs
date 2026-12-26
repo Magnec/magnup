@@ -33,6 +33,7 @@ pub(crate) mod voice_diag;
 pub mod games;
 pub mod webapp;
 pub mod webpush;
+pub mod support_files;
 pub mod support_secrets;
 pub mod omni;
 pub mod widget;
@@ -229,6 +230,7 @@ impl App {
                     let _ = tokio::task::spawn_blocking(move || {
                         support_sla::tick(&a);
                         api::support::ai::tick(&a);
+                        api::support::more::tick(&a);
                     })
                     .await;
                 }
@@ -432,6 +434,12 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .route("/ws/game", get(ws::game_handler))
         .route("/support/widget.js", get(widget::script))
         .route("/support/widget/ws", get(widget::handler))
+        .route(
+            "/support/widget/files",
+            post(support_files::visitor_upload).options(support_files::visitor_ask).layer(axum::extract::DefaultBodyLimit::max(support_files::MAX_VISITOR + 1024)),
+        )
+        .route("/support/files/{id}/{name}", get(support_files::serve))
+        .route("/api/support/files/{ws}", post(support_files::agent_upload))
         .route("/support/hooks/meta/{key}", get(meta_hooks::verify).post(meta_hooks::receive))
         .route(
             "/support/csat/{token}",
@@ -458,6 +466,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .merge(community::routes())
         .merge(admin::community_routes())
         .merge(admin::store_routes())
+        .merge(admin::support_routes())
         .fallback(webapp::serve)
         .layer(axum::middleware::from_fn(i18n::http_layer))
         .layer(axum::middleware::from_fn_with_state(app.clone(), webapp::cors))

@@ -17,7 +17,7 @@ tutmaz, magnupd'den kanalları alır, gelen mesajı verir, giden yanıtı alıp 
   yoksa dinleyici açılmaz ve her istek `503` alır. Karşılaştırma sabit sürededir.
 - **Sırlar:** `/omni/v1/inboxes` kanalların sırlarını (bot jetonu, posta parolaları) açık olarak
   verir; bu yüzden jeton sunucu sahibinin kontrolündeki yapılandırma dosyasında durur.
-- **Gövde sınırı:** 256 KB.
+- **Gövde sınırı:** 256 KB (dosyalarda 25 MB).
 
 Jeton üretmek için: `openssl rand -base64 33`
 
@@ -80,7 +80,7 @@ ve `address` saklanır. Üyelere yalnız durum gerçekten değişince olay gider
 
 ```json
 {"inbox": 3, "sender": "555001", "name": "Ali", "email": "", "phone": "",
- "external_id": "555001:17", "subject": "", "text": "Merhaba"}
+ "external_id": "555001:17", "subject": "", "text": "Merhaba", "files": ["…"]}
 ```
 
 → `{"result": "new", "conversation": 9, "message": 41}` · `{"result": "duplicate"}` ·
@@ -89,6 +89,7 @@ ve `address` saklanır. Üyelere yalnız durum gerçekten değişince olay gider
 - `sender`: müşterinin o kanaldaki kimliği (Telegram sohbet kimliği, e-posta adresi). Müşteri bununla
   bulunur ya da açılır.
 - `external_id`: mesajın kanaldaki kimliği; aynısı ikinci kez gelirse yazılmaz.
+- `files`: önce `POST /omni/v1/files` ile yüklenen dosyaların kimlikleri (en çok 10).
 - Metin dışarıdan gelir: reddedilmez, temizlenir (kontrol karakterleri boşluk olur, 20 000
   karakterde kesilir).
 
@@ -106,6 +107,19 @@ ve `address` saklanır. Üyelere yalnız durum gerçekten değişince olay gider
 - Bir yanıt bir kez verilir. 5 dakika içinde teslim durumu bildirilmezse (magnup-omni gönderirken
   durduysa) yeniden sıraya girer; bu yüzden gönderim "en az bir kez"dir.
 - `reply_to`: konuşmada müşteriden gelen son mesajın kanal kimliği (e-postada `In-Reply-To`).
+
+### Dosyalar
+
+- `POST /omni/v1/files/{kutu}`: gövde dosyanın kendisi, `X-Filename` adı (yüzde kodlu) → `{"file": id}` ya da
+  `{"refused": "kind" | "size"}` (mesaj yine gelir, dosyanın yalnız adıyla).
+  Meta'dan sonradan indirilen dosya için `X-Media: <iş>`: dosya doğrudan bekleyen mesaja bağlanır.
+- `GET /omni/v1/files/{id}`: giden yanıtın dosyası. Kuyruk öğelerinde `files: [{id, name, mime, size, url}]`
+  gelir; `url` imzalı ve tam adrestir (Instagram dosyayı adresten alır).
+- `POST /omni/v1/media` `{limit?}` → `{items: [{id, inbox, ref}]}`: Meta'nın webhook'ta yalnız adını verdiği
+  dosyalar. İki dakikalığına alınır, beş denemeden sonra bırakılır. İndirme yalnız Meta'nın alan adlarından
+  yapılır. `POST /omni/v1/media/{id}`: indirilemez (silinmiş, çok büyük, program), vazgeçildi.
+- Yanıtın bir parçası gidip kalanı gidemezse yanıt "başarısız" olur ve kendiliğinden yinelenmez (müşteri aynı
+  şeyi iki kez almasın).
 
 ### `POST /omni/v1/templates`
 

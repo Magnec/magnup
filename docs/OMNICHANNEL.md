@@ -1,6 +1,6 @@
 # Omnichannel planı (Magnup 5.0)
 
-Karar: [0062](kararlar/0062-omnichannel-5-0.md) · Durum: **plan, kod yazılmadı** · Tarih: 2026-12-25
+Karar: [0062](kararlar/0062-omnichannel-5-0.md) · Durum: **5.0'da tamamlandı** (§17; plandan sapmalar ve sonraya kalanlar §18) · Tarih: 2026-12-25
 
 Bu belge, 5.0'da gelecek omnichannel özelliğinin bütün parçalarını kodlamadan önce düşünmek için
 yazıldı. Her bölüm "ne yapılacak", "nasıl yapılacak" ve "dikkat edilecekler" olarak ilerler.
@@ -913,3 +913,44 @@ Deneme paketinde bu yol ikilide aynı uzunlukta `/usr/local/magnup-0/` ile deği
 - Testler: `assistant`, `answering_bot`, `articles_and_sorting` (sahte OpenAI uyumlu servisle),
   birim testleri; uygulamada yardımcı, ayarlar, taslaklar; tarama.
 - **Denenmeyen:** gerçek bir yapay zekâ servisi (anahtar yok). Yayımdan önce en az biriyle denenmeli.
+
+### Altıncı tur — planla kodun karşılaştırılması (2026-12-26, tamamlandı)
+
+5.0 paketi kurulmadan önce plan ile kod madde madde karşılaştırıldı; planda olup kodda olmayan on iki
+başlık ve daha küçük eksikler bulundu (karar 0062, altıncı tur). Hepsi yazıldı:
+
+- **Dosyalar:** `support_files.rs`; her kanalda iki yönde, imzalı ve süreli adres, program engeli, alan kotası.
+- **Arama** (`sp_messages_fts`, her alanın kendi sözcüğüyle; başka alanın satırı okunmaz bile), **süzgeçler**,
+  **kayıtlı görünümler**, **müşteriler sayfası** (geçmiş, düzenleme, engelleme, birleştirme, dışa aktarma, silme).
+- **Yazıyor / okundu**, aynı anda yanıt uyarısı, toplu işlem, klavye kısayolları, notta anma, kişisel bildirim
+  tercihleri, kendi durumunu seçme (önceden uygulamada yeri yoktu: otomatik atama herkesi "müsait" sanıyordu).
+- **Makrolar, özel alanlar** (kural koşulunda da), **metin değişkenleri**, **bekleme kuralı** (`conv.waiting`),
+  uzakta olanın konuşmalarının ekibe dönmesi.
+- **Kanal erişimi, saklama süresi**, balonda **imzalı kimlik, form, yardım konuları, yanıt süresi, logo**.
+- **Sunucu sahibi panelinde** çalışma alanları, kullanım, kotalar, durdurma; `magnup-omni` durumu.
+
+Birleştirmede bulunan risk: iki kaydı birleşen müşterinin iki tarayıcısı birbirinin yazışmasını görebilirdi;
+konuşma başına kimlik (`sp_conversations.sender`) ile her biri yalnız kendininkini görür (testli).
+
+Testler: sunucuda `files_both_ways`, `files_of_channels`, `restricted_channels`, `daily_tools`,
+`signed_visitors_and_read_marks`, `quotas_and_the_owners_panel`, `before_the_first_message`,
+`texts_waits_views`; `magnup-omni`'de `files_e2e`; gerçek tarayıcıda `widget_chat.py` ve `webui_support.py`
+(gerçek web uygulaması); uygulamada `support_test.dart` ve bütün yeni pencerelerin boyut taraması.
+
+## 18. Plandan sapmalar ve sonraya kalanlar
+
+| Planda | 5.0'da |
+| --- | --- |
+| Ayrı `/support` web paneli (§9.2) | Proje sahibinin kararıyla sonra; yönetimin tamamı uygulamada ve web uygulamasında |
+| Gmail ve Microsoft 365 için OAuth (§6.2) | 5.1; 5.0'da uygulama parolası |
+| Kanal başına ayrı mesai takvimi (§8.5) | Yalnız alan başına |
+| WhatsApp şablonunu Magnup'tan onaya yollama, tepkiler (§6.3) | Şablon Meta'nın sayfasında oluşturulur; tepkiler alınmaz |
+| Instagram gönderi yorumları (§6.4, isteğe bağlı) | Yok; yalnız mesajlar |
+| Destek bildirimlerinin e-posta özeti (§8.10) | Yok; uygulama, telefon ve tarayıcı bildirimi var, kural posta gönderebilir |
+| Balonda iş kanıtı (§6.1, isteğe bağlı) | Yok; köken denetimi ve hız sınırları var |
+| Postada IMAP IDLE (§6.2) | Kutu dakikada bir okunur |
+| Hazır yanıtların birden çok dili (§8.6) | Yok; temsilci çeviri yardımcısını kullanabilir |
+| Köprülerde (kişisel hesaplar) dosya aktarımı (§7) | Yalnız dosyanın adı görünür |
+
+Gerçek hesaplarla (Meta, Telegram, Slack, Discord, Matrix, posta sağlayıcısı, yapay zekâ servisi) denenmedi;
+hepsi taklit sunucularla denendi. Balondan görüşme Safari ve Firefox'ta denenmedi.

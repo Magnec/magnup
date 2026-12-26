@@ -158,6 +158,10 @@ fn used(c: &Connection, ws: i64) -> rusqlite::Result<(i64, i64, i64)> {
     .unwrap_or_default())
 }
 
+pub(super) fn calls_this_month(c: &Connection, ws: i64) -> rusqlite::Result<i64> {
+    Ok(used(c, ws)?.0)
+}
+
 fn settings_out(app: &App, c: &Connection, ws: i64) -> R {
     let (calls, tin, tout) = used(c, ws)?;
     let r = row(c, ws)?;
@@ -396,6 +400,10 @@ fn not_on() -> ApiError {
 
 fn model(app: &App, c: &Connection, ws: i64) -> Result<Model, ApiError> {
     let r = row(c, ws)?.filter(|r| r.enabled && app.cfg.support.ai).ok_or_else(not_on)?;
+    let max = quota(app, c, ws, "ai_calls");
+    if max > 0 && used(c, ws)?.0 >= max {
+        return Err(more::over("ai_calls", max));
+    }
     let key = open_key(app, ws, &r)?;
     Ok(Model { ws, url: r.url, model: r.model, key, mask: r.mask })
 }
@@ -545,6 +553,10 @@ fn talk(c: &Connection, m: &Model, conv: i64, max: i64) -> rusqlite::Result<(Vec
         .query_map(params![conv, max], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let last_in = rows.iter().find(|r| r.1).map(|r| r.0).unwrap_or(0);
+    // A photo or file without words: the model is told that one came, not what is in it.
+    for r in rows.iter_mut().filter(|r| r.2.is_empty()) {
+        r.2 = "[a file]".into();
+    }
     let mut left = TALK_CHARS;
     rows.retain(|(_, _, t)| {
         let n = t.chars().count().min(4_000);
@@ -638,7 +650,7 @@ async fn suggest(app: &Arc<App>, me: &AuthUser, p: &Value) -> R {
     let (m, system, user) = {
         let c = app.db.lock().unwrap();
         let ws = access(&c, me.id, p, Role::Agent)?;
-        conv_row(&c, ws.id, id)?;
+        conv_of(&c, &ws, id)?;
         let m = model(app, &c, ws.id)?;
         let (t, _) = talk(&c, &m, id, 40)?;
         let kb = articles_for(&c, ws.id, &asked(&t))?;
@@ -662,7 +674,7 @@ async fn summary(app: &Arc<App>, me: &AuthUser, p: &Value) -> R {
     let (m, user) = {
         let c = app.db.lock().unwrap();
         let ws = access(&c, me.id, p, Role::Agent)?;
-        conv_row(&c, ws.id, id)?;
+        conv_of(&c, &ws, id)?;
         let m = model(app, &c, ws.id)?;
         let (t, _) = talk(&c, &m, id, 200)?;
         (m, talk_json(&t))
@@ -689,7 +701,7 @@ async fn rewrite(app: &Arc<App>, me: &AuthUser, p: &Value) -> R {
         let m = model(app, &c, ws.id)?;
         let sample = match (to, p.get("conversation").and_then(Value::as_i64)) {
             ("customer", Some(id)) => {
-                conv_row(&c, ws.id, id)?;
+                conv_of(&c, &ws, id)?;
                 asked(&talk(&c, &m, id, 20)?.0)
             }
             _ => String::new(),
@@ -909,7 +921,7 @@ fn hand_over(app: &App, c: &Connection, ws: i64, conv: i64, why: &str) -> Result
     send_msg_event(app, c, ws, &msg_row(c, ws, sys)?)?;
     say(app, c, ws, conv, &text, None)?;
     let cv = conv_row(c, ws, conv)?;
-    app.hub.send_users(&members_of(c, ws)?, &event("support.bot.handoff", json!({"ws": ws, "conversation": cv, "why": why})), None);
+    app.hub.send_users(&seers_of(c, ws, conv)?, &event("support.bot.handoff", json!({"ws": ws, "conversation": cv, "why": why})), None);
     wake(app, c, ws, conv)
 }
 
@@ -933,7 +945,7 @@ pub(super) fn say(app: &App, c: &Connection, ws: i64, conv: i64, text: &str, art
     tx.commit()?;
     send_msg_event(app, c, ws, &msg_row(c, ws, mid)?)?;
     if widget {
-        crate::widget::deliver(app, contact, mid, None, &name, text, now);
+        crate::widget::deliver(app, c, contact, mid, None, &name, text, now);
     }
     conv_event(app, c, ws, &conv_row(c, ws, conv)?)?;
     Ok(mid)

@@ -319,6 +319,9 @@ class AppState extends ChangeNotifier {
 
   // ---- Magnup sunucuları (karar 0032-0034)
   int _magnupReq = 0;
+
+  /// The last "I am writing" of the support centre: conversation, note, when.
+  (int, bool, int)? _supportTyped;
   final Map<int, Completer<MagnupReply>> _magnupPending = {};
 
   /// Last message id marked read per window, so read.mark is sent once per message.
