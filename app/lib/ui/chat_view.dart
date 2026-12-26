@@ -1361,54 +1361,58 @@ class _ComposerState extends State<_Composer> {
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (widget.showToolbar)
-              // Scrolls sideways when the window is too narrow for every tool.
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                child: Row(children: [
-                  _ToolButton(label: 'B', tooltip: l10n.chvBold, style: const TextStyle(fontWeight: FontWeight.w800), onTap: enabled ? () => _insert('\x02', '\x02') : null),
-                  _ToolButton(label: 'I', tooltip: l10n.chvItalic, style: const TextStyle(fontStyle: FontStyle.italic, fontFamily: 'serif'), onTap: enabled ? () => _insert('\x1D', '\x1D') : null),
-                  _ToolButton(label: 'U', tooltip: l10n.chvUnderline, style: const TextStyle(decoration: TextDecoration.underline), onTap: enabled ? () => _insert('\x1F', '\x1F') : null),
-                  _ToolButton(icon: Icons.link, tooltip: l10n.colLink, onTap: enabled ? () => _insert('https://') : null),
-                  Builder(
-                    builder: (ctx) => _ToolButton(
-                      icon: Icons.sentiment_satisfied_alt,
-                      tooltip: 'Emoji',
-                      onTap: enabled
-                          ? () {
-                              final box = ctx.findRenderObject() as RenderBox;
-                              _pickEmoji(context, box.localToGlobal(Offset.zero));
-                            }
-                          : null,
-                    ),
-                  ),
-                  if (widget.onShareSong != null)
-                    _ToolButton(icon: Icons.music_note_rounded, tooltip: l10n.chvShareSong, onTap: enabled ? widget.onShareSong : null),
-                  if (widget.isPrivate) ...[
-                    _ToolButton(
-                      icon: Icons.vibration,
-                      tooltip: l10n.chvNudge,
-                      onTap: enabled ? () => _rateLimited(widget.onNudge()) : null,
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: l10n.chvSendAnimation,
-                      enabled: enabled,
-                      color: MagnupColors.panel2,
-                      onSelected: (v) => _rateLimited(widget.onWink(v)),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(value: 'balloon', child: Text(l10n.chvBalloon)),
-                        PopupMenuItem(value: 'confetti', child: Text(l10n.chvConfetti)),
-                        PopupMenuItem(value: 'hearts', child: Text(l10n.chvHearts)),
-                        PopupMenuItem(value: 'applause', child: Text(l10n.chvApplause)),
-                      ],
-                      child: SizedBox(
-                        width: 34,
-                        height: 32,
-                        child: Icon(Icons.celebration_outlined, size: 19, color: enabled ? MagnupColors.text : MagnupColors.muted),
+              // From the start of the box, over the text; scrolls sideways when the window is too
+              // narrow for every tool.
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsetsDirectional.fromSTEB(5, 4, 8, 0),
+                  child: Row(children: [
+                    _ToolButton(label: 'B', tooltip: l10n.chvBold, style: const TextStyle(fontWeight: FontWeight.w800), onTap: enabled ? () => _insert('\x02', '\x02') : null),
+                    _ToolButton(label: 'I', tooltip: l10n.chvItalic, style: const TextStyle(fontStyle: FontStyle.italic, fontFamily: 'serif'), onTap: enabled ? () => _insert('\x1D', '\x1D') : null),
+                    _ToolButton(label: 'U', tooltip: l10n.chvUnderline, style: const TextStyle(decoration: TextDecoration.underline), onTap: enabled ? () => _insert('\x1F', '\x1F') : null),
+                    _ToolButton(icon: Icons.link, tooltip: l10n.colLink, onTap: enabled ? () => _insert('https://') : null),
+                    Builder(
+                      builder: (ctx) => _ToolButton(
+                        icon: Icons.sentiment_satisfied_alt,
+                        tooltip: 'Emoji',
+                        onTap: enabled
+                            ? () {
+                                final box = ctx.findRenderObject() as RenderBox;
+                                _pickEmoji(context, box.localToGlobal(Offset.zero));
+                              }
+                            : null,
                       ),
                     ),
-                  ],
-                ]),
+                    if (widget.onShareSong != null)
+                      _ToolButton(icon: Icons.music_note_rounded, tooltip: l10n.chvShareSong, onTap: enabled ? widget.onShareSong : null),
+                    if (widget.isPrivate) ...[
+                      _ToolButton(
+                        icon: Icons.vibration,
+                        tooltip: l10n.chvNudge,
+                        onTap: enabled ? () => _rateLimited(widget.onNudge()) : null,
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: l10n.chvSendAnimation,
+                        enabled: enabled,
+                        color: MagnupColors.panel2,
+                        onSelected: (v) => _rateLimited(widget.onWink(v)),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(value: 'balloon', child: Text(l10n.chvBalloon)),
+                          PopupMenuItem(value: 'confetti', child: Text(l10n.chvConfetti)),
+                          PopupMenuItem(value: 'hearts', child: Text(l10n.chvHearts)),
+                          PopupMenuItem(value: 'applause', child: Text(l10n.chvApplause)),
+                        ],
+                        child: SizedBox(
+                          width: 34,
+                          height: 32,
+                          child: Icon(Icons.celebration_outlined, size: 19, color: enabled ? MagnupColors.text : MagnupColors.muted),
+                        ),
+                      ),
+                    ],
+                  ]),
+                ),
               ),
               if (widget.showToolbar) Divider(height: 1, color: MagnupColors.border),
               if (widget.editing != null)
