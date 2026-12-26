@@ -40,6 +40,7 @@ Each release lists the highlights first, then the details.
 - **Channel access and privacy:** only the people and teams you choose see a channel; resolved conversations are deleted by themselves after the time you set.
 - **For the server's owner:** a Support page in the admin panel with each workspace's usage, limits (`[support.quota]`) and a pause.
 - Small windows that ask for a name (a team's name, a reason for a kick) raised an error behind the scenes while closing; fixed.
+- `magnup-update.sh`: on a server with no backup under the old name (`oncesi-*.db`) left, the update stopped silently after the backup and left the server off; fixed. If an installation stops halfway it now says at which line and starts the server again.
 
 ## 4.2.3 — 2026-12-24
 

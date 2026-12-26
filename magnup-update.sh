@@ -311,6 +311,9 @@ REMOTE="$1"; VERSION="$2"; SITE="$3"
 say() { echo "    [server] $*"; }
 [ "$(id -u)" = 0 ] || { echo "Connect to the server as root (e.g. root@IP)"; exit 1; }
 cd "$REMOTE"
+# Whatever goes wrong, say where, and do not leave the server stopped.
+trap 'echo "    [server] ERROR in line $LINENO: $BASH_COMMAND"' ERR
+trap 'C=$?; if [ "$C" != 0 ] && ! systemctl is-active --quiet magnupd; then say "starting magnupd again"; systemctl start magnupd || true; fi' EXIT
 DB=/var/lib/magnupd/magnupd.db
 if [ -f "$DB" ]; then
   mkdir -p /var/backups/magnupd
@@ -318,8 +321,10 @@ if [ -f "$DB" ]; then
   say "database backup: $BACKUP"
   systemctl stop magnupd
   cp -a "$DB" "$BACKUP"
-  # Keep the last 5 update backups (oncesi-*.db: the name before 4.2).
-  ls -1t /var/backups/magnupd/before-*.db /var/backups/magnupd/oncesi-*.db 2>/dev/null | tail -n +6 | xargs -r rm -f
+  # This one and the 4 newest before it stay (oncesi-*.db: the name before 4.2; none may be
+  # left, which is no error).
+  find /var/backups/magnupd -maxdepth 1 -type f \( -name 'before-*.db' -o -name 'oncesi-*.db' \) ! -path "$BACKUP" -printf '%T@ %p\n' \
+    | sort -rn | tail -n +5 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 fi
 say "installing the server"
 tar -xzf server.tar.gz

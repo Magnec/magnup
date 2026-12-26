@@ -41,6 +41,7 @@ Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/
 - **Kanal erişimi ve gizlilik:** bir kanalı yalnız seçtiğiniz kişiler ve ekipler görür; çözülen konuşmalar seçtiğiniz süre sonunda kendiliğinden silinir.
 - **Sunucu sahibine:** yönetim panelinde Destek sayfası; alanların kullanımı, sınırları (`[support.quota]`) ve durdurma.
 - Ad soran küçük pencereler (ekip adı, sunucudan atma nedeni) kapanırken arka planda hata oluşuyordu; düzeltildi.
+- `magnup-update.sh`: eski adlı yedek (`oncesi-*.db`) kalmamış sunucuda güncelleme yedekten sonra sessizce duruyor ve sunucuyu kapalı bırakıyordu; düzeltildi. Kurulum yarıda kalırsa artık hangi satırda kaldığını yazar ve sunucuyu yeniden başlatır.
 
 ## 4.2.3 — 2026-12-24
 
