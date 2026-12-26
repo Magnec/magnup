@@ -87,7 +87,8 @@ empty, only phones that use UnifiedPush get notifications.
 
 ## Support centre and bridges
 
-New in 5.0, both installed turned off. To turn them on, in `/etc/magnupd/magnupd.toml`:
+New in 5.0, both installed turned off. Turn them on in the dashboard: **Support → Turn Support on**; bridges
+are in **Settings** on the same page. Or in the file `/etc/magnupd/magnupd.toml`:
 
 ```toml
 [support]
@@ -97,7 +98,7 @@ enabled = true          # writing with customers: site chat, e-mail, Telegram, W
 networks = ["telegram", "matrix", "slack", "discord"]   # people's own accounts, and paired channels
 ```
 
-Then `systemctl restart magnupd magnup-omni`. With support on, **Support** appears in the
+Then `systemctl restart magnupd magnup-omni`. A choice made in the dashboard takes the place of the file's. With support on, **Support** appears in the
 administrator's sidebar in the app, where the first workspace is made. The Telegram bridge also needs
 `telegram_api_id` and `telegram_api_hash` from [my.telegram.org](https://my.telegram.org). WhatsApp
 forbids bridging a personal account (`"whatsapp"`); the number can be banned.

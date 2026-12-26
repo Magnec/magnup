@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-cli"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "magnup-core",
  "magnup-irc",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-core"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-ffi"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "base64 0.22.1",
  "magnup-core",
@@ -2768,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-irc"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-omni"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "async-imap",
  "axum",
@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-proto"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "base64 0.22.1",
  "ring",
@@ -2825,7 +2825,7 @@ dependencies = [
 
 [[package]]
 name = "magnup-push"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "magnupd"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2 0.5.3",

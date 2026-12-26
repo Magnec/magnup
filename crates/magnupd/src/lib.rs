@@ -40,6 +40,7 @@ pub mod widget;
 pub mod meta_hooks;
 pub mod omni_bridges;
 pub mod support_sla;
+pub mod support_switch;
 pub mod ws;
 
 use std::net::IpAddr;
@@ -111,7 +112,7 @@ pub struct App {
 
 impl App {
     /// Opens (and creates) the data directory and the database.
-    pub fn open(cfg: Config) -> Result<Arc<App>, String> {
+    pub fn open(mut cfg: Config) -> Result<Arc<App>, String> {
         std::fs::create_dir_all(cfg.data_dir.join("files")).map_err(|e| format!("{}: {e}", cfg.data_dir.display()))?;
         std::fs::create_dir_all(cfg.data_dir.join("avatars")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(cfg.data_dir.join("emoji")).map_err(|e| e.to_string())?;
@@ -127,6 +128,8 @@ impl App {
                 s
             }
         };
+        // What the owner chose in the panel comes over the file (support centre, bridges).
+        support_switch::apply(&conn, &mut cfg).map_err(|e| e.to_string())?;
         if st.channel_create == "moderators" {
             // 0.9.1's setting becomes permissions (karar 0039): only moderators open channels.
             perms::restrict_channel_creation(&conn).map_err(|e| e.to_string())?;

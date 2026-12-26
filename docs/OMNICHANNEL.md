@@ -954,3 +954,10 @@ Testler: sunucuda `files_both_ways`, `files_of_channels`, `restricted_channels`,
 
 Gerçek hesaplarla (Meta, Telegram, Slack, Discord, Matrix, posta sağlayıcısı, yapay zekâ servisi) denenmedi;
 hepsi taklit sunucularla denendi. Balondan görüşme Safari ve Firefox'ta denenmedi.
+
+### 5.0.1 — Panelden açma ve kapama (2026-12-26)
+
+Planda vardı (§9.4), 5.0'da atlanmıştı; proje sahibi sordu ("panelden neden açıp kapatamıyorum").
+`support_switch.rs`: seçimler veritabanında durur, açılışta `magnupd.toml` üstüne uygulanır; değişince
+sunucu yeniden başlar (her parça aynı ayarla başlasın). Telegram anahtarı yazılır, geri okunmaz, denetim
+günlüğüne girmez. Test: `the_panel_over_the_file`, gerçek tarayıcıda `tools/e2e/panel_support.py`.

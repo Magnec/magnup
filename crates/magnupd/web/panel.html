@@ -779,7 +779,7 @@ const AUDIT_TR = {"role.create": t("common.created_role"), "role.update": t("com
   "user.suspend": t("common.suspended_account"), "user.unsuspend": t("common.lifted_suspension"), "user.reset": t("common.sent_password_reset_code"), "user.verify": t("common.approved_account"), "session.revoke": t("common.logged_out_sessions"),
   "backup.create": t("common.took_backup"), "backup.auto": t("common.took_automatic_backup"), "backup.download": t("common.downloaded_backup"), "backup.delete": t("common.deleted_backup"), "backup.settings": t("common.changed_backup_settings"),
   "event.create": t("common.created_event"), "event.update": t("common.changed_event"), "event.cancel": t("common.cancelled_event"), "event.delete": t("common.deleted_event"), "radio.set": t("common.changed_radio_stations"),
-  "announce.send": t("common.sent_announcement"), "upload.delete": t("common.deleted_file"), "upload.cleanup": t("common.cleaned_up_orphaned_files"), "brand.update": t("common.changed_server_s_identity"), "audit.settings": t("common.changed_audit_log_period"),
+  "announce.send": t("common.sent_announcement"), "upload.delete": t("common.deleted_file"), "upload.cleanup": t("common.cleaned_up_orphaned_files"), "brand.update": t("common.changed_server_s_identity"), "audit.settings": t("common.changed_audit_log_period"), "support.switch": t("support.audit_switch"), "support.limits": t("support.audit_limits"),
   "games.settings": t("common.changed_game_settings"), "game.close": t("common.closed_game_table"), "game.kick": t("common.removed_player_from_table"), "games.quiz_import": t("common.imported_questions"), "games.reset": t("common.reset_game_ratings"),
   "games.external.approve": t("common.approved_external_game"), "games.external.remove": t("common.deleted_external_game"), "irc_avatar.remove": t("common.removed_irc_profile_picture"),
   "retention.update": t("common.changed_retention_period"), "channel.purge": t("common.bulk_deleted_messages_channel"), "retention.prune": t("common.deleted_messages_past_their"), "channel.disappear": t("common.changed_disappearing_messages"),
@@ -1563,20 +1563,66 @@ PAGES.invites = async function () {
 // ---------------------------------------------------------------- Destek (5.0)
 PAGES.support = async function (given) {
   const d = given || await api("/api/admin/support");
-  const head = pageHead(t("common.support"), t("support.sub"));
-  if (!d.enabled) { $("#main").innerHTML = head + `<div class="cd">${emptyBox("headset", t("support.off"), t("support.off_text"))}</div>`; return; }
+  const owner = me.role === "owner";
+  const head = pageHead(t("common.support"), t("support.sub"), owner ? `<button class="btn" id="sp-set">${ic("sliders", 16)} ${t("support.settings")}</button>` : "");
+  // Kept, then the server starts again: wait for it and show the page as it is now.
+  // (A refusal goes to the caller: the window says it.)
+  const change = async body => { again(await api("/api/admin/support", {body})); };
+  const again = async r => {
+    if (!r.restart) { toast(t("support.saved")); PAGES.support(); return; }
+    toast(t("support.restarting"), "info");
+    $("#main").innerHTML = pageHead(t("common.support")) + `<div class="cd"><p class="muted" style="margin:0"><span class="spin"></span> ${t("support.restarting")}</p></div>`;
+    await new Promise(ok => setTimeout(ok, 2500));
+    for (let i = 0; i < 40; i++) {
+      try { const f = await fetch("/api/info", {cache: "no-store"}); if (f.ok) break; } catch {}
+      await new Promise(ok => setTimeout(ok, 1000));
+    }
+    if (location.hash.startsWith("#support")) PAGES.support();
+  };
+  const turn = on => confirmAct({title: on ? t("support.turn_on") : t("support.turn_off"), danger: !on, ok: on ? t("support.turn_on_do") : t("support.turn_off_do"),
+    text: (on ? t("support.turn_on_text") : t("support.turn_off_text")) + " " + t("support.restart_note"), run: () => change({enabled: on})});
+  const NAMES = {telegram: "Telegram", matrix: "Matrix", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp"};
+  const settings = () => gModal({title: t("support.settings"), ok: t("directory.save"),
+    body: `<div class="g-set one" style="padding-top:0"><div class="d"><b>${t("support.centre")}</b><div class="small muted">${t("support.centre_text")}</div></div><div class="c"><label class="sw"><input type="checkbox" id="sp-on" ${d.enabled ? "checked" : ""} aria-label="${esc(t("support.centre"))}"><i></i></label></div></div>
+      <div class="fg"><label for="sp-who">${t("support.who")}</label><select id="sp-who"><option value="admins" ${d.create !== "everyone" ? "selected" : ""}>${t("support.who_admins")}</option><option value="everyone" ${d.create === "everyone" ? "selected" : ""}>${t("support.who_everyone")}</option></select></div>
+      <div class="fg"><b>${t("support.networks")}</b><p class="small muted" style="margin:4px 0 8px">${t("support.networks_text")}</p>
+        ${d.networks.map(n => `<div class="g-set one"><div class="d"><b>${NAMES[n] || esc(n)}</b>${n === "whatsapp" ? `<div class="small muted">${t("support.whatsapp_risk")}</div>` : ""}</div><div class="c"><label class="sw"><input type="checkbox" data-net="${n}" ${d.bridges.includes(n) ? "checked" : ""} aria-label="${NAMES[n] || esc(n)}"><i></i></label></div></div>`).join("")}
+        <div id="sp-tg" hidden><label for="sp-id">Telegram api_id</label><input id="sp-id" inputmode="numeric" autocomplete="off" placeholder="${d.telegram ? esc(t("support.kept")) : "1234567"}">
+          <label for="sp-hash">Telegram api_hash</label><input id="sp-hash" type="password" autocomplete="new-password" placeholder="${d.telegram ? esc(t("support.kept")) : ""}"><p class="small muted" style="margin:6px 0 0">${t("support.telegram_help")}</p></div></div>
+      <p class="small muted" style="margin:0">${t("support.restart_note")}</p>`,
+    onOpen: ctx => { const tg = $("[data-net=telegram]", ctx.el), box = $("#sp-tg", ctx.el), f = () => { box.hidden = !tg.checked; }; tg.addEventListener("change", f); f(); },
+    onOk: async ctx => {
+      const body = {enabled: $("#sp-on", ctx.el).checked, create: $("#sp-who", ctx.el).value, networks: [...ctx.el.querySelectorAll("[data-net]")].filter(x => x.checked).map(x => x.dataset.net)};
+      const id = $("#sp-id", ctx.el).value.trim(), hash = $("#sp-hash", ctx.el).value.trim();
+      if (body.networks.includes("telegram")) {
+        if ((id || !d.telegram) && !/^\d{1,10}$/.test(id)) throw new Error(t("support.telegram_bad"));
+        if ((hash || !d.telegram) && !/^[0-9a-f]{32}$/i.test(hash)) throw new Error(t("support.telegram_bad"));
+        if (id) body.telegram_api_id = Number(id);
+        if (hash) body.telegram_api_hash = hash;
+      }
+      await change(body);
+    }});
+  if (!d.enabled) {
+    $("#main").innerHTML = head + `<div class="cd">${emptyBox("headset", t("support.off"), owner ? t("support.off_text") : t("support.off_owner"))}${owner ? `<div style="text-align:center;padding-bottom:22px"><button class="btn primary" id="sp-turn">${t("support.turn_on_do")}</button></div>` : ""}</div>`;
+    $("#sp-set")?.addEventListener("click", settings);
+    $("#sp-turn")?.addEventListener("click", () => turn(true));
+    return;
+  }
   const cols = [["agents", t("support.agents")], ["inboxes", t("support.inboxes")], ["files_mb", t("support.files")], ["conversations", t("support.conversations")], ["ai_calls", t("support.ai_calls")]];
   const cell = (w, k) => { const over = w.max[k] > 0 && w.used[k] > w.max[k]; return `<td class="num ${over ? "" : ""}">${over ? `<span class="chip warn" title="${esc(t("support.over"))}">` : ""}${nf(w.used[k])}${w.max[k] > 0 ? ` <span class="muted">/ ${nf(w.max[k])}</span>` : ""}${over ? "</span>" : ""}</td>`; };
   $("#main").innerHTML = head + `<div class="cd">
       <div class="flex wrap" style="gap:24px"><div><div class="small muted">${t("support.omni")}</div>${d.omni.here ? `<span class="chip ok">${t("support.omni_here")}</span>` : `<span class="chip warn">${t("support.omni_gone")}</span>`}</div>
       <div><div class="small muted">${t("support.who")}</div><b>${d.create === "everyone" ? t("support.who_everyone") : t("support.who_admins")}</b></div>
-      <div><div class="small muted">${t("support.networks")}</div><b>${esc(d.bridges.join(", ") || t("support.none"))}</b></div></div>
+      <div><div class="small muted">${t("support.networks")}</div><b>${esc(d.bridges.map(n => NAMES[n] || n).join(", ") || t("support.none"))}</b></div>
+      ${owner ? `<div style="margin-left:auto"><label class="sw" title="${esc(t("support.centre"))}"><input type="checkbox" id="sp-turn" checked aria-label="${esc(t("support.centre"))}"><i></i></label></div>` : ""}</div>
       ${d.omni.here ? "" : `<p class="small muted" style="margin:12px 0 0">${t("support.omni_help")}</p>`}</div>
     <div class="cd flush mt16">${cardH(t("support.workspaces"), "")}
     ${d.workspaces.length ? `<div class="tw free"><table><thead><tr><th>${t("support.name")}</th>${cols.map(c => `<th class="num">${c[1]}</th>`).join("")}<th></th></tr></thead><tbody>
       ${d.workspaces.map(w => `<tr><td><b>${esc(w.name)}</b> ${w.suspended ? `<span class="chip warn">${t("support.suspended")}</span>` : ""}<div class="small muted">${esc(w.owners.join(", "))}</div></td>${cols.map(c => cell(w, c[0])).join("")}
         <td class="act"><button class="btn sm" data-lim="${w.id}">${t("support.limits")}</button><button class="btn sm ${w.suspended ? "" : "danger"}" data-sus="${w.id}">${w.suspended ? t("support.resume") : t("support.suspend")}</button></td></tr>`).join("")}</tbody></table></div>`
       : emptyBox("headset", t("support.no_workspaces"), t("support.no_workspaces_text"))}</div>`;
+  $("#sp-set")?.addEventListener("click", settings);
+  $("#sp-turn")?.addEventListener("click", e => { e.preventDefault(); turn(false); });
   const find = b => d.workspaces.find(w => w.id === Number(b));
   const save = async (id, body) => { const r = await api("/api/admin/support/" + id, {body}); toast(t("support.saved")); PAGES.support(r); };
   $("#main").querySelectorAll("[data-lim]").forEach(b => b.addEventListener("click", () => {

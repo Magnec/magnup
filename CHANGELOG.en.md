@@ -5,6 +5,11 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.0.1 — 2026-12-26
+
+- **The support centre and bridges are turned on and off in the panel:** the Support page of the admin panel, also for who may open workspaces, which bridges are on and the Telegram bridge's key. Only the server's owner changes them; the server restarts for a few seconds. What is chosen there takes the place of `magnupd.toml`. Turning off deletes nothing.
+- The update script no longer stops halfway on a server with no backup under the old name.
+
 ## 5.0 — 2026-12-26
 
 - Foundation of the support centre (omnichannel, karar 0062): workspaces, membership by invitation, roles, teams, channel inboxes, contacts, conversations, internal notes, audit log. Off by default (`[support] enabled`). Details: docs/OMNICHANNEL.md, PROTOCOL §41.
@@ -40,7 +45,6 @@ Each release lists the highlights first, then the details.
 - **Channel access and privacy:** only the people and teams you choose see a channel; resolved conversations are deleted by themselves after the time you set.
 - **For the server's owner:** a Support page in the admin panel with each workspace's usage, limits (`[support.quota]`) and a pause.
 - Small windows that ask for a name (a team's name, a reason for a kick) raised an error behind the scenes while closing; fixed.
-- `magnup-update.sh`: on a server with no backup under the old name (`oncesi-*.db`) left, the update stopped silently after the backup and left the server off; fixed. If an installation stops halfway it now says at which line and starts the server again.
 
 ## 4.2.3 — 2026-12-24
 

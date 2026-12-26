@@ -86,7 +86,8 @@ yalnızca UnifiedPush kullanan telefonlar bildirim alır.
 
 ## Destek merkezi ve köprüler
 
-5.0 ile gelir, ikisi de kapalı kurulur. Açmak için `/etc/magnupd/magnupd.toml` dosyasında:
+5.0 ile gelir, ikisi de kapalı kurulur. Açmak için panelde **Destek → Destek'i aç**; köprüler de aynı
+sayfadaki **Ayarlar**'da. Dosyadan açmak istersen `/etc/magnupd/magnupd.toml` içinde:
 
 ```toml
 [support]
@@ -96,7 +97,7 @@ enabled = true          # müşterilerle yazışma: site balonu, e-posta, Telegr
 networks = ["telegram", "matrix", "slack", "discord"]   # kullanıcıların kendi hesapları ve kanal eşleme
 ```
 
-Sonra `systemctl restart magnupd magnup-omni`. Destek açılınca uygulamada, yöneticinin kenar
+Sonra `systemctl restart magnupd magnup-omni`. Panelde yapılan seçim dosyadakinin yerine geçer. Destek açılınca uygulamada, yöneticinin kenar
 çubuğunda **Destek** görünür ve ilk çalışma alanı oradan kurulur. Telegram köprüsü ayrıca
 [my.telegram.org](https://my.telegram.org) adresinden alınan `telegram_api_id` ve `telegram_api_hash`
 ister. WhatsApp kişisel hesap köprüsünü (`"whatsapp"`) WhatsApp yasaklar, numara kapatılabilir.

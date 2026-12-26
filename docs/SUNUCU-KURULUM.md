@@ -120,7 +120,9 @@ Caddy için örnek: `chat.ornek.com { reverse_proxy 127.0.0.1:8080 }`. Ses ve g�
 ### Destek merkezi (5.0)
 
 Omnichannel destek merkezi ([OMNICHANNEL.md](OMNICHANNEL.md), karar 0062) **varsayılan olarak
-kapalıdır**. Açmak için:
+kapalıdır**. Açmak için yönetim panelinde (`/dashboard`) **Destek → Destek'i aç** (yalnız sunucu sahibi).
+Çalışma alanını kimlerin açacağı ve köprüler de oradaki **Ayarlar**'dadır. Panelde bir seçim yapılınca
+aşağıdaki dosya değerlerinin yerine o geçer. Dosyadan ayarlamak isterseniz:
 
 ```toml
 [support]

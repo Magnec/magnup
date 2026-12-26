@@ -6,6 +6,11 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.0.1 — 2026-12-26
+
+- **Destek merkezi ve köprüler panelden açılıp kapanıyor:** yönetim panelinde Destek sayfası; çalışma alanını kimlerin açabileceği, hangi köprülerin açık olduğu ve Telegram köprüsünün anahtarı da orada. Yalnız sunucu sahibi değiştirir, sunucu birkaç saniye yeniden başlar. Panelde seçilen, `magnupd.toml` dosyasındakinin yerine geçer. Kapatınca hiçbir şey silinmez.
+- Güncelleme betiği eski adlı yedek kalmamış sunucuda yarıda kalmıyor.
+
 ## 5.0 — 2026-12-26
 
 - Destek merkezinin temeli (omnichannel, karar 0062): çalışma alanları, davetle üyelik, roller, ekipler, kanal kutuları, müşteriler, konuşmalar, iç notlar, denetim günlüğü. Varsayılan kapalı (`[support] enabled`). Ayrıntı: docs/OMNICHANNEL.md, PROTOCOL §41.
@@ -41,7 +46,6 @@ Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/
 - **Kanal erişimi ve gizlilik:** bir kanalı yalnız seçtiğiniz kişiler ve ekipler görür; çözülen konuşmalar seçtiğiniz süre sonunda kendiliğinden silinir.
 - **Sunucu sahibine:** yönetim panelinde Destek sayfası; alanların kullanımı, sınırları (`[support.quota]`) ve durdurma.
 - Ad soran küçük pencereler (ekip adı, sunucudan atma nedeni) kapanırken arka planda hata oluşuyordu; düzeltildi.
-- `magnup-update.sh`: eski adlı yedek (`oncesi-*.db`) kalmamış sunucuda güncelleme yedekten sonra sessizce duruyor ve sunucuyu kapalı bırakıyordu; düzeltildi. Kurulum yarıda kalırsa artık hangi satırda kaldığını yazar ve sunucuyu yeniden başlatır.
 
 ## 4.2.3 — 2026-12-24
 
