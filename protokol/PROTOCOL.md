@@ -3142,3 +3142,86 @@ made it: somebody else's id answers `not_found`.
 `bridge.account {account}`, `bridge.account.removed {account}`, `bridge.bots {bots}`, `bridge.rooms
 {account}` (ask again), `bridge.room {room}`, `bridge.msg {message, room, notify?}` (new or changed),
 `bridge.msg.gone {room, id}`.
+
+## 43. Guests: people without an account (since 5.2, karar 0064, docs/MISAFIR.md)
+
+Someone types a name and is let into one place: a channel, a voice room or a game table. Servers that
+allow it list `guests` in `features`; `guest_button` too when the login screen may offer "Come in as a
+guest". Off by default. Otherwise every `guest.*` and `auth.guest*` answers `forbidden`.
+
+A guest is a user of kind `guest`: `User.guest: true`, username `Ayşe_Yılmaz~4821` (the typed name with
+`_` for spaces, `~` and a number; no account can have a `~`), `display_name` as typed. Apps show the
+display name, or the part before the `~` with spaces, **always with a "guest" mark**, also after the guest
+has left.
+
+### 43.1 Coming in (before login)
+
+- An invitation or link is `https://SERVER/guest#KEY`. The key is after `#`, so no proxy or access log
+  sees it; apps take it out of the address bar at once.
+- `auth.guest.info {key?}` → with a key `{via: invite | link, name, by, place: {kind, name, id?, game?}, approve, rules?, can, expires}`
+  (`kind`: the channel's kind, or `table`); without one, for the button, `{via: "open", rules?, can,
+  puzzle}`. A wrong, used or expired key answers `not_found`; repeated wrong keys are slowed down by
+  address.
+- `auth.guest {key?, name, rules?: true, puzzle?, device?}` → `{token, user}` and `ready`, or `{token,
+  user, waiting: true}`: someone has to let them in first. `verification`: the rules must be accepted;
+  `conflict`: the name belongs to (or looks like) someone here; `banned`; `rate_limited`.
+- While waiting, the connection is not logged in. It gets `guest.admitted {}` or `guest.refused {reason}`.
+  `auth.guest {token}` goes back into the line on a new connection, and logs in once let in. Someone who
+  waits 30 minutes, or whose connection is gone, is no longer waiting.
+- Afterwards the token is an ordinary session token (`auth.resume`).
+
+### 43.2 The button's puzzle
+
+`puzzle: {salt, bits}`: find an integer `n` so that SHA-256 of the UTF-8 text `salt:n` starts with `bits`
+zero bits, and send `puzzle: {salt, n}`. Each puzzle counts once, for 10 minutes. It slows mass entries
+down; the limits (how many inside at once, new ones by address and hour) stop them.
+
+### 43.3 Inside
+
+- `ready.guest: {via, by?, table?, can, expires, since}`. `can`: `write, voice, speak, video, screen, files,
+  links, play, watch, tables, history`, each true or false; `table`: called to this table only; `since`:
+  the last message id they do **not** see.
+- `ready` has only what is theirs: their channels with themselves as the only member, no people, private
+  conversations, roles or categories.
+- Allowed methods: `msg.send` (channels only; no polls, forwards, embeds or cards), `msg.edit`,
+  `msg.delete`, `msg.react`, `msg.unreact`, `msg.history`, `typing`, `read.mark`, `channel.part`,
+  `profile.get` (name and picture of someone they can see), `emoji.list`, `account.update {locale}`,
+  `voice.*` of rooms they are in (no calls), `game.kinds`, `game.list`, `game.create` and the table methods for
+  tables open to guests, `auth.logout` (ends the visit). **Everything else answers `forbidden`.**
+- Events they may get are a list too; anything added to the protocol later stays away from guests until
+  it is put on both lists.
+- `guest.perms {can, perms, since}`: the panel changed what guests may do; it holds at once.
+- `guest.ended {reason}`, then the connection closes: `removed`, `banned`, `revoked`, `expired`, `closed`,
+  `table`, `encrypted`, `place`, `left`, `member`.
+- Private messages, calls, end-to-end encrypted channels, the member list, search, pins, tournaments and
+  rankings are not open to guests by any setting.
+
+### 43.4 An account of one's own
+
+`auth.register` and `auth.verify` on the guest's own connection. The server's registration rule holds as for
+anyone. Once the account is ready, the connection is the account's (a new `ready`), messages, files and
+reactions follow, and people who can see them get `user.renamed {old, name}`.
+
+### 43.5 For members
+
+- `ready.guests: {invite}`: may this person call guests in (administrators and the roles chosen in the
+  panel). `guest.options` → `{enabled, may, invites, links, can, approve, hours, uses, games_off, mail}`,
+  the panel's limits.
+- `guest.link.create {kind: invite | link, channel | table, name?, email?, can?, approve?, hours?, uses?}`
+  → `{url, id, expires, mailed?}`. An invitation works once. `can`, `hours` and `uses` can only be less than
+  the panel allows. The address is told once; the server keeps a hash. With `table`, the caller must be the
+  host of a waiting table.
+- `guest.links` → `{links: [{id, kind, name, channel?, table?, can, approve, by, created, expires, uses,
+  max_uses, inside, live}]}`, one's own. `guest.link.revoke {id}`: those who came by it leave at once.
+- `guest.list` → `{waiting, inside}`: guests this person may decide about (they called them, may remove
+  people from the channel, or are an administrator): `{id, user, name, via, by?, places, table?, state,
+  since, expires?, online}`.
+- `guest.admit {id}`, `guest.refuse {id}`, `guest.remove {id, ban?}` (`ban`: nobody comes in as a guest from
+  that address for 24 hours).
+- Events: `guest.waiting {guest}` to those who may decide; `guest.changed {may?}`: ask for the list again.
+
+### 43.6 Games
+
+`game.create {…, guests: true}` or `guest.table {id, on}` (the host, while it waits) opens a table to
+guests. Such a table has `guests: true`, no ratings, and does not count for statistics, leagues or
+achievements. `game.kick` works on guests as on anyone.

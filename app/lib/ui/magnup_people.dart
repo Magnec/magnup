@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'games_ui.dart';
 import 'messages.dart' show dayLabel;
@@ -16,6 +17,7 @@ import 'theme.dart';
 import 'write_picker.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 String _roleTr(String role) => switch (role) {
       'owner' => l10n.roleOwner,
@@ -69,6 +71,20 @@ Future<void> showMagnupMemberMenu(
       ? s.roles.where((r) => !r.everyone && (r.position < myRank)).toList()
       : <MRole>[];
   final online = s.presence.containsKey(nick.toLowerCase());
+
+  // A guest has nothing of a member: they can only be shown the door (5.2). And a guest
+  // looking at others gets no menu: there is nothing they may do.
+  if (s.guest != null) return;
+  if (isGuestName(nick)) {
+    return showGuestMenu(context, s, nick, position, onKick: canKick
+        ? () async {
+            final reason = await _askReason(context, false, shownName(nick), channel);
+            if (reason == null) return;
+            final r = await app.mreq(accountId, 'channel.kick', {'name': channel, 'user': nick, 'reason': reason});
+            if (context.mounted) _report(context, r, l10n.pplKicked(shownName(nick)));
+          }
+        : null);
+  }
 
   // Finger-sized rows on phones, compact ones under a mouse.
   final rowHeight = MediaQuery.sizeOf(context).shortestSide < 600 ? kMinInteractiveDimension : 40.0;

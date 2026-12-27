@@ -366,7 +366,9 @@ async fn session(
                             break Err(ConnError::new("auth", err.get("msg").and_then(Value::as_str).unwrap_or("").to_string()));
                         }
                     }
-                    "auth.verify" | "auth.login" | "auth.register" if ok => {
+                    // A guest who still waits to be let in is not logged in yet (5.2).
+                    "auth.guest" if ok && r.get("waiting").and_then(Value::as_bool) == Some(true) => {}
+                    "auth.verify" | "auth.login" | "auth.register" | "auth.guest" if ok => {
                         if let Some(t) = r.get("token").and_then(Value::as_str) {
                             *shared.token.lock().unwrap() = Some(t.to_string());
                             if let Some(u) = r.pointer("/user/username").and_then(Value::as_str) {

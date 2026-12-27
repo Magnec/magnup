@@ -246,7 +246,7 @@ extension MagnupCommands on AppState {
     // `/game`: the table just opened comes up on screen for the one who opened it.
     final table = r.r['table'];
     if (table is Map && table['id'] is num) {
-      s.tables[(table['id'] as num).toInt()] = table.cast<String, dynamic>();
+      s.tables[(table['id'] as num).toInt()] = tableNames(table.cast<String, dynamic>());
       openTableHook?.call(s.info.id, (table['id'] as num).toInt());
     }
     changed();

@@ -83,6 +83,9 @@ struct ConnEntry {
     /// Closed because its session was revoked (not a network drop): nothing waits for it
     /// to come back.
     revoked: bool,
+    /// A guest's connection (karar 0064): gets only the listed events, and of messages only
+    /// those after this id ([`crate::guests::event_ok`]).
+    guest: Option<i64>,
 }
 
 impl ConnEntry {
@@ -133,7 +136,7 @@ impl Hub {
         let mut g = self.inner.lock().unwrap();
         g.next += 1;
         let id = g.next;
-        g.conns.insert(id, ConnEntry { user: None, session: None, lang: crate::i18n::DEFAULT, tx, held: None, overflow: false, ticket_session: None, revoked: false });
+        g.conns.insert(id, ConnEntry { user: None, session: None, lang: crate::i18n::DEFAULT, tx, held: None, overflow: false, ticket_session: None, revoked: false, guest: None });
         id
     }
 
@@ -150,6 +153,25 @@ impl Hub {
         let list = g.by_user.entry(user).or_default();
         list.push(conn);
         list.len() == 1
+    }
+
+    /// Marks a connection as a guest's, before [`Hub::authenticate`]: no event reaches it
+    /// unfiltered, not even while it is held.
+    pub fn set_guest(&self, conn: u64, hidden_to: Option<i64>) {
+        if let Some(e) = self.inner.lock().unwrap().conns.get_mut(&conn) {
+            e.guest = hidden_to;
+        }
+    }
+
+    /// Their view of older messages changed (the panel).
+    pub fn guest_hidden_to(&self, user: i64, hidden_to: i64) {
+        let mut g = self.inner.lock().unwrap();
+        let Inner { conns, by_user, .. } = &mut *g;
+        for c in by_user.get(&user).into_iter().flatten() {
+            if let Some(e) = conns.get_mut(c) {
+                e.guest = Some(hidden_to);
+            }
+        }
     }
 
     /// Binds a game page (`auth.game`) under its own id `page`; it closes with the login
@@ -293,13 +315,14 @@ impl Hub {
         self.send_users(&[user], frame, skip);
     }
 
-    /// To every logged-in connection.
+    /// To every logged-in connection, guests' excepted: what is for the whole server is not
+    /// for them.
     pub fn send_all(&self, frame: &str) {
         let frames = Frames::new(frame);
         let mut g = self.inner.lock().unwrap();
         let Inner { conns, by_user, .. } = &mut *g;
         for c in by_user.values().flatten() {
-            if let Some(e) = conns.get_mut(c) {
+            if let Some(e) = conns.get_mut(c).filter(|e| e.guest.is_none()) {
                 e.push_frames(&frames);
             }
         }
@@ -309,6 +332,7 @@ impl Hub {
     /// Deferred texts in the frame are rendered once per language, not once per connection.
     pub fn send_users(&self, users: &[i64], frame: &str, skip: Option<u64>) {
         let frames = Frames::new(frame);
+        let mut parsed: Option<Value> = None;
         let mut g = self.inner.lock().unwrap();
         let Inner { conns, by_user, .. } = &mut *g;
         for c in users.iter().filter_map(|u| by_user.get(u)).flatten() {
@@ -316,6 +340,13 @@ impl Hub {
                 continue;
             }
             if let Some(e) = conns.get_mut(c) {
+                if let Some(hidden_to) = e.guest {
+                    // Read once per frame, and only when a guest is among the receivers.
+                    let v = parsed.get_or_insert_with(|| serde_json::from_str::<Value>(frame).unwrap_or(Value::Null));
+                    if !crate::guests::event_ok(v, hidden_to) {
+                        continue;
+                    }
+                }
                 e.push_frames(&frames);
             }
         }
@@ -341,6 +372,11 @@ impl Hub {
         let g = self.inner.lock().unwrap();
         let set = g.conns.values().filter_map(|e| e.session).collect();
         (set, g.by_user.values().map(Vec::len).sum())
+    }
+
+    /// Guests with an open connection.
+    pub fn guests_online(&self) -> std::collections::HashSet<i64> {
+        self.inner.lock().unwrap().conns.values().filter(|e| e.guest.is_some()).filter_map(|e| e.user).collect()
     }
 
     pub fn online_users(&self) -> Vec<i64> {

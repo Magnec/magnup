@@ -61,6 +61,72 @@ pub struct Settings {
     /// Message retention and passkeys (karar 0048 §G).
     #[serde(default)]
     pub privacy: PrivacySettings,
+    /// People without an account (5.2, karar 0064).
+    #[serde(default)]
+    pub guests: GuestSettings,
+}
+
+/// Yönetim → Misafirler. Everything a guest may do is a mask of `crate::guests` (WRITE, …);
+/// what a link allows is cut down to these.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct GuestSettings {
+    pub enabled: bool,
+    /// The three ways in.
+    pub invites: bool,
+    pub links: bool,
+    pub open: bool,
+    /// What people called in (invitation, link) may do, and those who came by the button.
+    pub called: u32,
+    pub open_can: u32,
+    /// Built-in games people called in may not play.
+    pub games_off: Vec<String>,
+    /// The channels and games of the button. None of either: the button is not shown.
+    pub open_channels: Vec<i64>,
+    pub open_games: Vec<String>,
+    /// Someone inside lets them in (channels; never at a game table).
+    pub approve: bool,
+    /// The longest a link lives and the most people it lets in.
+    pub hours: i64,
+    pub uses: i64,
+    /// By the button: at once, new ones an hour from one address, seconds between messages.
+    pub open_max: i64,
+    pub per_address: i64,
+    pub open_slow: i64,
+    /// Roles whose members may call guests in, besides administrators.
+    pub roles: Vec<i64>,
+}
+
+impl Default for GuestSettings {
+    fn default() -> Self {
+        use crate::guests as g;
+        GuestSettings {
+            enabled: false,
+            invites: true,
+            links: true,
+            open: false,
+            called: g::WRITE | g::VOICE | g::SPEAK | g::VIDEO | g::LINKS | g::PLAY | g::WATCH,
+            open_can: g::WRITE | g::VOICE | g::PLAY | g::WATCH,
+            games_off: Vec::new(),
+            open_channels: Vec::new(),
+            open_games: Vec::new(),
+            approve: true,
+            hours: 24,
+            uses: 20,
+            open_max: 50,
+            per_address: 5,
+            open_slow: 10,
+            roles: Vec::new(),
+        }
+    }
+}
+
+impl GuestSettings {
+    /// Is the "come in as a guest" button there?
+    pub fn button(&self) -> bool {
+        use crate::guests as g;
+        self.enabled && self.open && (!self.open_channels.is_empty() || (!self.open_games.is_empty() && self.open_can & (g::PLAY | g::WATCH) != 0))
+    }
 }
 
 /// Yönetim → Saklama and the passkey details for the Android app.
@@ -320,6 +386,7 @@ impl Default for Settings {
             brand: Brand::default(),
             backups: BackupSettings::default(),
             privacy: PrivacySettings::default(),
+            guests: GuestSettings::default(),
             push_gateway: default_push_gateway(),
         }
     }

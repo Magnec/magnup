@@ -211,6 +211,10 @@ pub fn is_owner(c: &Connection, user: i64) -> rusqlite::Result<bool> {
 
 /// Server-wide permissions.
 pub fn base(c: &Connection, user: i64) -> rusqlite::Result<u64> {
+    // A guest has what the panel and their link allow, never @everyone's (karar 0064).
+    if let Some(p) = crate::guests::perms_of(c, user)? {
+        return Ok(crate::guests::bits(p));
+    }
     if is_owner(c, user)? {
         return Ok(ALL);
     }
@@ -294,8 +298,27 @@ fn apply(mut perms: u64, list: &[Override], user: i64, roles: &[i64]) -> u64 {
     perms
 }
 
+fn everyone_only(mut list: Vec<Override>) -> Vec<Override> {
+    list.retain(|o| o.kind == "role" && o.target == EVERYONE);
+    list
+}
+
 /// Effective permissions of `user` in a channel.
 pub fn channel(c: &Connection, ch: &crate::db::ChannelRow, user: i64) -> rusqlite::Result<u64> {
+    if let Some(p) = crate::guests::perms_of(c, user)? {
+        // Only where they were let in, and there no more than everyone: a read-only channel
+        // is read-only for them too. (Being let in is what makes a private channel visible.)
+        if ch.e2ee.is_some() || crate::db::membership(c, ch.id, user)?.is_none() {
+            return Ok(0);
+        }
+        let mine = crate::guests::bits(p);
+        let mut left = mine;
+        if let Some(cat) = ch.category {
+            left = apply(left, &everyone_only(overrides(c, "category", cat)?), user, &[]);
+        }
+        left = apply(left, &everyone_only(overrides(c, "channel", ch.id)?), user, &[]);
+        return Ok((left & mine) | VIEW);
+    }
     let base = base(c, user)?;
     if base & ADMIN != 0 {
         return Ok(ALL);

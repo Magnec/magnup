@@ -104,6 +104,8 @@ a.kpi{color:inherit;text-decoration:none!important}a.kpi:hover{border-color:var(
 @media (max-width:640px){.k-tw table,.k-tw tbody,.k-tw tr,.k-tw td{display:block;width:100%!important}.k-tw thead{display:none}.k-tw tr{border-bottom:1px solid var(--border);padding:12px 16px}.k-tw td{padding:3px 0!important;border:0!important}.k-tw td.act{text-align:left}}
 .tw{overflow:auto;max-height:calc(100vh - 210px);border-radius:0 0 var(--r) var(--r)}
 .tw.free{max-height:none}
+#gu-people{margin:16px 0}.gu-t th:first-child,.gu-t td:first-child{padding-left:22px}.gu-t .gu-c{text-align:center;width:150px}.gu-t td.gu-c .sw{vertical-align:middle}.gu-pick{cursor:pointer;padding:6px 12px;font-size:13px;color:var(--muted);font-family:inherit}.gu-pick:hover{border-color:var(--accent);color:var(--text)}.gu-pick.on{background:rgba(255,100,61,.14);border-color:rgba(255,100,61,.55);color:var(--text)}
+@media (max-width:640px){#gu-people .k-tw td.num{text-align:left}.gu-t .gu-c{width:84px}.gu-t th,.gu-t td{padding-left:14px;padding-right:8px;white-space:normal}}
 table{width:100%;border-collapse:separate;border-spacing:0}
 th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--border);font-size:14px;vertical-align:middle}
 th{color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;background:var(--panel);position:sticky;top:0;z-index:2;white-space:nowrap}
@@ -779,7 +781,7 @@ const AUDIT_TR = {"role.create": t("common.created_role"), "role.update": t("com
   "user.suspend": t("common.suspended_account"), "user.unsuspend": t("common.lifted_suspension"), "user.reset": t("common.sent_password_reset_code"), "user.verify": t("common.approved_account"), "session.revoke": t("common.logged_out_sessions"),
   "backup.create": t("common.took_backup"), "backup.auto": t("common.took_automatic_backup"), "backup.download": t("common.downloaded_backup"), "backup.delete": t("common.deleted_backup"), "backup.settings": t("common.changed_backup_settings"),
   "event.create": t("common.created_event"), "event.update": t("common.changed_event"), "event.cancel": t("common.cancelled_event"), "event.delete": t("common.deleted_event"), "radio.set": t("common.changed_radio_stations"),
-  "announce.send": t("common.sent_announcement"), "upload.delete": t("common.deleted_file"), "upload.cleanup": t("common.cleaned_up_orphaned_files"), "brand.update": t("common.changed_server_s_identity"), "audit.settings": t("common.changed_audit_log_period"), "support.switch": t("support.audit_switch"), "support.limits": t("support.audit_limits"),
+  "announce.send": t("common.sent_announcement"), "upload.delete": t("common.deleted_file"), "upload.cleanup": t("common.cleaned_up_orphaned_files"), "brand.update": t("common.changed_server_s_identity"), "audit.settings": t("common.changed_audit_log_period"), "support.switch": t("support.audit_switch"), "support.limits": t("support.audit_limits"), "guest.in": t("guests.audit_in"), "guest.admit": t("guests.audit_admit"), "guest.link": t("guests.audit_link"), "guest.link.revoke": t("guests.audit_revoke"), "guest.remove": t("guests.audit_remove"), "guest.ban": t("guests.audit_ban"), "guest.erase": t("guests.audit_erase"), "guests.settings": t("guests.audit_settings"), "guests.close": t("guests.audit_close"),
   "games.settings": t("common.changed_game_settings"), "game.close": t("common.closed_game_table"), "game.kick": t("common.removed_player_from_table"), "games.quiz_import": t("common.imported_questions"), "games.reset": t("common.reset_game_ratings"),
   "games.external.approve": t("common.approved_external_game"), "games.external.remove": t("common.deleted_external_game"), "irc_avatar.remove": t("common.removed_irc_profile_picture"),
   "retention.update": t("common.changed_retention_period"), "channel.purge": t("common.bulk_deleted_messages_channel"), "retention.prune": t("common.deleted_messages_past_their"), "channel.disappear": t("common.changed_disappearing_messages"),
@@ -796,6 +798,7 @@ const IC = {
   headset: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M18 19a2 2 0 0 0 2-2v-3h-3v5zM6 19a2 2 0 0 1-2-2v-3h3v5zM18 19c0 1.7-2 2.5-5 2.5"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  userplus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   ticket: '<path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v2M14 11v2M14 16v2"/>',
   flag: '<path d="M4 22V4M4 4h13l-2.5 4L17 12H4"/>',
@@ -872,7 +875,7 @@ const ic = (n, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 2
 // ---- navigation: grouped, with icons
 const NAV = [
   [t("common.general"), [["overview", t("common.overview"), "grid"]]],
-  [t("common.community"), [["users", t("common.users"), "users"], ["roles", t("common.roles"), "shield"], ["invites", t("common.invites"), "ticket"], ["reports", t("common.reports"), "flag"], ["welcome", t("common.welcome"), "wave"], ["automod", t("common.automatic_moderation"), "shieldcheck"], ["rewards", t("common.rewards"), "award"]]],
+  [t("common.community"), [["users", t("common.users"), "users"], ["roles", t("common.roles"), "shield"], ["invites", t("common.invites"), "ticket"], ["guests", t("guests.title"), "userplus"], ["reports", t("common.reports"), "flag"], ["welcome", t("common.welcome"), "wave"], ["automod", t("common.automatic_moderation"), "shieldcheck"], ["rewards", t("common.rewards"), "award"]]],
   [t("common.server"), [["brand", t("common.brand"), "palette"], ["channels", t("common.channels"), "hash"], ["rules", t("common.rules_announcements"), "megaphone"], ["events", t("common.events"), "calendar"], ["guvendeyim", t("common.g_vendeyim"), "shieldcheck"], ["radio", t("common.radio"), "radio"], [t("common.emoji"), t("common.emoji_2"), "smile"], ["templates", t("common.message_snippets"), "filetext"], ["discovery", t("common.discovery"), "compass"]]],
   [t("common.fun_tools"), [["games", t("common.games"), "game"], ["bots", t("common.bots_webhooks"), t("common.bot")], ["store", t("common.store"), "gift"], ["scripts", t("common.scripts"), "code"], ["commands", t("common.commands"), "zap"], ["support", t("common.support"), "headset"]]],
   [t("common.maintenance"), [["files", t("common.files_storage"), "folder"], ["backups", t("common.backups"), "db"], ["system", t("common.system"), "cpu"], ["audit", t("common.audit_log"), "list"]]],
@@ -1637,6 +1640,107 @@ PAGES.support = async function (given) {
     confirmAct({title: `${t("support.suspend")} · ${esc(w.name)}`, text: t("support.suspend_text"), ok: t("support.suspend"), run: () => save(w.id, {suspended: true})});
   }));
 };
+
+// ---------------------------------------------------------------- Misafirler (5.2)
+const GU = {d: null, draft: null, past: null};
+const guDirty = () => !!(GU.d && GU.draft && sortJSON(GU.draft) !== sortJSON(GU.d.settings));
+const GU_CAN = ["write", "voice", "speak", "video", "screen", "files", "links", "play", "watch", "tables", "history"];
+const guVia = v => v === "open" ? t("guests.via_open") : v === "invite" ? t("guests.via_invite") : t("guests.via_link");
+const guApi = (m, p = {}) => api("/api/admin/guests", {body: {m, p}});
+PAGES.guests = async function (given) {
+  const d = given || await guApi("get");
+  if (!GU.draft || !guDirty()) GU.draft = structuredClone(d.settings);
+  GU.d = d;
+  guRender();
+  clearInterval(PG.timer);
+  // Who is here changes by itself; what is being edited stays.
+  PG.timer = setInterval(async () => {
+    if (document.hidden || !location.hash.startsWith("#guests") || $(".g-ov")) return;
+    try { const n = await guApi("get"); if (!location.hash.startsWith("#guests")) return; Object.assign(GU.d, {waiting: n.waiting, inside: n.inside, links_list: n.links_list}); guPeople(); } catch {}
+  }, 10000);
+};
+function guRender() {
+  const {d, draft: s} = GU, on = s.enabled;
+  const row = (k, title, text, dis = false) => `<div class="g-set one ${dis ? "off" : ""}"><div class="d"><b>${title}</b><span>${text}</span></div><div class="c">${`<label class="sw"><input type="checkbox" data-flag="${k}" ${s[k] ? "checked" : ""} ${dis ? "disabled" : ""} aria-label="${esc(title)}"><i></i></label>`}</div></div>`;
+  const num = (k, title, text, min, max, unit) => `<div class="g-set"><div class="d"><b>${title}</b><span>${text}</span></div><div class="c"><input type="number" data-num="${k}" min="${min}" max="${max}" value="${s[k]}" style="width:92px" aria-label="${esc(title)}"><span class="lb">${unit}</span></div></div>`;
+  const can = (col, k) => {
+    // Speaking, camera and screen need the room; without it they do nothing.
+    const off = (["speak", "video", "screen"].includes(k) && !s[col].voice) || (k === "tables" && !s[col].play);
+    return `<td class="gu-c"><label class="sw"><input type="checkbox" data-can="${col}.${k}" ${s[col][k] && !off ? "checked" : ""} ${off ? "disabled" : ""} aria-label="${esc(t(`guests.can_${k}`) + ", " + (col === "called" ? t("guests.col_called") : t("guests.col_open")))}"><i></i></label></td>`;
+  };
+  const pick = (k, id, label, icon, chosen) => `<button type="button" class="chip gu-pick ${chosen ? "on" : ""}" data-pick="${k}" data-id="${esc(id)}" aria-pressed="${chosen}">${icon ? ic(icon, 13) : ""}${esc(label)}${chosen ? ic("check", 13) : ""}</button>`;
+  const games = d.games.filter(g => !(d.games_disabled || []).includes(g.key));
+  $("#main").innerHTML = pageHead(t("guests.title"), t("guests.sub"), d.settings.enabled ? `<button class="btn danger" id="gu-close">${ic("ban", 16)} ${t("guests.close")}</button>` : "") + `
+    <div class="cd">${row("enabled", t("guests.enabled"), t("guests.enabled_text"))}
+      ${on ? row("invites", t("guests.invites"), t("guests.invites_text")) + row("links", t("guests.links"), t("guests.links_text")) + row("open", t("guests.open"), t("guests.open_text")) : ""}</div>
+    ${on ? `<div id="gu-people"></div>
+    <div class="cd flush">${cardH(t("guests.can"), t("guests.can_text"))}
+      <div class="tw free"><table class="gu-t"><thead><tr><th>${t("guests.can_col")}</th><th class="gu-c">${t("guests.col_called")}</th><th class="gu-c ${s.open ? "" : "muted"}">${t("guests.col_open")}</th></tr></thead><tbody>
+      ${GU_CAN.map(k => `<tr><td><b>${t(`guests.can_${k}`)}</b>${["files", "links", "history", "tables", "speak"].includes(k) ? `<div class="small muted">${t(`guests.can_${k}_text`)}</div>` : ""}</td>${can("called", k)}${can("open_can", k)}</tr>`).join("")}</tbody></table></div>
+      <p class="hint" style="padding:0 22px 16px">${t("guests.never")}</p></div>
+    <div class="cd">${cardH(t("guests.calling"), t("guests.calling_text"))}
+      ${row("approve", t("guests.approve"), t("guests.approve_text"))}
+      ${num("hours", t("guests.hours"), t("guests.hours_text"), 1, 720, t("guests.unit_hours"))}
+      ${num("uses", t("guests.uses"), t("guests.uses_text"), 1, 500, t("guests.unit_people"))}
+      <div class="fg" style="margin-top:14px"><b>${t("guests.roles")}</b><p class="small muted" style="margin:4px 0 10px">${t("guests.roles_text")}</p><div class="flex wrap" style="gap:8px">${d.roles.length ? d.roles.map(r => pick("roles", r.id, r.name, "shield", s.roles.includes(r.id))).join("") : `<span class="small muted">${t("guests.no_roles")}</span>`}</div></div>
+      <div class="fg" style="margin-top:16px"><b>${t("guests.games")}</b><p class="small muted" style="margin:4px 0 10px">${t("guests.games_called_text")}</p><div class="flex wrap" style="gap:8px">${games.map(g => pick("games_called", g.key, g.name, "", !s.games_off.includes(g.key))).join("")}</div></div></div>
+    ${s.open ? `<div class="cd">${cardH(t("guests.button"), t("guests.button_text"))}
+      ${!s.open_channels.length && !s.open_games.length ? `<div class="alerts">${alertRow("info", t("guests.button_nowhere"))}</div>` : ""}
+      <div class="fg"><b>${t("guests.channels")}</b><p class="small muted" style="margin:4px 0 10px">${t("guests.channels_text")}</p><div class="flex wrap" style="gap:8px">${d.channels.length ? d.channels.map(c => pick("open_channels", c.id, c.name.replace(/^#/, "") + (c.private ? ` · ${t("guests.private")}` : ""), c.kind === "voice" || c.kind === "stage" ? "mic" : c.private ? "lock" : "hash", s.open_channels.includes(c.id))).join("") : `<span class="small muted">${t("guests.no_channels")}</span>`}</div></div>
+      <div class="fg" style="margin-top:16px"><b>${t("guests.games")}</b><p class="small muted" style="margin:4px 0 10px">${t("guests.games_open_text")}</p><div class="flex wrap" style="gap:8px">${games.map(g => pick("open_games", g.key, g.name, "", s.open_games.includes(g.key))).join("")}</div></div>
+      ${num("open_max", t("guests.open_max"), t("guests.open_max_text"), 1, 1000, t("guests.unit_people"))}
+      ${num("per_address", t("guests.per_address"), t("guests.per_address_text"), 1, 100, t("guests.unit_people"))}
+      ${num("open_slow", t("guests.open_slow"), t("guests.open_slow_text"), 0, 600, t("guests.unit_seconds"))}</div>` : ""}
+    ${d.rules ? "" : `<p class="hint">${t("guests.no_rules")} <a href="#rules">${t("common.rules_announcements")}</a></p>`}` : ""}
+    <div class="g-savebar" id="gu-bar"><span class="msg" id="gu-msg"></span><span class="err" id="gu-err" style="margin:0"></span><button class="btn ghost sm" id="gu-undo">${t("games.undo")}</button><button class="btn primary" id="gu-save">${t("games.save")}</button></div>`;
+  const root = $("#main");
+  const bar = () => { const x = guDirty(); $("#gu-bar").classList.toggle("dirty", x); $("#gu-save").disabled = $("#gu-undo").disabled = !x; $("#gu-msg").innerHTML = x ? `${ic("info", 16)} ${t("events.there_unsaved_changes")}` : `${ic("check", 16)} ${t("guests.saved_hint")}`; };
+  const again = focus => { const y = scrollY; guRender(); scrollTo(0, y); if (focus) root.querySelector(focus)?.focus({preventScroll: true}); };
+  root.querySelectorAll("[data-flag]").forEach(x => x.addEventListener("change", () => { s[x.dataset.flag] = x.checked; again(`[data-flag="${x.dataset.flag}"]`); }));
+  root.querySelectorAll("[data-can]").forEach(x => x.addEventListener("change", () => { const [c, k] = x.dataset.can.split("."); s[c][k] = x.checked; again(`[data-can="${x.dataset.can}"]`); }));
+  root.querySelectorAll("[data-num]").forEach(x => x.addEventListener("input", () => { const v = Math.round(Number(x.value)); if (x.value !== "" && v >= Number(x.min) && v <= Number(x.max)) { s[x.dataset.num] = v; x.removeAttribute("aria-invalid"); $("#gu-err").textContent = ""; } else { x.setAttribute("aria-invalid", "true"); $("#gu-err").textContent = t("guests.range", {min: x.min, max: x.max}); } bar(); }));
+  root.querySelectorAll("[data-pick]").forEach(x => x.addEventListener("click", () => {
+    const k = x.dataset.pick, id = k === "roles" || k === "open_channels" ? Number(x.dataset.id) : x.dataset.id, key = k === "games_called" ? "games_off" : k;
+    s[key] = s[key].includes(id) ? s[key].filter(v => v !== id) : [...s[key], id].sort((a, b) => a < b ? -1 : 1);
+    again(`[data-pick="${k}"][data-id="${CSS.escape(String(x.dataset.id))}"]`);
+  }));
+  $("#gu-undo").addEventListener("click", () => { GU.draft = structuredClone(GU.d.settings); guRender(); });
+  $("#gu-save").addEventListener("click", async () => {
+    if (root.querySelector("[aria-invalid]")) return;
+    $("#gu-save").disabled = true;
+    try { const n = await guApi("save", s); GU.draft = null; toast(t("guests.saved")); PAGES.guests(n); } catch (e) { $("#gu-err").textContent = e.message; bar(); }
+  });
+  $("#gu-close")?.addEventListener("click", () => confirmAct({title: t("guests.close_title"), text: t("guests.close_text"), ok: t("guests.close"), run: async () => { const n = await guApi("close"); GU.draft = null; toast(t("guests.closed")); PAGES.guests(n); }}));
+  bar(); guPeople();
+}
+function guPeople() {
+  const box = $("#gu-people"); if (!box) return;
+  const d = GU.d;
+  const who = g => `<b>${esc(g.name)}</b> <span class="chip info">${t("guests.guest")}</span>${g.online === false ? ` <span class="small muted">${t("guests.away")}</span>` : ""}<div class="small muted">${guVia(g.via)}${g.by ? ` · ${esc(g.by)}` : ""}</div>`;
+  const place = g => esc(g.places.join(", ") || "–");
+  const live = d.links_list.filter(l => l.live);
+  box.innerHTML = `${d.waiting.length ? `<div class="cd flush">${cardH(`${t("guests.waiting")} <span class="chip warn">${nf(d.waiting.length)}</span>`, t("guests.waiting_text"))}<div class="tw free k-tw"><table><tbody>
+      ${d.waiting.map(g => `<tr><td>${who(g)}</td><td>${place(g)}</td><td class="act"><button class="btn sm primary" data-gin="${g.id}">${t("guests.admit")}</button><button class="btn sm" data-gout="${g.id}">${t("guests.refuse")}</button></td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    <div class="cd flush">${cardH(`${t("guests.inside")} <span class="chip">${nf(d.inside.length)}</span>`, "", `<button class="btn sm" id="gu-past">${t("guests.past")}</button>`)}
+      ${d.inside.length ? `<div class="tw free k-tw"><table><thead><tr><th>${t("guests.guest")}</th><th>${t("guests.place")}</th><th>${t("guests.since")}</th><th></th></tr></thead><tbody>
+      ${d.inside.map(g => `<tr><td>${who(g)}</td><td>${place(g)}</td><td>${gAgo(g.since)}</td><td class="act"><button class="btn sm" data-gout="${g.id}">${t("guests.remove")}</button><button class="btn sm danger" data-gban="${g.id}" data-n="${esc(g.name)}">${t("guests.ban")}</button></td></tr>`).join("")}</tbody></table></div>` : emptyBox("users", t("guests.nobody"), t("guests.nobody_text"))}</div>
+    <div class="cd flush">${cardH(`${t("guests.links_open")} <span class="chip">${nf(live.length)}</span>`, t("guests.links_open_text"))}
+      ${live.length ? `<div class="tw free k-tw"><table><thead><tr><th>${t("guests.place")}</th><th>${t("guests.made_by")}</th><th class="num">${t("guests.used")}</th><th>${t("guests.until")}</th><th></th></tr></thead><tbody>
+      ${live.map(l => `<tr><td><b>${esc(l.channel || t("guests.table"))}</b><div class="small muted">${guVia(l.kind)}${l.name ? ` · ${esc(l.name)}` : ""}</div></td><td>${esc(l.by)}</td><td class="num">${nf(l.uses)} <span class="muted">/ ${nf(l.max_uses)}</span></td><td>${fmtDate(l.expires)}</td><td class="act"><button class="btn sm danger" data-grev="${l.id}">${t("guests.revoke")}</button></td></tr>`).join("")}</tbody></table></div>` : emptyBox("link", t("guests.no_links"), t("guests.no_links_text"))}</div>`;
+  const act = async (m, p, msg) => { const n = await guApi(m, p); Object.assign(GU.d, {waiting: n.waiting, inside: n.inside, links_list: n.links_list}); guPeople(); toast(msg); if (m === "admit") setTimeout(async () => { try { const n = await guApi("get"); GU.d.inside = n.inside; guPeople(); } catch {} }, 1500); };
+  const go = f => f().catch(e => toast(e.message, "bad"));
+  box.querySelectorAll("[data-gin]").forEach(b => b.addEventListener("click", () => go(() => act("admit", {id: Number(b.dataset.gin)}, t("guests.admitted")))));
+  box.querySelectorAll("[data-gout]").forEach(b => b.addEventListener("click", () => go(() => act("remove", {id: Number(b.dataset.gout)}, t("guests.removed")))));
+  box.querySelectorAll("[data-gban]").forEach(b => b.addEventListener("click", () => confirmAct({title: t("guests.ban_title", {name: esc(b.dataset.n)}), text: t("guests.ban_text"), ok: t("guests.ban"), run: () => act("remove", {id: Number(b.dataset.gban), ban: true}, t("guests.removed"))})));
+  box.querySelectorAll("[data-grev]").forEach(b => b.addEventListener("click", () => confirmAct({title: t("guests.revoke_title"), text: t("guests.revoke_text"), ok: t("guests.revoke"), run: () => act("revoke", {id: Number(b.dataset.grev)}, t("guests.revoked"))})));
+  $("#gu-past")?.addEventListener("click", async () => {
+    let past; try { past = (await guApi("past")).past; } catch (e) { toast(e.message, "bad"); return; }
+    gModal({title: t("guests.past"), ok: t("games.close"), cancel: false,
+      body: `<p class="small muted mt0">${t("guests.past_text")}</p>${past.length ? `<div class="tw free k-tw"><table><tbody>${past.map(g => `<tr><td><b>${esc(g.name)}</b><div class="small muted">${guVia(g.via)}${g.by ? ` · ${esc(g.by)}` : ""} · ${gAgo(g.ended || g.since)}</div></td><td class="num">${t("guests.messages_n", {n: nf(g.messages)})}</td><td class="act"><button type="button" class="btn sm danger" data-gerase="${g.id}" data-n="${esc(g.name)}">${t("guests.erase")}</button></td></tr>`).join("")}</tbody></table></div>` : `<p>${t("guests.past_none")}</p>`}`,
+      onOpen: ctx => ctx.el.querySelectorAll("[data-gerase]").forEach(b => b.addEventListener("click", () => confirmAct({title: t("guests.erase_title", {name: esc(b.dataset.n)}), text: t("guests.erase_text"), ok: t("guests.erase"), run: async () => { await guApi("erase", {id: Number(b.dataset.gerase)}); b.closest("tr").remove(); toast(t("guests.erased")); }}))),
+      onOk: () => {}});
+  });
+}
 
 // ---------------------------------------------------------------- Şikâyetler
 PAGES.reports = async function () {
@@ -3008,7 +3112,7 @@ async function gSaveSettings() {
   try { const r = await gapi("settings.save", {settings: G.draft}); G.ov.settings = r.settings; G.draft = structuredClone(r.settings); const y = window.scrollY; gSettings(); window.scrollTo(0, y); $("#g-save")?.focus(); toast(t("games.game_settings_saved")); }
   catch (e) { b.innerHTML = t("games.save"); gSaveState(e.message); }
 }
-window.addEventListener("beforeunload", e => { if (gDirty()) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", e => { if (gDirty() || guDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ---------------------------------------------------------------- 4. Bilgi yarışması
 async function gQuiz() {
@@ -4058,6 +4162,10 @@ function route() {
 window.addEventListener("hashchange", e => {
   if (!location.pathname.startsWith("/dashboard")) return;
   if (gDirty() && !location.hash.startsWith("#games") && !confirm(t("store.unsaved_changes_game_settings"))) { history.replaceState(null, "", e.oldURL); return; }
+  if (guDirty() && !location.hash.startsWith("#guests")) {
+    if (!confirm(t("guests.unsaved"))) { history.replaceState(null, "", e.oldURL); return; }
+    GU.draft = null;
+  }
   admin();
 });
 route();

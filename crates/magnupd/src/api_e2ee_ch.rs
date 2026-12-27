@@ -187,6 +187,8 @@ pub(crate) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                 crate::audit::log(&c, me.id, "channel.e2ee", Some(&row.name), json!({}))?;
                 (db::channel_by_id(&c, row.id)?.expect("exists"), n)
             };
+            // Guests have no keys, and are not to be among those who read it (karar 0064).
+            super::guests::clear_channel(app, &row.name);
             let extra = json!({"system": {"kind": "e2ee", "by": me.username}});
             let _ = post_system_channel(app, row.id, &tx!("system.e2ee_on", user = me.username), Some(&extra));
             let c = app.db.lock().unwrap();

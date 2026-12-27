@@ -842,18 +842,19 @@ fn room_arg(app: &App, conn: &Conn, p: &Value) -> Result<RoomArg, ApiError> {
         // A spectator must still see the table's place (as for game.*): someone removed
         // from the table's channel no longer listens in.
         let id: i64 = id.parse().map_err(|_| ApiError::new(code::NOT_FOUND, tx!("error.no_such_table")))?;
-        let (seated, watching, place, host) = {
-            let tables = app.games.map.lock().unwrap();
-            let t = tables.get(&id).ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_table")))?;
-            (t.seat_of(me.id).is_some(), t.spectators.contains(&me.id), t.place.clone(), t.host)
-        };
-        let perms = if seated {
+        let c = app.db.lock().unwrap();
+        let tables = app.games.map.lock().unwrap();
+        let t = tables.get(&id).ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_such_table")))?;
+        let mut perms = if t.seat_of(me.id).is_some() {
             crate::perms::CONNECT | crate::perms::SPEAK
-        } else if watching && crate::api::games_api::can_see(&app.db.lock().unwrap(), me.id, &place, host)? {
+        } else if t.spectators.contains(&me.id) && crate::api::games_api::sees(app, &c, me.id, t)? {
             crate::perms::CONNECT
         } else {
             return Err(ApiError::new(code::FORBIDDEN, tx!("error.not_at_table")));
         };
+        if let Some(p) = crate::guests::perms_of(&c, me.id)? {
+            perms &= crate::guests::bits(p);
+        }
         return Ok(arg(format!("game:{id}"), perms, false));
     }
     let c = app.db.lock().unwrap();
@@ -885,7 +886,7 @@ pub fn credential_alive(app: &App, user: i64, session: Option<i64>, wait: bool) 
     };
     let kind_ok = c
         .query_row_cached("SELECT kind FROM users WHERE id = ?1", [user], |r| r.get::<_, String>(0))
-        .is_ok_and(|k| k == "user" || k == "bot");
+        .is_ok_and(|k| k == "user" || k == "bot" || k == "guest");
     let session_ok = match session {
         Some(sid) => c.query_row_cached("SELECT 1 FROM sessions WHERE id = ?1 AND user_id = ?2", rusqlite::params![sid, user], |_| Ok(())).is_ok(),
         None => true,
@@ -1111,12 +1112,9 @@ pub async fn handle(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
                         .collect()
                 })
                 .unwrap_or_default();
-            if labels.values().any(|l| l == "camera") && !can(crate::perms::VIDEO) {
-                return Err(ApiError::new(code::FORBIDDEN, tx!("error.voice_no_camera")));
-            }
-            if labels.values().any(|l| l == "screen" || l == "screenaudio") && !can(crate::perms::SCREEN) {
-                return Err(ApiError::new(code::FORBIDDEN, tx!("error.voice_no_screen")));
-            }
+            // The apps name all their lines in the first offer, also those they never use:
+            // someone who may not show a camera or a screen still joins and talks. What such
+            // a line sends goes nowhere (`allow`), and `voice.media` refuses to turn it on.
             let early = part.early;
             let allow = Allow { speak: can(crate::perms::SPEAK) && part.speaker && !part.forced, video: can(crate::perms::VIDEO), screen: can(crate::perms::SCREEN) };
             let (tx, rx) = oneshot::channel();
@@ -1461,6 +1459,21 @@ pub fn leave_game_room(app: &App, table: i64, user: i64) {
             app.voice.send(Cmd::Leave { user, gen: Some(part.gen) });
             broadcast_state(app, &room);
         }
+    }
+}
+
+/// Are these two in one room right now?
+pub fn same_room(app: &App, a: i64, b: i64) -> bool {
+    app.voice.rooms.lock().unwrap().values().any(|r| r.parts.iter().any(|x| x.user == a) && r.parts.iter().any(|x| x.user == b))
+}
+
+/// Out of whatever room they are in (a guest whose visit ended, or whose rights changed).
+pub fn leave_everything(app: &App, user: i64) {
+    if let Some(room) = app.voice.remove(user, None, None) {
+        app.voice.send(Cmd::Leave { user, gen: None });
+        broadcast_state(app, &room);
+        room_emptied(app, &room);
+        app.hub.send_user(user, &event("voice.kicked", json!({"room": room, "by": ""})), None);
     }
 }
 

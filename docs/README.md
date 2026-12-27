@@ -28,6 +28,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [IRC-OPER.md](IRC-OPER.md) | IRC operatör desteği: /oper, oper paneli, komutlar | Güncel |
 | [IRC-SERTIFIKA.md](IRC-SERTIFIKA.md) | IRC istemci sertifikası (CertFP): oluşturma, NickServ'e kaydetme, SASL EXTERNAL, sertifikayla /oper, ircd oper blok örnekleri | Güncel |
 | [TOPLULUK.md](TOPLULUK.md) | 2.0 topluluk: sunucu keşfi ve dizin, ekran sesi ve gürültü engelleme, tekrarlayan etkinlikler, mesaj kalıpları, otomatik moderasyon, rol ödülleri, karşılama akışı | Güncel |
+| [MISAFIR.md](MISAFIR.md) | Misafir girişi (5.2): açma, çağırma, içeri alma, misafir ne görür, saklanan bilgi | Güncel |
 | [PANEL.md](PANEL.md) | Web yönetim paneli: sayfalar, askıya alma, yedekler, uç noktalar | Güncel |
 | [DETAY-KONTROL.md](DETAY-KONTROL.md) | Her tur sonunda geçilen ince detay listesi | Güncel |
 | [OYUN-TASARIM.md](OYUN-TASARIM.md) | Oyun ekranlarının bağlayıcı tasarım dili | Güncel |
@@ -35,6 +36,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [TURNUVA.md](TURNUVA.md) | Turnuvalar (eleme, lig, İsviçre usulü): oyuncu, yönetici ve teknik ayrıntı | Güncel (2.0) |
 | [DESTEK-API.md](DESTEK-API.md) · [DESTEK-API.en.md](DESTEK-API.en.md) | Destek merkezinin dışa açık API'si ve webhook'ları (TR/EN) | 5.0 |
 | [SIPARIS-ENTEGRASYONU.md](SIPARIS-ENTEGRASYONU.md) | Mağazanın siparişlerini Destek'e bağlama: denenmiş Node örneği, eşleştirme ve güvenlik kuralları | 5.1 |
+| [kararlar/0064-misafir-girisi.md](kararlar/0064-misafir-girisi.md) | Misafir girişi (5.2): davet, bağlantı, giriş düğmesi; panelden izinler, oyun masası, güvenlik kapıları | Uygulandı (5.2.0); kullanım: [MISAFIR.md](MISAFIR.md) |
 | [BOT-API.md](BOT-API.md) · [BOT-API.en.md](BOT-API.en.md) | Bot API'si (TR/EN): bağlanma, olaylar, kartlar, düğmeler, komutlar, etkileşimler, webhook'lar, Python ve JS kütüphaneleri, testli örnek botlar | Güncel |
 | [BOT-MAGAZASI.md](BOT-MAGAZASI.md) | Bot mağazası (2.0): sunucunun içindeki hazır botlar, topluluk kataloğu, bot anahtarı yetkileri | Güncel |
 | [LUA.md](LUA.md) · [LUA.en.md](LUA.en.md) | Lua betikleri (TR/EN): olaylar, API, kapalı kutu ve sınırlar, örnekler | Güncel |

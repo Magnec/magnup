@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'game_kit.dart';
 import 'scope.dart';
@@ -199,8 +200,9 @@ class PlayerPlate extends StatelessWidget {
     final elo = (t['elo'] as List<dynamic>? ?? const []);
     final rating = seat < elo.length ? asInt(elo[seat]) : null;
     final voice = AppScope.of(context).voice.participants(session.info.id, t['voice'] as String? ?? '');
-    final speaking = name != null && voice.any((p) => (p['user'] as String?)?.toLowerCase() == name.toLowerCase() && p['speaking'] == true && p['muted'] != true);
-    final inVoice = name != null && voice.any((p) => (p['user'] as String?)?.toLowerCase() == name.toLowerCase());
+    final user = seat < usersOf(t).length ? usersOf(t)[seat]?.toLowerCase() : null;
+    final speaking = user != null && voice.any((p) => (p['user'] as String?)?.toLowerCase() == user && p['speaking'] == true && p['muted'] != true);
+    final inVoice = user != null && voice.any((p) => (p['user'] as String?)?.toLowerCase() == user);
     final avatar = compact ? 36.0 : 46.0;
     final hasChess = chessLeft(t, seat) != null;
 
@@ -682,7 +684,7 @@ class _GameChatState extends State<GameChat> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (!prevSame)
                     Row(children: [
-                      Flexible(child: Text(from, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: mine ? GameMat.gold : GameMat.textOnRoom, fontWeight: FontWeight.w700, fontSize: 13))),
+                      Flexible(child: Text(shownNameTagged(from), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: mine ? GameMat.gold : GameMat.textOnRoom, fontWeight: FontWeight.w700, fontSize: 13))),
                       const Spacer(),
                       Text(_hm(asInt(l['ts']) ?? 0), style: const TextStyle(color: GameMat.mutedOnRoom, fontSize: 10.5, fontFeatures: tabular)),
                     ]),

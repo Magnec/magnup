@@ -10,6 +10,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../core/app_state.dart';
 import '../l10n/l10n.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import '../core/plat/plat.dart' as plat;
 import '../core/voice.dart';
@@ -93,7 +94,7 @@ class _ParticipantRow extends StatelessWidget {
         _SpeakingRing(speaking: speaking, child: NickAvatar(nick: user, size: 22)),
         const SizedBox(width: 9),
         Expanded(
-          child: Text(user,
+          child: Text(shownNameTagged(user),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13, color: speaking ? MagnupColors.text : MagnupColors.muted)),
@@ -205,7 +206,7 @@ class VoiceBar extends StatelessWidget {
             danger: v.deafened,
             onTap: v.toggleDeafen,
           ),
-          if (!v.inCall && app.sessions[v.accountId]?.isMagnup == true)
+          if (!v.inCall && app.sessions[v.accountId]?.isMagnup == true && app.sessions[v.accountId]?.guest == null)
             _VoiceButton(
               icon: Icons.sports_esports_outlined,
               tooltip: l10n.voiceStartGame,
@@ -865,6 +866,8 @@ class _RoomControls extends StatelessWidget {
 
     final me = v.participants(session.info.id, buffer.name).where((p) => (p['user'] as String?)?.toLowerCase() == (session.nick ?? '').toLowerCase()).firstOrNull;
     final listener = buffer.kind == 'stage' && me != null && me['speaker'] != true;
+    // What a role (or a guest's visit) leaves out is not offered; a call allows everything.
+    bool may(int perm) => call || buffer.perms == 0 || session.can(perm, buffer);
     final short = VoiceRoomPanel.shortScreen(context);
     final full = short ? !app.voiceBeside : app.voiceFocus;
     final buttons = <Widget>[
@@ -881,6 +884,8 @@ class _RoomControls extends StatelessWidget {
           active: me['hand'] == true,
           onTap: () => app.mreq(session.info.id, 'voice.hand', {'room': buffer.name, 'up': me['hand'] != true}),
         )
+      else if (!may(P.speak))
+        _RoundButton(icon: Icons.mic_off_rounded, tooltip: l10n.voiceListenOnly)
       else
         _RoundButton(
           icon: v.muted ? Icons.mic_off_rounded : (v.ptt && !v.transmitting ? Icons.keyboard_voice_outlined : Icons.mic_rounded),
@@ -894,7 +899,7 @@ class _RoomControls extends StatelessWidget {
             }
           },
         ),
-      _RoundButton(
+      if (may(P.video) || v.cameraOn) _RoundButton(
         icon: v.cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
         tooltip: v.cameraOn ? l10n.voiceCameraOff : l10n.voiceCameraOn,
         active: v.cameraOn,
@@ -902,7 +907,7 @@ class _RoomControls extends StatelessWidget {
       ),
       // Android shares through the system's MediaProjection (karar 0050 §H); phones in
       // a browser cannot share a screen.
-      if (!plat.isMobileWeb) _RoundButton(
+      if (!plat.isMobileWeb && (may(P.screen) || v.screenOn)) _RoundButton(
         secondary: true,
         icon: v.screenOn ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
         tooltip: v.screenOn ? l10n.voiceShareStop : l10n.voiceShareScreen,
@@ -1719,7 +1724,7 @@ Future<void> showParticipantMenu(BuildContext context, AccountSession s, Buffer 
         }
 
         return AlertDialog(
-          title: Row(children: [NickAvatar(nick: user, size: 30), const SizedBox(width: 10), Expanded(child: Text(user, overflow: TextOverflow.ellipsis))]),
+          title: Row(children: [NickAvatar(nick: user, size: 30), const SizedBox(width: 10), Expanded(child: Text(shownNameTagged(user), overflow: TextOverflow.ellipsis))]),
           content: SizedBox(
             width: 380,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

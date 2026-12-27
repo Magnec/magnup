@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'game_alert_ui.dart' show waitingPillShown;
 import 'game_boards.dart';
@@ -110,7 +111,7 @@ Future<void> quickPlay(BuildContext context, String accountId, String kind) asyn
   if (!context.mounted) return;
   final free = s.tables.values.where((t) {
     final seats = (t['seats'] as List<dynamic>? ?? const []);
-    return t['kind'] == kind && t['status'] == 'waiting' && (t['place'] ?? '') == '' && seats.contains(null) && !seats.contains(s.nick);
+    return t['kind'] == kind && t['status'] == 'waiting' && (t['place'] ?? '') == '' && seats.contains(null) && !usersOf(t).contains(s.nick);
   }).toList()
     ..sort((a, b) => (a['id'] as num).compareTo(b['id'] as num));
   if (free.isNotEmpty) return joinTable(context, accountId, (free.first['id'] as num).toInt());
@@ -135,12 +136,12 @@ Future<void> showCreateTable(BuildContext context, String accountId, {String? ki
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.gNoGames)));
     return;
   }
-  final r = await showDialog<(String, String, Map<String, dynamic>)>(
+  final r = await showDialog<(String, String, Map<String, dynamic>, bool)>(
     context: context,
     builder: (_) => _CreateDialog(session: s, kind: kind, place: place, voiceRoom: app.voice.active && !app.voice.inCall && app.voice.accountId == accountId ? app.voice.room : null),
   );
   if (r == null || !context.mounted) return;
-  final (t, err) = await app.gameCall(accountId, 'game.create', {'kind': r.$1, 'place': r.$2, 'options': r.$3});
+  final (t, err) = await app.gameCall(accountId, 'game.create', {'kind': r.$1, 'place': r.$2, 'options': r.$3, if (r.$4) 'guests': true});
   if (!context.mounted) return;
   if (t == null) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? l10n.gOpenFailed)));
@@ -294,6 +295,9 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String _kind;
   late String _where; // lobby | channel | person | voice
   String? _channel;
+
+  /// Open to guests (5.2): played without points.
+  bool _guests = false;
   final _person = TextEditingController();
   String? _category;
   final Map<String, Object?> _time = {};
@@ -351,6 +355,7 @@ class _CreateDialogState extends State<_CreateDialog> {
       _ => '',
     };
     final ok = switch (_where) { 'channel' => _channel != null, 'person' => _person.text.trim().isNotEmpty, _ => true };
+    final canGuests = s.guest == null && s.mayCallGuests && k['external'] == null && _where != 'person';
     // A phone held either way; a short window gets a lower header.
     final phone = MediaQuery.sizeOf(context).shortestSide < 600;
     final short = MediaQuery.sizeOf(context).height < 520;
@@ -491,6 +496,10 @@ class _CreateDialogState extends State<_CreateDialog> {
                     for (final c in s.quizCategories) ChoiceChip(label: Text(c), selected: _category == c, onSelected: (_) => setState(() => _category = c)),
                   ]),
                 ],
+                // A guest's table is in the hall, for whoever may sit there.
+                if (s.guest != null)
+                  Padding(padding: const EdgeInsets.only(top: 16), child: Text(l10n.guestCasual, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)))
+                else ...[
                 const SizedBox(height: 18),
                 _label(l10n.gWhere),
                 if (widget.voiceRoom != null) whereTile('voice', Icons.graphic_eq_rounded, l10n.gInVoice(widget.voiceRoom), l10n.gInVoiceSub),
@@ -527,6 +536,15 @@ class _CreateDialogState extends State<_CreateDialog> {
                       ),
                     ),
                   ),
+                if (canGuests)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _guests,
+                    onChanged: (v) => setState(() => _guests = v),
+                    title: Text(l10n.guestTableOpen, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    subtitle: Text(l10n.guestCasualHost, style: TextStyle(color: MagnupColors.muted, fontSize: 12)),
+                  ),
+                ],
               ]),
             ),
           ),
@@ -547,7 +565,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                 child: OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
                   TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
                   FilledButton.icon(
-                    onPressed: ok ? () => Navigator.pop(context, (_kind, place, options)) : null,
+                    onPressed: ok ? () => Navigator.pop(context, (_kind, place, options, canGuests && _guests)) : null,
                     icon: const Icon(Icons.table_restaurant_rounded, size: 18),
                     label: Text(l10n.gOpenTheTable),
                   ),
@@ -1465,7 +1483,7 @@ class TableTile extends StatelessWidget {
     final seats = (t['seats'] as List<dynamic>? ?? const []).cast<String?>();
     final elo = (t['elo'] as List<dynamic>? ?? const []);
     final waiting = t['status'] == 'waiting';
-    final mine = s != null && seats.contains(s.nick);
+    final mine = s != null && usersOf(t).contains(s.nick);
     final free = seats.where((x) => x == null).length;
     final watchers = (t['spectators'] as num? ?? 0).toInt();
     final time = t['time'] as String?;
@@ -1486,7 +1504,10 @@ class TableTile extends StatelessWidget {
           child: Container(
             padding: EdgeInsets.symmetric(horizontal: 12, vertical: dense ? 8 : 12),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: mine ? MagnupColors.accent.withValues(alpha: 0.6) : MagnupColors.border)),
-            child: Row(children: [
+            // On a phone the button goes under the names instead of squeezing them.
+            child: LayoutBuilder(builder: (context, c) {
+              final narrow = c.maxWidth < 400 * MediaQuery.textScalerOf(context).scale(1);
+              final info = Row(children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(11),
                 child: SizedBox(
@@ -1501,12 +1522,10 @@ class TableTile extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Flexible(child: Text(gameName(t), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800))),
-                    const SizedBox(width: 8),
+                  Wrap(spacing: 8, runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text(gameName(t), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
                     _StatusPill(waiting: waiting, free: free),
-                    if (waiting && free > 0 && waitingMinutes(t) >= 10) ...[
-                      const SizedBox(width: 6),
+                    if (waiting && free > 0 && waitingMinutes(t) >= 10)
                       Tooltip(
                         message: l10n.gLongWait,
                         child: Container(
@@ -1515,7 +1534,6 @@ class TableTile extends StatelessWidget {
                           child: Text(l10n.gWaitingMin(waitingMinutes(t)), style: TextStyle(color: MagnupColors.warning, fontSize: 11, fontWeight: FontWeight.w700)),
                         ),
                       ),
-                    ],
                   ]),
                   const SizedBox(height: 4),
                   Row(children: [
@@ -1543,6 +1561,7 @@ class TableTile extends StatelessWidget {
                           placeLabel(t['place'] as String? ?? ''),
                           if (time != null && time.isNotEmpty) time,
                           if (watchers > 0) l10n.gWatchers(watchers),
+                          if (t['guests'] == true) l10n.guestCasualShort,
                         ].where((x) => x.isNotEmpty).join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1552,9 +1571,11 @@ class TableTile extends StatelessWidget {
                   ]),
                 ]),
               ),
-              const SizedBox(width: 8),
-              action,
-            ]),
+              if (!narrow) ...[const SizedBox(width: 8), action],
+              ]);
+              if (!narrow) return info;
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [info, const SizedBox(height: 10), action]);
+            }),
           ),
         ),
       ),
@@ -1709,7 +1730,7 @@ class GameInviteCard extends StatelessWidget {
     final t = s.tables[id];
     final status = t?['status'] as String?;
     final seats = (t?['seats'] as List<dynamic>? ?? const []).cast<String?>();
-    final mine = seats.contains(s.nick);
+    final mine = t != null && usersOf(t).contains(s.nick);
     final free = seats.where((x) => x == null).length;
     final kind = game['kind'] as String? ?? t?['kind'] as String? ?? '';
     final (label, sub) = switch (status) {
@@ -1774,7 +1795,7 @@ class GameInviteCard extends StatelessWidget {
     if (!context.mounted) return;
     final s = AppScope.of(context).current;
     final seats = (t?['seats'] as List<dynamic>? ?? const []).cast<String?>();
-    if (t != null && t['status'] == 'waiting' && !seats.contains(s?.nick) && seats.contains(null)) {
+    if (t != null && t['status'] == 'waiting' && !usersOf(t).contains(s?.nick) && seats.contains(null)) {
       await joinTable(context, acc, id);
     } else {
       await openGame(context, acc, id);

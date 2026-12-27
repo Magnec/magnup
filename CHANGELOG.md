@@ -6,6 +6,17 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.2.0 — 2026-12-27
+
+- **Misafir girişi:** hesabı olmayan biri adını yazıp tarayıcıdan girer ve yalnız ona açılan yeri görür: bir kanal, bir sesli oda ya da bir oyun masası. Üç yolu var: tek kişilik **davet** (e-postayla da gider), birden çok kişinin kullandığı **bağlantı** ve giriş ekranındaki **"Misafir olarak gir"** düğmesi. Kapalı gelir; panelde Misafirler sayfasından açılır ([docs/MISAFIR.md](docs/MISAFIR.md)).
+- Misafirin neler yapabileceği panelden seçilir: yazma, konuşma, kamera, ekran, dosya, bağlantı, oyun, izleme, masa açma, eski mesajlar. Davetle gelenler ve düğmeyle girenler için ayrı ayrı.
+- Çağıran ya da bir yetkili misafiri kapıda görür, içeri alır ya da geri çevirir; istediğinde çıkarır, yasaklar. Panelde "girişi kapat ve herkesi çıkar" düğmesi var.
+- Misafirin adının yanında her yerde **Misafir** etiketi durur, kanalın başlığında "Misafir var" yazar. Misafir kendinden önce yazılanları, diğer kanalları, üye listesini görmez; özel mesaj ve şifreli kanallar misafire hiçbir ayarla açılmaz.
+- Oyun masasına misafir çağrılabilir; misafirli masa puansızdır. Misafir hesap açarsa yazdıkları yeni hesabına geçer.
+- **Düzeltme:** kamera ya da ekran paylaşma izni olmayan üyeler sesli odaya giremiyordu. Artık girer, konuşur; yalnız izni olmayan düğmeyi görmez.
+- **Düzeltme:** aynı anda masa açılıp kapanırken sunucunun oyun bölümü çok seyrek de olsa kilitlenebiliyordu.
+- Telefonda oyun masaları listesinde düğme artık adları sıkıştırmıyor.
+
 ## 5.1.1 — 2026-12-27
 
 - **Ekran paylaşımı artık takılmıyor:** ekranda bir şey kıpırdamayınca az veri gider; sunucu bunu "izleyenin interneti yavaş" sanıyor ve ekran değişince paylaşımı birkaç saniye duraklatıyordu. Artık yalnız gerçekten tıkanan bir hatta duraklatır. Ayrıca yolda kaybolan tek bir paket ekranı uzun süre, bazen geri dönmemek üzere donduruyordu; artık en çok 1 saniye beklenir. Temiz ağda en uzun donma 8–10 saniyeden yaklaşık 2 saniyeye indi. Başka sekmeden dönünce görüntü 9 yerine 2 saniyede gelir, kalite gidip gelmez ([docs/MEDYA-TESTLERI.md](docs/MEDYA-TESTLERI.md) §7).

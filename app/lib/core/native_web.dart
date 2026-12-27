@@ -19,7 +19,7 @@ import 'web_input.dart';
 /// package-server.sh passes the real one (`--dart-define=MAGNUP_VERSION=…` from Cargo.toml);
 /// the default must equal pubspec.yaml's version — test/version_test.dart checks it, so a
 /// release can no longer ship with a stale number (4.2.x web builds said 4.1.0).
-const _version = String.fromEnvironment('MAGNUP_VERSION', defaultValue: '5.1.1');
+const _version = String.fromEnvironment('MAGNUP_VERSION', defaultValue: '5.2.0');
 
 class _Account {
   _Account(this.id, this.name, this.server, this.username, this.autoconnect, this.ignore);
@@ -228,7 +228,10 @@ class _Conn {
         } else {
           core._magnup(acc.id, {'type': 'Server', 'ev': 'client.error', 'd': {'kind': 'auth', 'message': err?['msg'] ?? ''}});
         }
-      case 'auth.verify' || 'auth.login' || 'auth.register' when ok:
+      // A guest who still waits to be let in is not logged in yet (5.2).
+      case 'auth.guest' when ok && (r as Map?)?['waiting'] == true:
+        break;
+      case 'auth.verify' || 'auth.login' || 'auth.register' || 'auth.guest' when ok:
         final t = (r as Map?)?['token'] as String?;
         if (t != null) {
           token = t;

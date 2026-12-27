@@ -45,6 +45,8 @@ pub mod nearby;
 pub(crate) mod safety;
 #[path = "api_ptt.rs"]
 pub mod ptt;
+#[path = "api_guests.rs"]
+pub(crate) mod guests;
 #[path = "api_channels.rs"]
 pub(crate) mod public_ch;
 #[path = "api_saved.rs"]
@@ -166,6 +168,10 @@ pub struct Conn {
     pub lang: crate::i18n::Lang,
     /// Set by `voice.offer`: once its reply is queued, the SFU may send its own offers.
     pub(crate) voice_replied: Option<i64>,
+    /// A guest logged in here (karar 0064): every request goes through `guests::gate`.
+    guest: bool,
+    /// A guest who waits on this connection to be let in.
+    waiting: Option<i64>,
 }
 
 impl Conn {
@@ -189,6 +195,8 @@ impl Conn {
             locale: None,
             lang: crate::i18n::DEFAULT,
             voice_replied: None,
+            guest: false,
+            waiting: None,
         }
     }
 
@@ -215,7 +223,7 @@ pub async fn handle_frame(app: &Arc<App>, conn: &mut Conn, text: &str) {
     }
     // The support centre's assistant waits for a model: its answer comes from a task of its
     // own, or everything else on this connection would wait with it.
-    if support::ai::waits(&req.m) && conn.hello && conn.game_only.is_none() && conn.requests.take() {
+    if support::ai::waits(&req.m) && conn.hello && conn.game_only.is_none() && !conn.guest && conn.requests.take() {
         if let Ok(me) = conn.me().cloned() {
             let (app, id, to) = (app.clone(), req.id, conn.id);
             tokio::spawn(async move {
@@ -359,6 +367,9 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         return auth(app, conn, rest, p).await;
     }
     let me_auth = conn.me()?.clone();
+    if conn.guest {
+        guests::gate(app, &me_auth, m, p)?;
+    }
     // Bot tokens may be limited to some scopes (karar 0048 §F).
     store::check_scope(app, &me_auth, m, p)?;
     if let Some(tid) = conn.game_only {
@@ -429,6 +440,10 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "fun.send" => fun_send(app, conn, p),
         "read.mark" => read_mark(app, conn, p),
         "presence.set" => presence_set(app, conn, p),
+        "profile.get" if conn.guest => {
+            let u = user_arg(&app.db.lock().unwrap(), p)?;
+            Ok(json!({"user": guests::card(&u, &app.public_url()), "presence": {"user": u.username, "status": "offline", "message": null}}))
+        }
         "profile.get" => profile_get(app, p),
         "profile.set" => profile_set(app, conn, p),
         "user.block" | "user.unblock" => user_block(app, conn, m == "user.block", p),
@@ -457,6 +472,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         _ if m.starts_with("nearby.") => nearby::handle(app, conn, m, p),
         _ if m.starts_with("safety.") => safety::handle(app, conn, m, p),
         _ if m.starts_with("ptt.") => ptt::handle(app, conn, m, p),
+        _ if m.starts_with("guest.") => guests::handle(app, conn, m, p),
         _ if m.starts_with("call.") => crate::voice::call(app, conn, m, p).await,
         _ => Err(bad(tx!("error.unknown_method", method = m))),
     }
@@ -494,10 +510,12 @@ pub fn run_due(app: &Arc<App>) {
     events::run_due(app);
     commands::run_due(app);
     privacy::run_due(app);
+    guests::run_due(app);
 }
 
 /// Called when the WebSocket closes.
 pub fn disconnect(app: &Arc<App>, conn: &mut Conn) {
+    guests::gone(app, conn);
     if conn.game_only.is_some() {
         app.hub.unbind(conn.id, true);
         return;
@@ -989,6 +1007,10 @@ async fn auth(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
             crate::voice::leave_all(app, me.id, conn.id);
             conn.user = None;
             conn.session = None;
+            // Leaving is the end of a guest's visit.
+            if std::mem::take(&mut conn.guest) {
+                guests::end(app, me.id, "left")?;
+            }
             let offline = app.hub.unbind(conn.id, false);
             // Other connections that used the same token end with it: a session that no
             // longer exists must not stay open where no later revocation can find it.
@@ -1084,6 +1106,7 @@ async fn auth(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
             app.hub.close_sessions(&[sid]);
             Ok(json!({}))
         }
+        _ if m == "guest" || m.starts_with("guest.") => guests::auth_method(app, conn, m, p),
         _ => Err(bad(tx!("error.unknown_method", method = m))),
     }
 }
@@ -1145,6 +1168,11 @@ fn bind(app: &App, conn: &mut Conn, user: &db::UserRow, session: i64) -> Result<
     if app.hub.connection_count(user.id) >= app.cfg.limits.connections_per_user {
         return Err(ApiError::new(code::RATE_LIMITED, tx!("error.too_many_connections")));
     }
+    // Before the hub knows whose connection this is: not one event gets past the filter.
+    let hidden_to = guests::on_bind(app, user)?;
+    app.hub.set_guest(conn.id, hidden_to);
+    conn.guest = hidden_to.is_some();
+    conn.waiting = None;
     conn.user = Some(AuthUser { id: user.id, username: user.username.clone() });
     conn.session = Some(session);
     conn.failures = 0;
@@ -1177,6 +1205,7 @@ fn bind(app: &App, conn: &mut Conn, user: &db::UserRow, session: i64) -> Result<
         app.hub.unbind(conn.id, false);
         conn.user = None;
         conn.session = None;
+        conn.guest = false;
         conn.send_ready = false;
         return Err(e);
     }
@@ -1240,6 +1269,10 @@ fn channel_state(c: &Connection, ch: &db::ChannelRow, me: &AuthUser) -> Result<p
 /// ([`handle_frame`]) and takes the database lock once per channel, so a member of many
 /// busy channels does not hold up everyone else while their state is gathered.
 fn ready_payload(app: &App, user: i64, session: Option<i64>) -> R {
+    let guest = db::user_by_id(&app.db.lock().unwrap(), user)?.filter(|u| u.kind == "guest");
+    if let Some(u) = guest {
+        return guests::ready(app, &u, session);
+    }
     // Public channels made or opened up while this person was away (4.2).
     public_ch::catch_up(app, user)?;
     let (urow, chans) = {
@@ -1314,6 +1347,7 @@ fn ready_payload(app: &App, user: i64, session: Option<i64>) -> R {
         "privacy": {"calls": db::call_policy(&c, user)?},
         "voice_active": crate::voice::active_for(app, user, session),
         "stats": stats,
+        "guests": {"invite": guests::may_invite(app, &c, user)?},
     }))
 }
 
@@ -1453,6 +1487,9 @@ fn resolve(c: &Connection, me: &AuthUser, target: &str, create_dm: bool) -> Resu
         let other = db::user_by_name(c, name)?
             .filter(|u| u.verified)
             .ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("error.no_user_named", user = name)))?;
+        if other.kind == "guest" {
+            return Err(ApiError::new(code::FORBIDDEN, tx!("guest.err.no_private")));
+        }
         if other.id == me.id {
             return Err(bad(tx!("error.cannot_message_self")));
         }
@@ -1672,6 +1709,7 @@ fn channel_part(app: &App, conn: &Conn, p: &Value) -> R {
     crate::voice::leave_room(app, &ch.name, me.id);
     app.hub.send_user(me.id, &event("channel.left", json!({"name": ch.name, "reason": "part"})), Some(conn.id));
     app.hub.send_users(&rest, &event("member.left", json!({"channel": ch.name, "user": me.username, "reason": "part"})), None);
+    guests::check_place(app, me.id, "left");
     Ok(json!({}))
 }
 
@@ -1704,6 +1742,9 @@ fn channel_role(app: &App, conn: &Conn, p: &Value) -> R {
     let Some((current, _)) = db::membership(&c, ch.id, target.id)? else {
         return Err(ApiError::new(code::NOT_MEMBER, tx!("error.user_not_in_channel", user = target.username, channel = ch.name)));
     };
+    if target.kind == "guest" {
+        return Err(ApiError::new(code::FORBIDDEN, tx!("guest.err.no_roles")));
+    }
     // Anyone who manages the channel may make someone of lower rank a manager or take it away.
     let allowed = ch_perms(&c, &ch, me.id)? & perms::MANAGE_CHANNEL != 0
         && outranks(&c, ch.id, me.id, target.id)?
@@ -1748,6 +1789,13 @@ fn channel_kick(app: &App, conn: &Conn, p: &Value, ban: bool) -> R {
             None,
         );
     }
+    if ban && target.kind == "guest" {
+        let ip = crate::guests::get(&app.db.lock().unwrap(), target.id)?.and_then(|x| x.ip);
+        if let Some(ip) = ip {
+            crate::guests::ban(&app.db.lock().unwrap(), &ip, now_ms() + 86_400_000)?;
+        }
+    }
+    guests::check_place(app, target.id, if ban { "banned" } else { "removed" });
     Ok(json!({}))
 }
 
@@ -1876,7 +1924,7 @@ pub fn post_system_channel(app: &App, channel: i64, text: &str, extra: Option<&V
 /// A short note (e.g. a call record) from `from` in the private conversation with `to`.
 pub fn post_dm_notice(app: &App, from: i64, to: i64, text: &str) -> Result<i64, ApiError> {
     let c = app.db.lock().unwrap();
-    let dm = db::dm_id(&c, from, to, true)?.expect("created");
+    let Some(dm) = db::dm_id(&c, from, to, true)? else { return Err(ApiError::new(code::FORBIDDEN, tx!("guest.err.no_private"))) };
     let conv = Conv::Dm(dm);
     let now = now_ms();
     let id = db::insert_message(&c, conv, from, text, None, now)?;
@@ -2449,6 +2497,7 @@ fn msg_history(app: &App, conn: &Conn, p: &Value) -> R {
         Conv::Channel(ch) if e2ee_ch::of(&c, conv)?.is_some() => e2ee_ch::joined(&c, ch, me.id)?,
         _ => 0,
     };
+    let from = if conn.guest { crate::guests::get(&c, me.id)?.map_or(i64::MAX, |x| x.hidden_to()) } else { 0 };
     if let Some(root) = p.get("thread").and_then(Value::as_i64) {
         let root_row = db::message_by_id(&c, root)?
             .filter(|m| m.conv == conv && m.thread.is_none())
@@ -2461,7 +2510,8 @@ fn msg_history(app: &App, conn: &Conn, p: &Value) -> R {
         }
         return Ok(json!({ "root": message_proto_in(app, &c, &root_row, me.id, name)?, "messages": out }));
     }
-    let rows = db::history(&c, conv, before, limit, hide)?;
+    let mut rows = db::history(&c, conv, before, limit, hide)?;
+    rows.retain(|m| m.id > from);
     let name = target_for(&c, conv, me.id)?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -2554,6 +2604,14 @@ fn welcome(app: &App, conn: &mut Conn, user: db::UserRow, device: &str, now: i64
     }
     for name in &app.default_channels() {
         notify_member_joined(app, name, user.id);
+    }
+    // A guest who made an account on their own connection keeps what they wrote (5.2).
+    if std::mem::take(&mut conn.guest) {
+        conn.session = None;
+        if let Some(guest) = conn.user.take() {
+            app.hub.unbind(conn.id, false);
+            guests::become_member(app, guest.id, user.id);
+        }
     }
     // The welcome flow's greeting goes out once the app has its `ready`.
     conn.greet = true;

@@ -17,6 +17,7 @@ import 'theme.dart';
 import 'voice_ui.dart';
 import 'write_picker.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 final Set<String> _collapsed = {};
 
@@ -172,6 +173,7 @@ Future<void> _channelMenu(BuildContext context, AccountSession s, Buffer b, Offs
       if (b.joined && app.canHideChannels(s)) PopupMenuItem(value: 'hide', child: Text(b.hidden ? l10n.sideUnhideChannel : l10n.sideHideChannel)),
       if (b.joined) PopupMenuItem(value: 'mute', child: Text(app.notifyLevel(s.info.id, b) == 'none' ? l10n.sideUnmuteChannel : l10n.sideMuteChannel)),
       if (b.joined && !b.voiceRoom && app.hasMediaTab(s)) PopupMenuItem(value: 'media', child: Text(l10n.mediaTitle)),
+      if (canCallGuest(s, b)) PopupMenuItem(value: 'guest', child: Text(l10n.guestCall)),
       if (canEnableChannelE2ee(s, b)) PopupMenuItem(value: 'e2ee_on', child: Text(l10n.e2eeChTurnOn)),
       if (canPurge(s, b)) PopupMenuItem(value: 'purge', child: Text(l10n.sidePurge, style: TextStyle(color: MagnupColors.danger))),
       if (b.joined && !b.voiceRoom) PopupMenuItem(value: 'leave', child: Text(l10n.cmdLeaveDesc)),
@@ -186,6 +188,8 @@ Future<void> _channelMenu(BuildContext context, AccountSession s, Buffer b, Offs
       if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     case 'mute':
       app.setNotifyLevel(s.info.id, b.name, app.notifyLevel(s.info.id, b) == 'none' ? 'mentions' : 'none');
+    case 'guest':
+      await showCallGuest(context, s, channel: b.name);
     case 'media':
       await showMediaTab(context, s.info.id, b.name);
     case 'purge':

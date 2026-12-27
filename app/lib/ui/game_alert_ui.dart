@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 import '../core/links.dart';
 import '../core/app_state.dart';
 import '../core/updater.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'game_screen.dart' show gameIcon, gameName, openGame;
 import 'scope.dart';
@@ -168,8 +169,7 @@ class GameAlertLayer extends StatelessWidget {
       if (nick == null) continue;
       for (final t in s.tables.values) {
         if (t['status'] != 'waiting') continue;
-        final seats = t['seats'] as List<dynamic>? ?? const [];
-        if (!seats.any((x) => x is String && x.toLowerCase() == nick.toLowerCase())) continue;
+        if (!usersOf(t).any((x) => x?.toLowerCase() == nick.toLowerCase())) continue;
         final created = (t['created'] as num?)?.toInt() ?? 0;
         if (best == null || created > ((best.$2['created'] as num?)?.toInt() ?? 0)) best = (s.info.id, t);
       }

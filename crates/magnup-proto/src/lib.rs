@@ -125,6 +125,9 @@ pub struct User {
     /// A bot account or a webhook, not a person.
     #[serde(default, skip_serializing_if = "is_false")]
     pub bot: bool,
+    /// Someone without an account, let into one place (5.2, PROTOCOL §43).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guest: bool,
     /// Role ids; @herkes is implied and not listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<i64>,

@@ -1,6 +1,8 @@
 // Plain data classes for the UI. The JSON shapes come from crates/magnup-ffi
 // (examples in target/ffi-samples.json after `cargo test`).
 
+import 'guest.dart';
+import 'plat/plat.dart' as plat;
 import 'dart:collection';
 import 'dart:ui' show Color;
 
@@ -685,6 +687,29 @@ class AccountSession {
 
   /// Connected but not logged in: show the login / register screen.
   bool authRequired = false;
+
+  /// Here without an account (5.2, karar 0064): what this visit allows. Null for members.
+  GuestVisit? guest;
+
+  /// Waiting to be let in: the token that keeps the place. Why the last visit ended.
+  String? guestEnded;
+  String? _guestWait;
+  String? get guestWait => _guestWait;
+
+  /// In a browser the tab keeps it: an invitation works once, so a page reloaded at the door
+  /// must find its place again.
+  set guestWait(String? token) {
+    if (token == _guestWait) return;
+    _guestWait = token;
+    plat.keepGuestWait(token);
+  }
+
+  /// For members: may I call guests in; those at the door and inside I may decide about.
+  bool mayCallGuests = false;
+  List<Map<String, dynamic>> guestsWaiting = [], guestsInside = [];
+
+  /// Names a guest already asked the server about.
+  final Set<String> guestAsked = {};
 
   /// From `hello`: name, version, registration ("invite" | "open" | "closed"), features.
   Map<String, dynamic>? serverInfo;

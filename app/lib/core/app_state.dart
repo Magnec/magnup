@@ -9,7 +9,10 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:record/record.dart' as rec;
 
+import 'package:cryptography/dart.dart' show DartSha256;
+
 import 'call_push.dart';
+import 'guest.dart';
 import 'line_text.dart';
 import 'links.dart' show isWebUrl, openWebUrl;
 import 'models.dart';
@@ -49,6 +52,7 @@ part 'windows_ops.dart';
 part 'magnup_v42.dart';
 part 'magnup_bridges.dart';
 part 'magnup_support.dart';
+part 'magnup_guests.dart';
 
 class AppState extends ChangeNotifier {
   NativeCore? _core;
@@ -664,6 +668,7 @@ class AppState extends ChangeNotifier {
       }
       // Web app served by a Magnup server: that server is already chosen (karar 0039).
       if (plat.isWeb && sessions.isEmpty) await _webHomeServer();
+      if (plat.isWeb) _webGuestLink();
       showOnboarding = !onboarded;
       for (final s in sessions.values) {
         _loadHistory(s);
@@ -756,6 +761,31 @@ class AppState extends ChangeNotifier {
 
   /// Invite code from an `/invite/CODE` link the web app was opened with.
   String? pendingInvite;
+
+  /// The key of the guest link this page was opened with (5.2); until it is used.
+  String? pendingGuest;
+
+  /// A mark of the link the visit in this browser came by: opening it again goes back in
+  /// without a question.
+  String? guestLinkUsed;
+
+  /// Opened with a guest link: this server's login screen, with that link's place on it.
+  void _webGuestLink() {
+    final key = plat.guestKey;
+    if (key == null || key.isEmpty) return;
+    final here = Uri.tryParse(plat.pageOrigin ?? '')?.host;
+    final s = sessions.values.where((x) => x.isMagnup && x.info.magnup!.host.split(':').first == here).firstOrNull;
+    if (s == null) return;
+    pendingGuest = key;
+    selectedAccount = s.info.id;
+    selectedBuffer = '';
+    // Reloaded while waiting at the door: back into the line (else `AuthRequired` does it).
+    final wait = plat.guestWaitKept;
+    if (wait != null) {
+      s.guestWait = wait;
+      if (s.authRequired && s.state == ConnState.connected) unawaited(_guestAgain(s));
+    }
+  }
 
   Future<void> _webHomeServer() async {
     final origin = plat.pageOrigin;
@@ -1126,6 +1156,7 @@ class AppState extends ChangeNotifier {
         final j = jsonDecode(text) as Map<String, dynamic>;
         notificationsEnabled = j['notifications'] as bool? ?? true;
         webNotifAsked = j['web_notif_asked'] as bool? ?? false;
+        guestLinkUsed = j['guest_link'] as String?;
         previewsAuto = j['previews'] as bool? ?? true;
         soundEnabled = j['sound'] as bool? ?? true;
         nudgesEnabled = j['nudges'] as bool? ?? true;
@@ -1223,6 +1254,7 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> debugPrefsJson() => {
         'notifications': notificationsEnabled,
         if (webNotifAsked) 'web_notif_asked': true,
+        if (guestLinkUsed != null) 'guest_link': guestLinkUsed,
         'previews': previewsAuto,
         'sound': soundEnabled,
         'nudges': nudgesEnabled,
@@ -2607,6 +2639,7 @@ class AppState extends ChangeNotifier {
     profileAltNick = '';
     profileRealName = '';
     profileAbout = '';
+    guestLinkUsed = pendingGuest = null;
     _ircAvatarId = null;
     _ircAvatarFor = null;
     toured.clear();
@@ -2809,9 +2842,9 @@ class AppState extends ChangeNotifier {
     final id = (d['id'] as num?)?.toInt();
     if (id == null || !gameAlerts) return;
     if (openTable == (s.info.id, id) && appActive) return;
-    final t = (d['table'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final t = d['table'] is Map ? tableNames((d['table'] as Map).cast<String, dynamic>()) : const <String, dynamic>{};
     if (t.isNotEmpty) s.tables[id] = {...?s.tables[id], ...t};
-    final a = GameAlert(accountId: s.info.id, id: id, kind: d['kind'] as String? ?? '', by: d['by'] as String?, table: t, minutes: (d['minutes'] as num?)?.toInt());
+    final a = GameAlert(accountId: s.info.id, id: id, kind: d['kind'] as String? ?? '', by: d['by'] is String ? shownNameTagged(d['by'] as String) : null, table: t, minutes: (d['minutes'] as num?)?.toInt());
     gameAlert = a;
     // The invitation card's private message would pop a toast too: one alert is enough.
     if (a.kind == 'invited' && a.by != null) toasts.removeWhere((n) => n.accountId == s.info.id && n.buffer.toLowerCase() == a.by!.toLowerCase());

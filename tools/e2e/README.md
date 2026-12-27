@@ -101,8 +101,10 @@ python3 tools/e2e/widget_call.py                           # balondan görüşme
 python3 tools/e2e/webui_support.py --shots /tmp/destek     # gerçek web uygulaması: arama, dosya, yanıt, kısayollar
 python3 tools/e2e/screen_share.py pages scroll still_detail  # gerçek sekme paylaşımı: izleyen ne kadar geride (docs/MEDYA-TESTLERI.md §7)
 python3 tools/e2e/panel_bots.py --shots /tmp/panel-bots     # panelden bot ve webhook adını değiştirme
+python3 tools/e2e/panel_guests.py --shots /tmp/panel-misafir  # panelin Misafirler sayfası (5.2)
+python3 tools/e2e/webui_guest.py --shots /tmp/misafir      # misafir: bağlantı, kapı, sohbet, ses, masa, düğme, hesap açma
 python3 tools/e2e/order_sample.py                          # docs/SIPARIS-ENTEGRASYONU.md örneği gerçek sunucuya karşı (node gerekir)
 python3 tools/e2e/panel_support.py --shots /tmp/panel       # panelden açma, kapama, köprüler (yeniden başlatmayla)
 ```
 
-Hepsi kendi `magnupd`'sini başlatır (`target/debug/magnupd`); `webui_support.py` için `app/build/web` gerekir.
+Hepsi kendi `magnupd`'sini başlatır (`target/debug/magnupd`); `webui_support.py` ve `webui_guest.py` için `app/build/web` gerekir.

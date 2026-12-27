@@ -91,6 +91,11 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
     let Some(user) = bearer(&headers).and_then(|t| api::user_for_token(&app, t)) else {
         return err(StatusCode::UNAUTHORIZED, "unauthorized", tx!("error.login_first"));
     };
+    // A guest only where they may send files, and not much (karar 0064).
+    let guest = user.kind == "guest";
+    if guest && !crate::guests::get(&app.db.lock().unwrap(), user.id).is_ok_and(|g| g.is_some_and(|g| g.can(crate::guests::FILES))) {
+        return err(StatusCode::FORBIDDEN, "forbidden", tx!("guest.err.not_allowed"));
+    }
     let size = body.len() as u64;
     if size == 0 {
         return err(StatusCode::BAD_REQUEST, "bad_request", tx!("upload.err.empty"));
@@ -98,7 +103,7 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
     if size > app.cfg.max_upload_bytes() {
         return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", tx!("upload.err.too_large"));
     }
-    let quota = app.cfg.limits.user_quota_mb * 1024 * 1024;
+    let quota = app.cfg.limits.user_quota_mb.min(if guest { 100 } else { u64::MAX }) * 1024 * 1024;
     let used = db::user_upload_total(&app.db.lock().unwrap(), user.id).unwrap_or(0);
     if used + size > quota {
         return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", tx!("upload.err.quota"));
@@ -244,6 +249,9 @@ pub async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
     let Some(user) = bearer(&headers).and_then(|t| api::user_for_token(&app, t)) else {
         return err(StatusCode::UNAUTHORIZED, "unauthorized", tx!("error.login_first"));
     };
+    if user.kind == "guest" {
+        return err(StatusCode::FORBIDDEN, "forbidden", tx!("guest.err.not_allowed"));
+    }
     if body.is_empty() {
         // An empty body removes the avatar.
         set_avatar_file(&app, user.id, None);

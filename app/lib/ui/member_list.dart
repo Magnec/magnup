@@ -4,12 +4,14 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'member_menu.dart';
 import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 /// Tabbed card: "Kullanıcılar (N)" and "Oda Hareketleri".
 class MemberList extends StatefulWidget {
@@ -302,7 +304,7 @@ class _MemberTile extends StatelessWidget {
           child: Text.rich(
             TextSpan(children: [
               TextSpan(text: prefix, style: TextStyle(color: MagnupColors.role(member.role), fontWeight: FontWeight.w700)),
-              TextSpan(text: member.nick, style: TextStyle(color: away ? MagnupColors.muted : MagnupColors.text)),
+              TextSpan(text: shownNameTagged(member.nick), style: TextStyle(color: away ? MagnupColors.muted : MagnupColors.text)),
             ]),
             style: TextStyle(fontSize: 14, fontFamily: app.monoFont ? 'JetBrainsMono' : null),
           ),
@@ -325,7 +327,7 @@ class _MemberTile extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              member.nick + (isMe ? ' (${l10n.commonYouSuffix})' : ''),
+              shownName(member.nick) + (isMe ? ' (${l10n.commonYouSuffix})' : ''),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -335,6 +337,7 @@ class _MemberTile extends StatelessWidget {
             ),
           ),
           if (app.current?.bots.contains(member.nick.toLowerCase()) ?? false) ...[const BotTag(), const SizedBox(width: 6)],
+          if (isGuestName(member.nick)) const GuestTag(),
           if (away && !member.offline) Tooltip(message: l10n.statusAway, child: Icon(Icons.nightlight_round, size: 14, color: MagnupColors.warning)),
         ]),
       ),

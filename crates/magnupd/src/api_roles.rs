@@ -295,6 +295,9 @@ fn inner(app: &App, c: &Connection, me: &AuthUser, m: &str, p: &Value, leaves: &
             if role.id == perms::EVERYONE {
                 return Err(bad(tx!("error.everyone_has")));
             }
+            if target.kind == "guest" {
+                return Err(ApiError::new(code::FORBIDDEN, tx!("guest.err.no_roles")));
+            }
             can_edit_role(c, me.id, &role)?;
             if target.id != me.id && perms::rank(c, target.id)? >= perms::rank(c, me.id)? && !perms::is_owner(c, me.id)? {
                 return Err(ApiError::new(code::FORBIDDEN, tx!("error.roles_of_below_only")));

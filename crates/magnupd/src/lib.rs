@@ -31,6 +31,7 @@ pub mod turn;
 pub mod voice;
 pub(crate) mod voice_diag;
 pub mod games;
+pub mod guests;
 pub mod webapp;
 pub mod webpush;
 pub mod support_files;
@@ -66,6 +67,8 @@ pub struct App {
     pub support_ai: api::support::ai::State,
     /// What waits for magnup-omni to do on other networks (5.0 K7).
     pub bridges: api::bridges::State,
+    /// Guests waiting to be let in, the button's puzzles (5.2, karar 0064).
+    pub guests: api::guests::State,
     pub voice: voice::Voice,
     /// Secret for TURN credentials; random per data directory.
     pub turn_secret: String,
@@ -171,6 +174,7 @@ impl App {
             support_api: Default::default(),
             support_ai: Default::default(),
             bridges: Default::default(),
+            guests: Default::default(),
             voice,
             turn_secret,
             settings: RwLock::new(st),
@@ -381,6 +385,13 @@ impl App {
             features.push("bridges".into());
         }
         let st = self.settings.read().unwrap();
+        // Guests (5.2, PROTOCOL §43): links work; the button is there too.
+        if st.setup_done && st.guests.enabled {
+            features.push("guests".into());
+            if st.guests.button() {
+                features.push("guest_button".into());
+            }
+        }
         let base = self.public_url();
         let media = |f: &Option<String>| f.as_ref().map(|f| format!("{base}/media/b/{f}"));
         let text = |t: &str| (!t.trim().is_empty()).then(|| t.trim().to_string());

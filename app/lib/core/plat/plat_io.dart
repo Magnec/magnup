@@ -99,6 +99,10 @@ Future<bool> secretServiceAvailable() async {
 
 /// The address the web app was opened from (web only).
 String? get pageOrigin => null;
+String? get guestKey => null;
+void forgetGuestKey() {}
+String? get guestWaitKept => null;
+void keepGuestWait(String? token) {}
 
 /// GET a small text document (YouTube's oEmbed); null on any failure.
 Future<String?> httpGetText(Uri uri) async {

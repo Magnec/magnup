@@ -93,6 +93,14 @@ Sekmeler (adreste `?t=`): genel bakış (`overview`), canlı masalar (`live`), *
   yerine **Varsayılan saat** (satrançtaki seçenekler, varsayılan 5+3); satranç saatlerine 5+3
   eklendi.
 
+### Misafirler (`#guests`, 5.2)
+
+Hesabı olmayanların girişi (karar 0064, [MISAFIR.md](MISAFIR.md)). Sahip ve yöneticiler görür. Ana anahtar, üç
+giriş yolu (davet, bağlantı, düğme), iki sütunlu izin tablosu, düğmenin açtığı kanallar ve oyunlar, süre ve
+kişi sınırları, kimlerin misafir çağırabileceği; altında kapıda bekleyenler, içeridekiler (çıkar, yasakla,
+mesajlarıyla sil), açık bağlantılar (iptal) ve **girişi kapat ve herkesi çıkar**. Kaydedince içeridekilere de
+hemen uygulanır.
+
 ### Botlar ve webhook'lar (`#botlar`)
 Bot ve webhook oluşturma pencereyle; anahtar/adres yalnızca bir kez gösterilir, örnek kodla. Yeni anahtar/adres ve silme onaylı.
 

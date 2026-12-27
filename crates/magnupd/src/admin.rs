@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 #[path = "admin_games.rs"]
 mod games_admin;
+#[path = "admin_guests.rs"]
+mod guests_admin;
 #[path = "admin_brand.rs"]
 mod brand_admin;
 #[path = "admin_users.rs"]
@@ -1273,6 +1275,7 @@ pub fn routes() -> axum::Router<Arc<App>> {
         .route("/api/admin/rpc", post(admin_rpc))
         .route("/api/admin/commands", get(commands_admin::list).post(commands_admin::save))
         .route("/api/admin/games", post(games_admin::admin_games))
+        .route("/api/admin/guests", post(guests_admin::admin_guests))
         .route("/api/admin/brand", get(brand_admin::get_brand).post(brand_admin::save_brand))
         .route("/api/admin/brand/{kind}", post(brand_admin::upload_brand))
         .route("/api/admin/users/{id}", get(users_admin::detail).post(admin_user_change).delete(admin_user_delete))

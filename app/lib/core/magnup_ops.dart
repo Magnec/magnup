@@ -181,6 +181,8 @@ extension MagnupOps on AppState {
         if (!s.authRequired) _logLine(s, l10n.connNeedLogin);
         s.authRequired = true;
         s.state = ConnState.connected;
+        // Still waiting to be let in: back to the same place in the line.
+        if (s.guestWait != null) unawaited(_guestAgain(s));
       case 'Server':
         _applyMagnupEvent(s, k['ev'] as String, (k['d'] as Map<String, dynamic>?) ?? {});
     }
@@ -529,7 +531,7 @@ extension MagnupOps on AppState {
   }
 
   /// The name shown for a participant of a voice room (a visitor's is their own).
-  String personName(String user) => user.startsWith('visitor~') ? (call?.guest?.name ?? l10n.supportCustomer) : user;
+  String personName(String user) => user.startsWith('visitor~') ? (call?.guest?.name ?? l10n.supportCustomer) : shownNameTagged(user);
 
   /// Calls someone. Returns an error message, or null. [guest]: the visitor of a support
   /// conversation instead (`user` is their name).
@@ -911,6 +913,7 @@ extension MagnupOps on AppState {
     final from = m['from'] as String? ?? '';
     final me = s.nick?.toLowerCase();
     final isSelf = me != null && from.toLowerCase() == me;
+    _guestMeet(s, from);
     var text = m['text'] as String? ?? '';
     var kind = LineKind.message;
     var spans = StyledSpan.listFromJson(m['spans'], text);
@@ -985,6 +988,7 @@ extension MagnupOps on AppState {
 
   void _applyMagnupEvent(AccountSession s, String ev, Map<String, dynamic> d) {
     if (_magnupCommandEvent(s, ev, d)) return;
+    if (ev.startsWith('guest.') && _guestEvent(s, ev, d)) return;
     switch (ev) {
       case 'hello':
         s.serverInfo = d['server'] as Map<String, dynamic>?;
@@ -1037,6 +1041,12 @@ extension MagnupOps on AppState {
         } else {
           _receivedWink(s, buffer, from, d['name'] as String? ?? '');
         }
+      case 'ready' when d['guest'] is Map:
+        // A guest has none of what follows for members: no keys, saved messages, pushes, …
+        _magnupReady(s, d);
+        _guestPlace(s);
+        _logReady(s, d);
+        unawaited(voice.onReady(s.info.id, d['voice_active']));
       case 'ready':
         final pins = e2ee.loadChannelPins(s.info.id);
         _magnupReady(s, d);
@@ -1052,6 +1062,8 @@ extension MagnupOps on AppState {
         unawaited(_runPushAction(s));
         unawaited(_e2eeReady(s).whenComplete(() => nearby.onReady(s.info.id, myName: s.nick ?? '', serverName: s.title)));
         if (pushCapable) unawaited(_pushRegister(s));
+        s.mayCallGuests = (d['guests'] as Map?)?['invite'] == true;
+        unawaited(loadGuests(s.info.id));
       case 'message.new':
         final m = d['message'] as Map<String, dynamic>;
         if (m['thread'] != null) {
@@ -1226,6 +1238,9 @@ extension MagnupOps on AppState {
       case 'game.table':
         final t = (d['table'] as Map).cast<String, dynamic>();
         t['_rx'] = DateTime.now().millisecondsSinceEpoch;
+        for (final u in usersOf(t)) {
+          _guestMeet(s, u ?? '');
+        }
         if (_storeTable(s, t)) _gameEnded(s, t);
       case 'game.chat':
         final t = s.tables[(d['id'] as num).toInt()];
@@ -1247,7 +1262,7 @@ extension MagnupOps on AppState {
       case 'game.kicked':
         _notify(s, '~games', l10n.tableKicked, l10n.tableKickedBy(d['by']));
       case 'game.summary':
-        final t = (d['table'] as Map).cast<String, dynamic>();
+        final t = tableNames((d['table'] as Map).cast<String, dynamic>());
         final id = (t['id'] as num).toInt();
         // Keep a full view's game part; the summary updates the rest.
         if (!_olderTable(s, t)) s.tables[id] = {...?s.tables[id], ...t};
@@ -1314,7 +1329,7 @@ extension MagnupOps on AppState {
         final m = d['member'] as Map<String, dynamic>;
         b.members = [...b.members.where((x) => x.nick.toLowerCase() != (m['user'] as String).toLowerCase()), magnupMember(m, s)];
         _sortMembers(s, b);
-        _event(s, ch, l10n.evMagnupJoin(m['user']), LineKind.join);
+        _event(s, ch, l10n.evMagnupJoin(shownNameTagged('${m['user']}')), LineKind.join);
       case 'member.left':
         final ch = d['channel'] as String;
         final user = d['user'] as String? ?? '';
@@ -1331,9 +1346,9 @@ extension MagnupOps on AppState {
             s,
             ch,
             switch (reason) {
-              'kick' => l10n.evKickedBy(user, by, tail),
-              'ban' => l10n.evBannedBy(user, by, tail),
-              _ => l10n.evMagnupPart(user),
+              'kick' => l10n.evKickedBy(shownNameTagged(user), by, tail),
+              'ban' => l10n.evBannedBy(shownNameTagged(user), by, tail),
+              _ => l10n.evMagnupPart(shownNameTagged(user)),
             },
             LineKind.leave);
       case 'member.updated':
@@ -1954,7 +1969,7 @@ extension MagnupOps on AppState {
   Future<void> loadConvSettings(String accountId, String buffer, {bool force = false}) async {
     final s = sessions[accountId];
     final b = s?.find(buffer);
-    if (s == null || b == null || !s.isMagnup || b.isServer || buffer.startsWith('~')) return;
+    if (s == null || b == null || !s.isMagnup || s.guest != null || b.isServer || buffer.startsWith('~')) return;
     if (b.retentionDays != null && !force) return;
     if (!(s.serverInfo?['features'] as List? ?? const []).contains('privacy')) return;
     b.retentionDays ??= 0;
@@ -2084,6 +2099,11 @@ extension MagnupOps on AppState {
     s.nick = user['username'] as String?;
     s.serverRole = user['role'] as String? ?? 'member';
     s.authRequired = false;
+    final wasGuest = s.guest != null;
+    s.guest = d['guest'] is Map ? GuestVisit((d['guest'] as Map).cast<String, dynamic>()) : null;
+    s.guestWait = s.guestEnded = null;
+    s.guestAsked.clear();
+    _guestLinkAfterReady(s, wasGuest);
     _magnupRoles(s, d['roles']);
     _magnupCategories(s, d['categories']);
     s.perms = (d['perms'] as num?)?.toInt() ?? 0;
@@ -2091,7 +2111,7 @@ extension MagnupOps on AppState {
     s.safety = (d['safety'] as Map<String, dynamic>?) ?? {};
     _magnupBlocks(s, d['blocks']);
     s.callPolicy = (d['privacy'] as Map?)?['calls'] as String? ?? 'everyone';
-    loadScheduled(s.info.id);
+    if (s.guest == null) loadScheduled(s.info.id);
     // Open tables right away, so "Masan bekliyor" shows after a reload (karar 0046).
     loadTables(s.info.id);
     s.openReports = (s.safety['open_reports'] as num?)?.toInt() ?? 0;
@@ -2111,7 +2131,7 @@ extension MagnupOps on AppState {
     // before this server was added: send it now if the server has none, so others see it.
     final me = (s.nick ?? '').toLowerCase();
     final pic = avatarPath;
-    if (pic != null && me.isNotEmpty && !s.avatars.containsKey(me)) {
+    if (pic != null && s.guest == null && me.isNotEmpty && !s.avatars.containsKey(me)) {
       unawaited(_mupload(s.info.id, pic, 'avatar').then((r) {
         final u = r.r['user'];
         if (r.ok && u is Map<String, dynamic>) {
@@ -2123,7 +2143,7 @@ extension MagnupOps on AppState {
     // A first visit to this server shows the short tour (karar 0041).
     final joinedAt = (s.safety['joined'] as num?)?.toInt() ?? 0;
     final key = '${s.info.magnup!.host}|${(s.nick ?? '').toLowerCase()}';
-    if (!toured.contains(key) && DateTime.now().millisecondsSinceEpoch - joinedAt < 3 * 86400000) tourFor = s.info.id;
+    if (s.guest == null && !toured.contains(key) && DateTime.now().millisecondsSinceEpoch - joinedAt < 3 * 86400000) tourFor = s.info.id;
     // Remember the username and a friendly name for the server list.
     final m = s.info.magnup!;
     final rename = s.network != null && s.network!.isNotEmpty && s.info.name == m.host;
@@ -2145,6 +2165,8 @@ extension MagnupOps on AppState {
     for (final b in s.buffers.values) {
       if (b.isChannel && !joined.contains(b.name.toLowerCase())) b.joined = false;
     }
+    // Nothing of an earlier visit (or of a member who used this browser) stays in the list.
+    if (s.guest != null) s.buffers.removeWhere((k, b) => !b.isServer && !b.joined);
     for (final dm in (d['dms'] as List<dynamic>? ?? [])) {
       final j = dm as Map<String, dynamic>;
       final u = j['user'] as Map<String, dynamic>;
@@ -2281,7 +2303,7 @@ extension MagnupOps on AppState {
     final r = await mreq(accountId, 'game.list');
     if (!r.ok) return;
     for (final t in (r.r['tables'] as List<dynamic>? ?? const [])) {
-      final m = (t as Map).cast<String, dynamic>();
+      final m = tableNames((t as Map).cast<String, dynamic>());
       final id = (m['id'] as num).toInt();
       if (!_olderTable(s, m)) s.tables[id] = {...?s.tables[id], ...m};
     }
@@ -2299,7 +2321,7 @@ extension MagnupOps on AppState {
   /// Keeps a full view unless we already have a newer one. Returns whether it was kept.
   bool _storeTable(AccountSession s, Map<String, dynamic> t) {
     if (_olderTable(s, t)) return false;
-    s.tables[(t['id'] as num).toInt()] = t;
+    s.tables[(t['id'] as num).toInt()] = tableNames(t);
     return true;
   }
 
@@ -2586,6 +2608,7 @@ extension MagnupOps on AppState {
   /// After `inbox.new`: the counts come from the server (a second message in a conversation
   /// that is already unread does not add one), once for a burst.
   void _inboxRefreshSoon(AccountSession s) {
+    if (s.guest != null) return; // guests have no inbox
     if (s.inboxLegacy) {
       // 3.0/3.1 servers: one more item, as those apps counted.
       s.inboxUnread = (s.inboxUnread + 1).clamp(0, 99);

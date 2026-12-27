@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'events_ui.dart';
 import 'games_ui.dart';
@@ -254,7 +255,7 @@ class _News extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${l.from ?? ''}: ', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+            Text('${shownNameTagged(l.from ?? '')}: ', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
             Expanded(child: Text(l.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.text, fontSize: 13.5))),
           ]),
         ),

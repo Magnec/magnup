@@ -298,6 +298,8 @@ pub struct Table {
     /// Spectators' own chat (karar 0048 §E): players see it only when they ask to.
     pub spec_chat: VecDeque<Value>,
     pub see_spectators: Vec<i64>,
+    /// Open to guests (5.2, karar 0064): played without points, whoever sits down.
+    pub guests: bool,
     /// Set during a move: the mover's turn ended (even if a computer handed it back).
     moved_on: bool,
 }
@@ -411,6 +413,7 @@ impl Table {
             tourney: None,
             spec_chat: VecDeque::new(),
             see_spectators: Vec::new(),
+            guests: false,
             moved_on: false,
         }
     }
@@ -894,6 +897,7 @@ impl Table {
             "external": self.external.as_ref().map(|e| json!({"ui": e.ui})),
             "created": self.created,
             "rev": self.rev,
+            "guests": self.guests,
             "tourney": self.tourney.as_ref().map(|l| json!({"id": l.id, "match": l.match_id, "name": l.name, "round": l.round, "ready": l.ready, "deadline": l.deadline})),
         })
     }

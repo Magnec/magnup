@@ -512,12 +512,14 @@ class _MenuItem extends StatelessWidget {
 }
 
 class ChannelTile extends StatelessWidget {
-  const ChannelTile({required this.buffer, required this.selected, required this.onTap, required this.onClose, this.onMenu});
+  const ChannelTile({required this.buffer, required this.selected, required this.onTap, this.onClose, this.onMenu});
 
   final Buffer buffer;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback onClose;
+
+  /// The cross on the open one; none where a window cannot be closed (guests).
+  final VoidCallback? onClose;
 
   /// The channel's menu, for screen readers (a long press; the mouse uses right click).
   final VoidCallback? onMenu;
@@ -597,10 +599,10 @@ class ChannelTile extends StatelessWidget {
                 ),
               if (b.unread > 0 && !selected)
                 _Badge(count: b.unread, alert: b.highlighted && !muted, muted: muted)
-              else if (b.isChannel && b.joined)
+              else if (b.isChannel && b.joined && app.sessions[accountId]?.guest == null)
                 Text('${b.members.length}',
                     style: TextStyle(fontSize: 13, color: selected ? MagnupColors.text : MagnupColors.muted)),
-              if (selected)
+              if (selected && onClose != null)
                 Tooltip(
                   message: l10n.chvCloseWindow,
                   child: Semantics(

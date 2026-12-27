@@ -5,6 +5,17 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.2.0 — 2026-12-27
+
+- **Guests:** someone without an account types a name in a browser and sees only the place opened to them: a channel, a voice room or a game table. Three ways in: an **invitation** for one person (also by e-mail), a **link** several people can use, and a **"Come in as a guest"** button on the login screen. Off by default; turned on from the panel's Guests page ([docs/MISAFIR.md](docs/MISAFIR.md), Turkish; protocol: PROTOCOL §43).
+- The panel decides what guests may do: write, speak, camera, screen, files, links, play, watch, open tables, older messages. Separately for those who were called in and those who used the button.
+- Whoever called them, or a moderator, sees guests at the door and lets them in or turns them down, and can remove or ban them later. The panel has "close the entrance and remove everyone".
+- A **Guest** mark stands next to a guest's name everywhere, and the channel's header says a guest is there. Guests do not see what was written before them, other channels or the member list; no setting opens private messages or encrypted channels to them.
+- Guests can be called to a game table; such a table is played without points. A guest who creates an account keeps what they wrote.
+- **Fixed:** members without the camera or screen sharing permission could not enter a voice room. They now can, and talk; they just do not see the button they may not use.
+- **Fixed:** opening and closing tables at the same moment could, very rarely, lock up the server's games.
+- On phones, the button in the list of game tables no longer squeezes the names.
+
 ## 5.1.1 — 2026-12-27
 
 - **Screen sharing no longer freezes:** a screen where nothing moves sends little; the server took that for a slow link on the viewer's side, and paused the share for seconds when something changed. It now pauses only on a link that is really full. A single packet lost on the way could also freeze the screen for long, sometimes for good; it is now waited for one second at most. On a clean network the longest freeze went from 8–10 seconds to about 2. Coming back from another tab shows the picture in 2 seconds instead of 9, and the quality no longer goes back and forth.

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'irc_text.dart';
 import 'messages.dart';
@@ -71,9 +72,9 @@ class _ThreadPanelState extends State<ThreadPanel> {
       onNick: (_, __) {},
       onReact: (line, emoji) => app.react(t.accountId, t.buffer, line.msgid!, emoji),
       onReply: (_) => _focus.requestFocus(),
-      onSave: (line) => app.toggleSaved(t.accountId, t.buffer, line),
+      onSave: s?.guest != null ? null : (line) => app.toggleSaved(t.accountId, t.buffer, line),
       isSaved: (line) => app.isSaved(t.accountId, t.buffer, line),
-      canReact: true,
+      canReact: s?.guest?.allows('write') ?? true,
       autoPreview: app.previewsAuto,
       myNick: s?.nick ?? '',
       nicks: {for (final m in b?.members ?? const <Member>[]) m.nick.toLowerCase()},
@@ -297,7 +298,7 @@ class _PinnedDialogState extends State<_PinnedDialog> {
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 Row(children: [
-                                  Text(l.from ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: MagnupColors.nick(l.from ?? ''))),
+                                  Text(shownNameTagged(l.from ?? ''), style: TextStyle(fontWeight: FontWeight.w700, color: MagnupColors.nick(l.from ?? ''))),
                                   const SizedBox(width: 8),
                                   Text('${dayLabel(l.time)} ${hhmm(l.time)}', style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
                                 ]),

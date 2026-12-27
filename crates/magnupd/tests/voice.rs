@@ -1032,6 +1032,25 @@ async fn voice_rooms_follow_permissions() {
 /// The line a client calls "screenaudio" carries sound like the microphone: on a stage, a
 /// listener's sound reaches nobody, whatever label the client gives its line; promoted to
 /// speaker, it flows.
+/// The apps name a camera and a screen line in every offer; a role that may show neither
+/// still gets into the room and talks (up to 5.1 the whole offer was refused).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_camera_permission_is_no_reason_to_stay_out() {
+    use magnupd::perms::{SCREEN, VIDEO};
+    let s = start_voice(|_| {}).await;
+    let (mut a, _) = login_token(&s, "ayse").await;
+    let (mut b, _) = login_token(&s, "burak").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    b.ok("channel.join", json!({"name": "#oda"})).await;
+    a.ok("channel.perms.set", json!({"name": "#oda", "kind": "role", "target": 1, "deny": VIDEO | SCREEN})).await;
+    b.ok("voice.join", json!({"room": "#oda"})).await;
+    let (_rtc, offer) = spawn_rtc();
+    let lines = json!({"0": "audio", "1": "camera", "2": "screen", "3": "screenaudio"});
+    assert!(b.ok("voice.offer", json!({"room": "#oda", "sdp": offer, "tracks": lines})).await["sdp"].is_string());
+    assert_eq!(b.code("voice.media", json!({"room": "#oda", "camera": true})).await, "forbidden");
+    assert_eq!(b.code("voice.media", json!({"room": "#oda", "screen": true})).await, "forbidden");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sound_needs_the_right_to_speak_whatever_the_label() {
     let s = start_voice(|_| {}).await;

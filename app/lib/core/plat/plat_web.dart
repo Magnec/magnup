@@ -89,6 +89,15 @@ Future<bool> secretServiceAvailable() async => true;
 
 String? get pageOrigin => web.window.location.origin;
 
+/// The key of the guest link this tab was opened with (web/index.html); kept until used, so
+/// that reloading the page does not lose it.
+String? get guestKey => web.window.sessionStorage.getItem('magnup.guest');
+void forgetGuestKey() => web.window.sessionStorage.removeItem('magnup.guest');
+
+/// The token of a guest waiting at the door in this tab.
+String? get guestWaitKept => web.window.sessionStorage.getItem('magnup.guest.wait');
+void keepGuestWait(String? token) => token == null ? web.window.sessionStorage.removeItem('magnup.guest.wait') : web.window.sessionStorage.setItem('magnup.guest.wait', token);
+
 Future<String?> httpGetText(Uri uri) async {
   try {
     final r = await web.window.fetch(uri.toString().toJS).toDart;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import '../core/plat/plat.dart' as plat;
 import 'channel_settings_dialog.dart';
@@ -20,6 +21,7 @@ import 'composer_actions.dart';
 import 'templates_ui.dart';
 import 'welcome_ui.dart';
 import 'forum_view.dart';
+import 'guest_ui.dart';
 import 'message_actions.dart';
 import 'moderation_ui.dart';
 import 'voice_recorder.dart';
@@ -113,10 +115,15 @@ class _ChatViewState extends State<ChatView> {
       if (s.isMagnup && !b.isChannel && !b.isServer) E2eeLock(session: s, buffer: b),
       if (s.isMagnup && b.isChannel && b.e2eeChannel != null) E2eeChannelLock(session: s, buffer: b),
       if (s.isMagnup && !b.isServer && b.disappear > 0) DisappearChip(session: s, buffer: b),
+      if (s.isMagnup && b.isChannel && s.guest == null) GuestsHereChip(session: s, buffer: b),
     ];
     // Where the name would get squeezed (phones, mid-size windows, large text), the lock
     // and the timer go on a line under it.
     final badgesBelow = MediaQuery.sizeOf(context).width < 1000 || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    // A guest (5.2) has this one place: no search, pins, settings or member list, and none
+    // of the buttons for what the server would refuse.
+    final visit = s.guest;
+    final guest = visit != null;
     final canCall = s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase()) && !inCallHere && !s.isBlocked(b.name);
 
     return PanelCard(
@@ -127,9 +134,9 @@ class _ChatViewState extends State<ChatView> {
         // A minimum, not a fixed height: large text makes it taller instead of cutting it.
         Container(
           constraints: BoxConstraints(minHeight: phone ? 56 : 68),
-          padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 16, vertical: 4),
+          padding: EdgeInsets.symmetric(horizontal: phone ? (guest ? 14 : 2) : 16, vertical: 4),
           child: Row(children: [
-            if (phone)
+            if (phone && !guest)
               Builder(
                 builder: (ctx) => IconButton(
                   tooltip: l10n.pagesChannelsServers,
@@ -173,7 +180,7 @@ class _ChatViewState extends State<ChatView> {
                       style: TextStyle(fontSize: phone ? 11.5 : 12.5, color: MagnupColors.muted)),
               ]),
             ),
-            if (b.isChannel)
+            if (b.isChannel && !guest)
               Builder(
                 builder: (ctx) => phone
                     ? IconButton(
@@ -217,7 +224,7 @@ class _ChatViewState extends State<ChatView> {
                   },
                 ),
             ],
-            if (s.isMagnup && !b.isServer && !phone)
+            if (s.isMagnup && !b.isServer && !phone && !guest)
               Builder(
                 builder: (ctx) => _HeaderButton(
                   icon: Icons.push_pin_outlined,
@@ -228,7 +235,7 @@ class _ChatViewState extends State<ChatView> {
                   },
                 ),
               ),
-            if (tiny)
+            if (tiny || guest)
               const SizedBox.shrink()
             else if (s.isMagnup)
               _HeaderButton(
@@ -243,8 +250,9 @@ class _ChatViewState extends State<ChatView> {
                 onTap: _toggleSearch,
               ),
             // Phones have no top bar: the bell lives in every window's header (karar 0054).
-            if (phone) const NotificationBell(compact: true),
-            PopupMenuButton<String>(
+            if (phone && !guest) const NotificationBell(compact: true),
+            if (!guest)
+              PopupMenuButton<String>(
               tooltip: l10n.msgsMore,
               color: MagnupColors.panel2,
               position: PopupMenuPosition.under,
@@ -260,6 +268,8 @@ class _ChatViewState extends State<ChatView> {
                   case 'video':
                     final err = await app.startCall(s.info.id, b.name, video: true);
                     if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  case 'guest':
+                    showCallGuest(context, s, channel: b.name);
                   case 'media':
                     showMediaTab(context, s.info.id, b.name);
                   case 'hide':
@@ -376,6 +386,11 @@ class _ChatViewState extends State<ChatView> {
                   ),
                   const PopupMenuDivider(),
                 ],
+                if (canCallGuest(s, b))
+                  PopupMenuItem(
+                    value: 'guest',
+                    child: Row(children: [const Icon(Icons.person_add_alt_outlined, size: 18), const SizedBox(width: 10), Flexible(child: Text(l10n.guestCall))]),
+                  ),
                 if (s.isMagnup && !b.isServer && app.hasMediaTab(s))
                   PopupMenuItem(
                     value: 'media',
@@ -437,7 +452,9 @@ class _ChatViewState extends State<ChatView> {
         // 4.2: the connection state is always in sight.
         ConnBanner(session: s),
         // 4.2.3: browser notifications, asked in the app's words first.
-        const WebNotifBanner(),
+        if (!guest) const WebNotifBanner(),
+        // 5.2: someone without an account waits to be let in.
+        if (s.isMagnup && b.isChannel && !guest) GuestDoorBanner(session: s, buffer: b),
         if (showBanner)
           _TopicBanner(text: topic, onClose: () => setState(() => _hiddenBanners[key] = b.topic)),
         if (_searching)
@@ -469,7 +486,7 @@ class _ChatViewState extends State<ChatView> {
         else if (s.isMagnup && b.voiceRoom)
           VoiceRoomPanel(session: s, buffer: b),
         _Capped(fraction: 0.25, children: [
-          if (s.isMagnup) NearbyBanners(session: s),
+          if (s.isMagnup && !guest) NearbyBanners(session: s),
           if (s.isMagnup && !b.isChannel && !b.isServer && !s.bots.contains(b.name.toLowerCase())) E2eeBanner(session: s),
           if (s.isMagnup && !b.isChannel && !b.isServer) E2eeIdentityBanner(session: s, buffer: b),
         ]),
@@ -503,9 +520,9 @@ class _ChatViewState extends State<ChatView> {
                 _replyTo = line;
                 _replyKey = key;
               }),
-              onSave: (line) => app.toggleSaved(s.info.id, b.name, line),
+              onSave: guest ? null : (line) => app.toggleSaved(s.info.id, b.name, line),
               isSaved: (line) => app.isSaved(s.info.id, b.name, line),
-              canReact: s.supportsTags || s.isMagnup,
+              canReact: guest ? visit.allows('write') : s.supportsTags || s.isMagnup,
               autoPreview: app.previewsAuto,
               myNick: s.nick ?? '',
               nicks: {for (final m in b.members) m.nick.toLowerCase()},
@@ -562,7 +579,7 @@ class _ChatViewState extends State<ChatView> {
                       child: Text(
                         typingNow.length > 3
                             ? l10n.chvSeveralTyping
-                            : l10n.chvTyping(typingNow.join(', ')),
+                            : l10n.chvTyping(typingNow.map(shownNameTagged).join(', ')),
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: MagnupColors.muted),
                       ),
@@ -579,7 +596,7 @@ class _ChatViewState extends State<ChatView> {
           VerificationBanner(accountId: s.info.id, block: verificationBlock(s)!)
         else if (s.isMagnup && b.isChannel && b.kind == 'ptt')
           const SizedBox.shrink()
-        else if (!focusStage && s.isMagnup && b.isChannel && b.joined && b.perms != 0 && !s.can(P.send, b) && !b.voiceRoom)
+        else if (!focusStage && s.isMagnup && b.isChannel && b.joined && b.perms != 0 && !s.can(P.send, b) && (!b.voiceRoom || guest))
           Container(
             margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -587,7 +604,7 @@ class _ChatViewState extends State<ChatView> {
             child: Row(children: [
               Icon(b.writeMode == 'everyone' ? Icons.lock_outline : Icons.campaign_outlined, size: 18, color: MagnupColors.muted),
               const SizedBox(width: 10),
-              Expanded(child: Text(cannotWriteText(s, b), style: TextStyle(color: MagnupColors.muted))),
+              Expanded(child: Text(guest ? l10n.guestNoWrite : cannotWriteText(s, b), style: TextStyle(color: MagnupColors.muted))),
             ]),
           )
         else if (!focusStage && s.isMagnup && !b.isChannel && !b.isServer && s.isBlocked(b.name))
@@ -622,20 +639,20 @@ class _ChatViewState extends State<ChatView> {
           plusItems: [
             // Polls and scheduled messages would be plain text on the server: not in an
             // encrypted channel (4.2).
-            if (s.isMagnup && !b.isServer && b.e2eeChannel == null && (!b.isChannel || s.can(P.polls, b))) (Icons.poll_outlined, l10n.pollTitle, () => showPollDialog(context, s, b)),
+            if (s.isMagnup && !guest && !b.isServer && b.e2eeChannel == null && (!b.isChannel || s.can(P.polls, b))) (Icons.poll_outlined, l10n.pollTitle, () => showPollDialog(context, s, b)),
             if (s.isMagnup && b.isChannel && b.kind == 'forum') (Icons.post_add_outlined, l10n.forumNewPost, () => showForumPostDialog(context, s, b, b.tags)),
             if (s.isMagnup && s.scheduled.any((x) => (x['target'] as String).toLowerCase() == targetOf(b).toLowerCase()))
               (Icons.event_note_outlined, l10n.laterListTitle, () => showScheduledDialog(context, s.info.id, target: targetOf(b))),
           ],
-          onSchedule: s.isMagnup && !b.isServer && b.e2eeChannel == null ? (text) => scheduleMessage(context, s, b, text) : null,
-          onTemplate: s.isMagnup && !b.isServer ? () => showTemplatePicker(context, s.info.id) : null,
-          onVoice: s.isMagnup && !b.isServer && (!b.isChannel || s.can(P.voiceMessages, b))
+          onSchedule: s.isMagnup && !guest && !b.isServer && b.e2eeChannel == null ? (text) => scheduleMessage(context, s, b, text) : null,
+          onTemplate: s.isMagnup && !guest && !b.isServer ? () => showTemplatePicker(context, s.info.id) : null,
+          onVoice: s.isMagnup && (!guest || visit.allows('files')) && !b.isServer && (!b.isChannel || s.can(P.voiceMessages, b))
               ? (rec) async {
                   final err = await app.sendVoice(s.info.id, b.name, rec.path, rec.durationMs, rec.waveform);
                   if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
                 }
               : null,
-          onAttach: s.isMagnup && !b.isServer
+          onAttach: s.isMagnup && !b.isServer && (!guest || visit.allows('files'))
               ? () async {
                   final files = await openFiles();
                   if (files.isEmpty) return;
@@ -675,8 +692,8 @@ class _ChatViewState extends State<ChatView> {
           onTyping: (empty) => app.typing(s.info.id, b.name, empty ? 'done' : 'active'),
           onNudge: () => app.nudge(s.info.id, b.name),
           onWink: (name) => app.wink(s.info.id, b.name, name),
-          onShareSong: app.nowPlaying == null ? null : () => app.shareNowPlaying(s.info.id, b.name),
-          commands: s.isMagnup && !b.isServer ? () => app.commandsFor(s.info.id, b.name) : null,
+          onShareSong: app.nowPlaying == null || guest ? null : () => app.shareNowPlaying(s.info.id, b.name),
+          commands: s.isMagnup && !guest && !b.isServer ? () => app.commandsFor(s.info.id, b.name) : null,
           onPickBot: (name, bot) => app.pickCommandBot(s.info.id, b.name, name, bot),
         ),
       ]),
@@ -1161,7 +1178,7 @@ class _ComposerState extends State<_Composer> {
       padding: const EdgeInsetsDirectional.fromSTEB(6, 8, 8, 8),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (widget.editing != null) _phoneBanner(Icons.edit_outlined, l10n.chvEditing, widget.onCancelEdit),
-        if (widget.replyTo != null) _phoneBanner(Icons.reply_rounded, '${widget.replyTo!.from}: ${widget.replyTo!.text}', widget.onCancelReply),
+        if (widget.replyTo != null) _phoneBanner(Icons.reply_rounded, '${shownNameTagged(widget.replyTo!.from ?? '')}: ${widget.replyTo!.text}', widget.onCancelReply),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           if (hasPlus)
             Padding(

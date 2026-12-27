@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../core/links.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'irc_text.dart';
 import 'magnup_ui.dart' show fileSize;
@@ -22,6 +23,7 @@ import 'theme.dart';
 import 'theme_page.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 const quickReactions = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👏'];
 
@@ -42,8 +44,8 @@ class MessageCallbacks {
     required this.onNick,
     required this.onReact,
     required this.onReply,
-    required this.onSave,
-    required this.isSaved,
+    this.onSave,
+    this.isSaved,
     required this.canReact,
     required this.autoPreview,
     required this.myNick,
@@ -93,8 +95,9 @@ class MessageCallbacks {
   final void Function(String nick, Offset position) onNick;
   final void Function(ChatLine line, String emoji) onReact;
   final void Function(ChatLine line) onReply;
-  final void Function(ChatLine line) onSave;
-  final bool Function(ChatLine line) isSaved;
+  /// None for a guest: they keep nothing.
+  final void Function(ChatLine line)? onSave;
+  final bool Function(ChatLine line)? isSaved;
   final bool canReact;
   final bool autoPreview;
   final String myNick;
@@ -503,14 +506,15 @@ class _LineViewState extends State<LineView> {
               child: _nickTarget(
                 from,
                 Text(
-                  line.kind == LineKind.notice ? '-$from-' : (there?.name ?? (deletedAccount.hasMatch(from) ? l10n.msgsDeletedUser : from)),
+                  line.kind == LineKind.notice ? '-$from-' : (there?.name ?? (deletedAccount.hasMatch(from) ? l10n.msgsDeletedUser : shownName(from))),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: nickColor),
                 ),
               ),
             ),
             if (there != null) ...[const SizedBox(width: 6), BridgeTag(network: there.network)]
-            else if (cb.bots.contains(from.toLowerCase())) ...[const SizedBox(width: 6), const BotTag()],
+            else if (cb.bots.contains(from.toLowerCase())) ...[const SizedBox(width: 6), const BotTag()]
+            else if (isGuestName(from)) ...[const SizedBox(width: 6), const GuestTag()],
             if (widget.role != null && widget.role != 'Member') ...[
               const SizedBox(width: 6),
               RoleIcon(role: widget.role!, size: 15),
@@ -523,7 +527,7 @@ class _LineViewState extends State<LineView> {
               const SizedBox(width: 3),
               Text('sabitlendi', style: TextStyle(fontSize: 12, color: MagnupColors.warning)),
             ],
-            if (cb.isSaved(line)) ...[
+            if (cb.isSaved?.call(line) ?? false) ...[
               const SizedBox(width: 6),
               Icon(Icons.bookmark, size: 14, color: MagnupColors.accent),
             ],
@@ -548,7 +552,7 @@ class _LineViewState extends State<LineView> {
         RichLineText(
           spans: shownSpans,
           style: textStyle,
-          prefix: line.kind == LineKind.action && widget.grouped ? '* $from ' : null,
+          prefix: line.kind == LineKind.action && widget.grouped ? '* ${shownName(from)} ' : null,
           prefixStyle: base.copyWith(color: nickColor, fontWeight: FontWeight.w700),
           nicks: cb.nicks,
           myNick: cb.myNick,
@@ -630,8 +634,8 @@ class _LineViewState extends State<LineView> {
               canReact: canReact,
               onReact: (e) => cb.onReact(line, e),
               onReply: () => cb.onReply(line),
-              onSave: () => cb.onSave(line),
-              saved: cb.isSaved(line),
+              onSave: cb.onSave == null ? null : () => cb.onSave!(line),
+              saved: cb.isSaved?.call(line) ?? false,
               onEdit: cb.onEdit != null && line.isSelf && line.msgid != null && line.kind == LineKind.message
                   ? () => cb.onEdit!(line)
                   : null,
@@ -652,10 +656,11 @@ class _LineViewState extends State<LineView> {
   Future<void> _touchActions(BuildContext context, bool canReact) async {
     final cb = widget.callbacks;
     final at = MediaQuery.sizeOf(context).center(Offset.zero);
+    final saved = cb.isSaved?.call(line) ?? false;
     final actions = <(IconData, String, VoidCallback)>[
       (Icons.reply_rounded, l10n.msgsReply, () => cb.onReply(line)),
       if (cb.onThread != null && line.msgid != null && line.thread == null) (Icons.forum_outlined, l10n.threadReplyHint2, () => cb.onThread!(line)),
-      (cb.isSaved(line) ? Icons.bookmark_rounded : Icons.bookmark_border_rounded, cb.isSaved(line) ? l10n.msgsUnsave : l10n.commonSave, () => cb.onSave(line)),
+      if (cb.onSave != null) (saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded, saved ? l10n.msgsUnsave : l10n.commonSave, () => cb.onSave!(line)),
       if (cb.onEdit != null && line.isSelf && line.msgid != null && line.kind == LineKind.message) (Icons.edit_outlined, l10n.commonEdit, () => cb.onEdit!(line)),
       if (cb.onPin != null && line.msgid != null && line.thread == null) (Icons.push_pin_outlined, line.pinned ? l10n.pinsUnpin : l10n.msgsPin, () => cb.onPin!(line)),
       if (cb.onMore != null && line.msgid != null) (Icons.more_horiz_rounded, l10n.msgsMoreLong, () => cb.onMore!(line, at)),
@@ -706,10 +711,10 @@ class _LineViewState extends State<LineView> {
     TextStyle textStyle = base;
     switch (line.kind) {
       case LineKind.message:
-        prefix = '<${_prefixOf[widget.role] ?? ''}$from> ';
+        prefix = '<${_prefixOf[widget.role] ?? ''}${shownNameTagged(from)}> ';
         color = MagnupColors.nick(from);
       case LineKind.action:
-        prefix = '* $from ';
+        prefix = '* ${shownNameTagged(from)} ';
         color = MagnupColors.sop;
         textStyle = base.copyWith(color: MagnupColors.sop);
       case LineKind.notice:
@@ -775,7 +780,7 @@ class _LineViewState extends State<LineView> {
                   TextSpan(text: prefix, style: textStyle.copyWith(fontWeight: FontWeight.w700)),
                 if (line.replyTo != null)
                   TextSpan(
-                    text: replied == null ? '↳ ' : '↳ ${replied.from}: "${_short(replied.text)}" ',
+                    text: replied == null ? '↳ ' : '↳ ${shownNameTagged(replied.from ?? '')}: "${_short(replied.text)}" ',
                     style: base.copyWith(color: MagnupColors.muted, fontStyle: FontStyle.italic),
                   ),
               ],
@@ -798,8 +803,8 @@ class _LineViewState extends State<LineView> {
               canReact: canReact,
               onReact: (e) => cb.onReact(line, e),
               onReply: () => cb.onReply(line),
-              onSave: () => cb.onSave(line),
-              saved: cb.isSaved(line),
+              onSave: cb.onSave == null ? null : () => cb.onSave!(line),
+              saved: cb.isSaved?.call(line) ?? false,
             ),
           ),
       ]),
@@ -864,7 +869,7 @@ class _ReplyQuote extends StatelessWidget {
         if (r == null)
           Text(l10n.msgsReplyMissing, style: TextStyle(fontSize: 13, color: MagnupColors.muted, fontStyle: FontStyle.italic))
         else ...[
-          Text(bridgeOf(r)?.name ?? r.from ?? '', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: MagnupColors.nick(r.from ?? ''))),
+          Text(bridgeOf(r)?.name ?? shownNameTagged(r.from ?? ''), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: MagnupColors.nick(r.from ?? ''))),
           const SizedBox(width: 6),
           Flexible(
             child: Text(r.text,
@@ -943,7 +948,7 @@ class _ReactionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: url == null ? nicks.join(', ') : '$emoji · ${nicks.join(', ')}',
+      message: url == null ? nicks.map(shownNameTagged).join(', ') : '$emoji · ${nicks.map(shownNameTagged).join(', ')}',
       child: Material(
         color: mine ? MagnupColors.accent.withValues(alpha: 0.22) : MagnupColors.panel2,
         shape: RoundedRectangleBorder(
@@ -975,7 +980,7 @@ class _HoverBar extends StatelessWidget {
     required this.canReact,
     required this.onReact,
     required this.onReply,
-    required this.onSave,
+    this.onSave,
     required this.saved,
     this.onEdit,
     this.onDelete,
@@ -991,7 +996,7 @@ class _HoverBar extends StatelessWidget {
   final bool canReact;
   final void Function(String) onReact;
   final VoidCallback onReply;
-  final VoidCallback onSave;
+  final VoidCallback? onSave;
   final bool saved;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
@@ -1042,7 +1047,7 @@ class _HoverBar extends StatelessWidget {
                 final pos = box.localToGlobal(Offset(0, box.size.height));
                 final first = [
                   if (onPin != null) MenuAction(pinned ? Icons.push_pin : Icons.push_pin_outlined, pinned ? l10n.pinsUnpin : l10n.msgsPin, onPin!),
-                  MenuAction(saved ? Icons.bookmark : Icons.bookmark_border, saved ? l10n.savedRemove : l10n.commonSave, onSave),
+                  if (onSave != null) MenuAction(saved ? Icons.bookmark : Icons.bookmark_border, saved ? l10n.savedRemove : l10n.commonSave, onSave!),
                   if (onDelete != null) MenuAction(Icons.delete_outline, l10n.commonDelete, onDelete!, color: MagnupColors.danger),
                 ];
                 if (onMore != null) {

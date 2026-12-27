@@ -17,6 +17,7 @@ import 'scope.dart';
 import 'server_brand.dart';
 import 'theme.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 /// First step of "Sunucu ekle": Magnup server or classic IRC network.
 Future<String?> chooseServerKind(BuildContext context) {
@@ -236,7 +237,7 @@ class MagnupAuthPanel extends StatefulWidget {
   State<MagnupAuthPanel> createState() => _MagnupAuthPanelState();
 }
 
-enum _Step { login, register, verify, forgot, reset }
+enum _Step { login, register, verify, forgot, reset, guest }
 
 class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
   _Step _step = _Step.login;
@@ -270,6 +271,8 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
       app.pendingInvite = null;
       _step = _Step.register;
     }
+    // Opened with a guest link (5.2): the place behind it, not a login form.
+    if (app.pendingGuest != null || s.guestWait != null) _step = _Step.guest;
   }
 
   String get _device {
@@ -466,6 +469,8 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
           l10n.loginChangePw,
           _doReset,
         ),
+      // Drawn by [GuestDoor].
+      _Step.guest => ('', '', const <Widget>[], '', _doLogin),
     };
 
     final banner = s.brandBanner;
@@ -527,7 +532,19 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                   ]),
                 ),
               ]),
-              if (welcome != null && (_step == _Step.login || _step == _Step.register)) ...[
+              if (s.guestEnded != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: MagnupColors.warning.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10), border: Border.all(color: MagnupColors.warning.withValues(alpha: 0.4))),
+                  child: Row(children: [
+                    Icon(Icons.info_outline_rounded, size: 19, color: MagnupColors.warning),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(guestEndedText(s.guestEnded!), style: const TextStyle(height: 1.35))),
+                  ]),
+                ),
+              ],
+              if (welcome != null && (_step == _Step.login || _step == _Step.register || _step == _Step.guest)) ...[
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -540,6 +557,9 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                 ),
               ],
               const SizedBox(height: 22),
+              if (_step == _Step.guest)
+                GuestDoor(session: s, device: _device, onBack: () => setState(() => _step = _Step.login))
+              else ...[
               Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(subtitle, style: TextStyle(color: MagnupColors.muted)),
@@ -573,6 +593,16 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(l10n.loginPasskeyHelp,
                       textAlign: TextAlign.center, style: TextStyle(color: MagnupColors.muted, fontSize: 12)),
+                ),
+              ],
+              if (_step == _Step.login && app.guestButton(s)) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('guestButton'),
+                  onPressed: _busy || !connected ? null : () => setState(() => _step = _Step.guest),
+                  icon: const Icon(Icons.meeting_room_outlined, size: 18),
+                  label: Text(l10n.guestLoginButton),
+                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
                 ),
               ],
               const SizedBox(height: 10),
@@ -612,6 +642,7 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                   child: Text(l10n.blRemoveServer, style: TextStyle(color: MagnupColors.muted)),
                 ),
               ]),
+              ],
                 ]),
               ),
             ]),

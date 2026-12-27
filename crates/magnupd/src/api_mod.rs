@@ -7,7 +7,8 @@ const REASONS: &[&str] = &["spam", "harassment", "hate", "nsfw", "violence", "im
 /// May `user` write yet? People with a role and those who manage messages are exempt.
 pub(super) fn check_verification(app: &App, c: &Connection, user: i64) -> Result<(), ApiError> {
     let st = app.settings();
-    if st.verification == "none" || st.verification.is_empty() {
+    // A guest accepted the rules on the way in; whoever called them answers for them.
+    if st.verification == "none" || st.verification.is_empty() || crate::guests::is_guest(c, user)? {
         return Ok(());
     }
     // Interest roles people pick for themselves (karar 0048) do not count.

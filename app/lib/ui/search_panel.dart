@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
 
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'irc_text.dart';
 import 'messages.dart' show dayLabel, hhmm;
@@ -287,7 +288,7 @@ class _HitTileState extends State<_HitTile> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Flexible(
-                    child: Text(from,
+                    child: Text(shownNameTagged(from),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: MagnupColors.nick(from))),

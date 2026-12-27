@@ -12,7 +12,7 @@ pub type MemberRow = (i64, String, String, Option<i64>);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 40;
+const SCHEMA_VERSION: i64 = 41;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1847,6 +1847,58 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
              END;",
         )?;
     }
+    // 41 (5.2, karar 0064): guests. Their account is a `users` row of kind 'guest'; `guests`
+    // says how they came in and what they may do. A link's key is not kept, only its hash.
+    if version < 41 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS guest_links (
+                 id INTEGER PRIMARY KEY,
+                 hash TEXT NOT NULL UNIQUE,
+                 kind TEXT NOT NULL CHECK (kind IN ('invite', 'link')),
+                 name TEXT NOT NULL DEFAULT '',
+                 channel_id INTEGER REFERENCES channels(id) ON DELETE CASCADE,
+                 table_id INTEGER,
+                 mask INTEGER NOT NULL,
+                 approve INTEGER NOT NULL DEFAULT 0,
+                 created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 created INTEGER NOT NULL,
+                 expires INTEGER NOT NULL,
+                 max_uses INTEGER NOT NULL,
+                 uses INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS guest_links_by ON guest_links (created_by);
+             CREATE INDEX IF NOT EXISTS guest_links_channel ON guest_links (channel_id);
+             CREATE TABLE IF NOT EXISTS guests (
+                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                 via TEXT NOT NULL CHECK (via IN ('invite', 'link', 'open')),
+                 link_id INTEGER,
+                 by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                 channel_id INTEGER,
+                 table_id INTEGER,
+                 mask INTEGER NOT NULL,
+                 perms INTEGER NOT NULL,
+                 since INTEGER NOT NULL,
+                 state TEXT NOT NULL CHECK (state IN ('waiting', 'in', 'ended')),
+                 created INTEGER NOT NULL,
+                 expires INTEGER,
+                 seen INTEGER NOT NULL,
+                 ended INTEGER,
+                 ip TEXT
+             );
+             CREATE INDEX IF NOT EXISTS guests_state ON guests (state);
+             CREATE INDEX IF NOT EXISTS guests_link ON guests (link_id);
+             CREATE INDEX IF NOT EXISTS guests_by ON guests (by_id);
+             CREATE TABLE IF NOT EXISTS guest_bans (
+                 ip TEXT PRIMARY KEY,
+                 until INTEGER NOT NULL
+             );",
+        )?;
+    }
+    // A finished game with a guest at the table: it counts for no league (5.2).
+    let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('game_results') WHERE name = 'guests'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        conn.execute_batch("ALTER TABLE game_results ADD COLUMN guests INTEGER NOT NULL DEFAULT 0;")?;
+    }
     // 4.1: the account signing key's signature over the first-stage end-to-end key
     // (docs/SIFRELEME.md). Added whenever it is missing, without a schema number of its own.
     let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'e2ee_ksig'", [], |r| r.get::<_, i64>(0))? > 0;
@@ -1913,7 +1965,7 @@ pub struct UserRow {
     pub about: String,
     pub avatar: Option<String>,
     pub role: String,
-    /// "user", "bot" or "webhook".
+    /// "user", "bot", "webhook", "guest" (5.2, [`crate::guests`]) or "deleted".
     pub kind: String,
     /// Role ids (karar 0039); @herkes is implied and not listed.
     pub roles: Vec<i64>,
@@ -1949,7 +2001,8 @@ impl UserRow {
             about: self.about.clone(),
             avatar: self.avatar.as_ref().map(|h| format!("{public_url}/media/a/{h}.png")),
             role: self.role.clone(),
-            bot: self.kind != "user",
+            bot: !matches!(self.kind.as_str(), "user" | "guest"),
+            guest: self.kind == "guest",
             roles: self.roles.clone(),
         }
     }
@@ -2470,6 +2523,10 @@ pub fn dm_id(c: &Connection, x: i64, y: i64, create: bool) -> rusqlite::Result<O
         c.query_row_cached("SELECT id FROM dms WHERE a = ?1 AND b = ?2", params![a, b], |r| r.get(0)).optional()?;
     if found.is_some() || !create {
         return Ok(found);
+    }
+    // A guest has no private conversations (karar 0064).
+    if crate::guests::is_guest(c, a)? || crate::guests::is_guest(c, b)? {
+        return Ok(None);
     }
     c.execute("INSERT INTO dms (a, b) VALUES (?1, ?2)", params![a, b])?;
     Ok(Some(c.last_insert_rowid()))

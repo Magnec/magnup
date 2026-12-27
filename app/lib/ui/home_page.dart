@@ -27,6 +27,7 @@ import 'theme.dart';
 import 'voice_ui.dart';
 import 'top_bar.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -84,7 +85,7 @@ class _HomePageState extends State<HomePage> {
 
   /// After an update, once: "What's new" (4.2).
   void _maybeWhatsNew(AppState app) {
-    if (_whatsNewChecked || app.version.isEmpty || app.showOnboarding || _tourOpen || _busyWithCall(app)) return;
+    if (_whatsNewChecked || app.version.isEmpty || app.showOnboarding || app.current?.guest != null || (app.current?.authRequired ?? false) || _tourOpen || _busyWithCall(app)) return;
     _whatsNewChecked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) maybeShowWhatsNew(context, app);
@@ -98,21 +99,27 @@ class _HomePageState extends State<HomePage> {
     _maybeOpenTour(app);
     _maybeWhatsNew(app);
     if (app.sessions.isEmpty) return const _Welcome();
+    final visiting = app.current?.guest != null;
+    // Someone who came with a guest link sees the door, not an empty app around it.
+    final here = app.current;
+    if (here != null && here.isMagnup && here.authRequired && (app.pendingGuest != null || here.guestWait != null)) {
+      return Scaffold(body: SafeArea(child: MagnupAuthPanel(key: ValueKey('door-${here.info.id}'), session: here)));
+    }
 
     // Ctrl+K anywhere on the main screen opens the quick switcher.
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => showQuickSwitcher(context),
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => showQuickSwitcher(context),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => visiting ? null : showQuickSwitcher(context),
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => visiting ? null : showQuickSwitcher(context),
         // Ctrl+F: server-wide message search on Magnup servers.
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-          if (app.current?.isMagnup ?? false) app.toggleSearch(true);
+          if ((app.current?.isMagnup ?? false) && !visiting) app.toggleSearch(true);
         },
       },
       // A call on a phone turned on its side covers the app (its bars would leave the call a
       // strip); the page under it stays built, so nothing typed is lost.
       child: Stack(children: [
-        _layout(context, app),
+        if (visiting) GuestPage(key: ValueKey('guest-${app.current!.info.id}'), session: app.current!) else _layout(context, app),
         if (VoiceRoomPanel.fillsScreen(context, app))
           Positioned.fill(
             child: Material(

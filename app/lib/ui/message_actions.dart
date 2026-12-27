@@ -30,7 +30,7 @@ Future<void> showMessageMoreMenu(BuildContext context, AccountSession s, Buffer 
       for (var k = 0; k < first.length; k++) actionMenuItem('first:$k', first[k]),
       if (first.isNotEmpty) const PopupMenuDivider(),
       ...extraMessageItems(s, b, line).map((e) => item(e.$1, e.$2, e.$3)),
-      if (!line.isSelf) item('report', Icons.flag_outlined, l10n.msgReport, color: MagnupColors.danger),
+      if (!line.isSelf && s.guest == null) item('report', Icons.flag_outlined, l10n.msgReport, color: MagnupColors.danger),
     ],
   );
   if (choice == null || !context.mounted) return;
@@ -46,8 +46,10 @@ Future<void> showMessageMoreMenu(BuildContext context, AccountSession s, Buffer 
 }
 
 List<(String, IconData, String)> extraMessageItems(AccountSession s, Buffer b, ChatLine line) => [
-      ('forward', Icons.shortcut_rounded, l10n.msgForward),
-      ('remind', Icons.alarm_add_outlined, l10n.msgRemindMe),
+      if (s.guest == null) ...[
+        ('forward', Icons.shortcut_rounded, l10n.msgForward),
+        ('remind', Icons.alarm_add_outlined, l10n.msgRemindMe),
+      ],
       ('copy', Icons.copy_rounded, l10n.msgCopyText),
     ];
 

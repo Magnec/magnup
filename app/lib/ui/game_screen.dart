@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'game_boards.dart';
 import 'game_card_table.dart';
@@ -26,6 +27,7 @@ import 'games_ui.dart' show gameArt, gameBackdrop, showCreateTable;
 import 'scope.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
+import 'guest_ui.dart';
 
 /// Opens the table full screen. Joins as a spectator when not seated.
 Future<void> openGame(BuildContext context, String accountId, int id) async {
@@ -463,7 +465,7 @@ class _GameScreenState extends State<GameScreen> {
           if (mounted) Navigator.of(context).maybePop();
         }
       case 'kick':
-        final seats = seatsOf(t);
+        final seats = seatsOf(t), users = usersOf(t);
         final bots = botsOf(t);
         final pick = await showDialog<String>(
           context: context,
@@ -472,12 +474,23 @@ class _GameScreenState extends State<GameScreen> {
             title: Text(l10n.gWhoToKick, style: const TextStyle(color: GameMat.textOnRoom)),
             children: [
               for (var i = 0; i < seats.length; i++)
-                if (seats[i] != null && !(i < bots.length && bots[i]) && seats[i]!.toLowerCase() != s.nick?.toLowerCase())
-                  SimpleDialogOption(onPressed: () => Navigator.pop(ctx, seats[i]), child: Text(seats[i]!, style: const TextStyle(color: GameMat.textOnRoom))),
+                if (seats[i] != null && !(i < bots.length && bots[i]) && users[i]!.toLowerCase() != s.nick?.toLowerCase())
+                  SimpleDialogOption(onPressed: () => Navigator.pop(ctx, users[i]), child: Text(seats[i]!, style: const TextStyle(color: GameMat.textOnRoom))),
             ],
           ),
         );
         if (pick != null) await _call('game.kick', {'user': pick});
+      case 'guest':
+        // The host opens the waiting table to guests, then sends the link.
+        if (t['guests'] != true) {
+          final r = await app.mreq(widget.accountId, 'guest.table', {'id': widget.id, 'on': true});
+          if (!mounted) return;
+          if (!r.ok) {
+            showBoardNotice(context, r.message);
+            return;
+          }
+        }
+        await showCallGuest(context, s, table: widget.id);
     }
   }
 
@@ -582,6 +595,7 @@ class _TopBar extends StatelessWidget {
             if (status == 'playing' && you != null) _item('resign', Icons.flag_outlined, l10n.gResign, danger: true),
             if (status == 'waiting' && you != null && !host && t['tourney'] == null) _item('stand', Icons.event_seat_outlined, l10n.gStandUp),
             if ((host && t['tourney'] == null) || moderator) _item('close', Icons.close_rounded, l10n.gCloseTable, danger: true),
+            if (host && status == 'waiting' && t['tourney'] == null && t['external'] == null && session.guest == null && session.mayCallGuests) _item('guest', Icons.person_add_alt_outlined, l10n.guestCall),
             if (moderator || (host && t['tourney'] == null)) _item('kick', Icons.person_remove_outlined, l10n.gKickPlayer, danger: true),
           ],
         ),
@@ -945,6 +959,10 @@ class _WaitingRoom extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: GameMat.mutedOnRoom),
               ),
+              if (t['guests'] == true) ...[
+                const SizedBox(height: 6),
+                Text(l10n.guestCasual, textAlign: TextAlign.center, style: const TextStyle(color: GameMat.gold, fontSize: 13, fontWeight: FontWeight.w600)),
+              ],
               SizedBox(height: low ? 12 : 22),
               Wrap(alignment: WrapAlignment.center, spacing: 14, runSpacing: 14, children: [
                 for (var i = 0; i < seats.length; i++)
@@ -1234,7 +1252,7 @@ class _TableInfo extends StatelessWidget {
             child: Row(children: [
               Icon(p['muted'] == true ? Icons.mic_off_rounded : Icons.mic_rounded, size: 16, color: p['speaking'] == true ? const Color(0xFF3DDC84) : GameMat.mutedOnRoom),
               const SizedBox(width: 8),
-              Text(p['user'] as String? ?? '', style: const TextStyle(color: GameMat.textOnRoom)),
+              Text(shownNameTagged(p['user'] as String? ?? ''), style: const TextStyle(color: GameMat.textOnRoom)),
             ]),
           ),
     ]);
@@ -1264,7 +1282,7 @@ class _BottomBar extends StatelessWidget {
     final inRoom = v.inRoom(session.info.id, room);
     final connecting = inRoom && v.status != 'connected';
     final people = v.participants(session.info.id, room);
-    final seats = seatsOf(t).map((x) => x?.toLowerCase()).toSet();
+    final seats = usersOf(t).map((x) => x?.toLowerCase()).toSet();
     // Spectators may listen; only players speak (karar 0044).
     final listener = you == null;
     final voice = <Widget>[
@@ -1342,7 +1360,7 @@ class _VoicePeople extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = people.take(max).toList();
-    final names = people.map((p) => '${p['user']}${p['speaking'] == true && p['muted'] != true ? ' (${l10n.gSpeakingTag})' : ''}${p['muted'] == true ? ' (${l10n.gMutedTag})' : ''}').join(', ');
+    final names = people.map((p) => '${shownNameTagged('${p['user']}')}${p['speaking'] == true && p['muted'] != true ? ' (${l10n.gSpeakingTag})' : ''}${p['muted'] == true ? ' (${l10n.gMutedTag})' : ''}').join(', ');
     return Tooltip(
       message: l10n.gInVoiceNames(names),
       child: Row(mainAxisSize: MainAxisSize.min, children: [

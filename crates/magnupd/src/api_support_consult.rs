@@ -52,6 +52,11 @@ pub(super) fn ask(app: &App, me: &AuthUser, p: &Value) -> R {
         if e2ee_ch::of(&c, Conv::Channel(ch))?.is_some() {
             return Err(bad(tx!("error.support_ask_encrypted")));
         }
+        // A question is about a customer: not for people from outside (karar 0064).
+        let guests: bool = c.query_row_cached("SELECT EXISTS(SELECT 1 FROM members m JOIN guests g ON g.user_id = m.user_id WHERE m.channel_id = ?1 AND g.state = 'in')", [ch], |r| r.get(0))?;
+        if guests {
+            return Err(bad(tx!("error.support_ask_guests")));
+        }
         let n: i64 = c.query_row_cached("SELECT COUNT(*) FROM sp_asks WHERE conversation_id = ?1 AND question = message_id", [id], |r| r.get(0))?;
         if n >= MAX_ASKS {
             return Err(ApiError::new(code::TOO_LARGE, tx!("error.support_ask_many", max = MAX_ASKS)));
@@ -169,6 +174,9 @@ pub(crate) fn answered(app: &App, row: &db::MessageRow) {
 fn take(app: &App, row: &db::MessageRow, to: i64) -> Result<(), ApiError> {
     let (ws, conv, question, channel_id, channel, files) = {
         let c = app.db.lock().unwrap();
+        if crate::guests::is_guest(&c, row.from_id)? {
+            return Ok(());
+        }
         let found: Option<(i64, i64, i64, Option<i64>, String)> = c
             .query_row_cached("SELECT workspace_id, conversation_id, question, channel_id, channel FROM sp_asks WHERE chat_id = ?1", [to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .optional()?;

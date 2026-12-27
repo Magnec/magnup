@@ -341,7 +341,7 @@ pub(super) fn automod(app: &App, c: &Connection, me: &AuthUser, conv: Conv, text
         return Ok(());
     }
     let Some(user) = db::user_by_id(c, me.id)? else { return Ok(()) };
-    if user.kind != "user" || user.role == "owner" || user.roles.iter().any(|r| rules.exempt_roles.contains(r)) {
+    if !matches!(user.kind.as_str(), "user" | "guest") || user.role == "owner" || user.roles.iter().any(|r| rules.exempt_roles.contains(r)) {
         return Ok(());
     }
     let Some(hit) = find_hit(app, c, &rules, me.id, ch, text, files)? else { return Ok(()) };
@@ -444,9 +444,11 @@ fn enforce(app: &App, c: &Connection, rules: &community::Automod, user: &db::Use
         } else {
             tx!("automod.warn", channel = channel, reason = reason)
         };
-        let dm = db::dm_id(c, sys, user.id, true)?.expect("created");
-        post_with(app, c, Conv::Dm(dm), sys, &msg, Some(json!({"automod": rule})))?;
-        done.push("warn".into());
+        // A guest has no private chats: the refusal itself tells them.
+        if let Some(dm) = db::dm_id(c, sys, user.id, true)? {
+            post_with(app, c, Conv::Dm(dm), sys, &msg, Some(json!({"automod": rule})))?;
+            done.push("warn".into());
+        }
     }
     c.execute(
         "INSERT INTO automod_log (ts, user_id, channel_id, rule, detail, actions, excerpt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

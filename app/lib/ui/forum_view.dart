@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
+import '../core/guest.dart';
 import '../core/models.dart';
 import 'composer_actions.dart';
 import 'message_extras.dart';
@@ -135,7 +136,7 @@ class _ForumViewState extends State<ForumView> {
                           Row(children: [
                             NickAvatar(nick: p.from ?? '', size: 22),
                             const SizedBox(width: 8),
-                            Text(p.from ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                            Text(shownNameTagged(p.from ?? ''), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                             const SizedBox(width: 8),
                             Text('${dayLabel(p.time)} ${hhmm(p.time)}', style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)),
                             const Spacer(),
