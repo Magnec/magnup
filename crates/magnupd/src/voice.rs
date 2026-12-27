@@ -2047,9 +2047,6 @@ const SCREEN_START: u64 = 1_000_000;
 /// small for it this long without a break. The estimate is low after every quiet stretch, not because the link is slow but
 /// because little was sent; sending the picture is what raises it (5.1.1).
 const SCREEN_SHORT: Duration = Duration::from_secs(4);
-/// Likewise before it goes down to the small layer (every change costs a whole picture); on a
-/// full link that takes less than half of what is sent, at once.
-const SCREEN_HOLD: Duration = Duration::from_secs(2);
 
 /// Nominal bitrate of a layer (bps), used until it is measured. Matches the encodings the
 /// Magnup apps ask for (voice.dart); `of` 0 or 1 is a single stream.
@@ -2118,8 +2115,6 @@ struct TrackOut {
     short: Option<Instant>,
     /// A screen: how long the next pause lasts before it is tried again.
     rest: Duration,
-    /// A screen: since when its full layer has been too much ([`SCREEN_HOLD`]).
-    high: Option<Instant>,
     /// Audio: the last frames forwarded (RTP time, payload), newest last, sent again inside
     /// the next packets for a viewer that gets RED ([`RED_DEPTH`]).
     prev_audio: std::collections::VecDeque<(u64, Vec<u8>)>,
@@ -2147,7 +2142,6 @@ impl TrackOut {
             paused: None,
             short: None,
             rest: Duration::ZERO,
-            high: None,
             prev_audio: std::collections::VecDeque::new(),
             started: None,
             ever_paused: false,
@@ -2197,6 +2191,8 @@ struct Client {
     /// Its link was really too full lately: packets lost or held up on the way. The estimate
     /// alone does not say so; it also falls when little was sent, or on a hiccup (5.1.1).
     tight: Option<Instant>,
+    /// Every other report only counts for `tight` ([`STATS_EVERY`]).
+    odd: bool,
     /// The shortest round trip seen (ms).
     rtt_min: f32,
     /// What its link is known to have carried, and when the estimate was last put back to it.
@@ -2272,6 +2268,11 @@ impl Client {
         }
         if st.egress_loss_fraction.unwrap_or(0.0) > 0.08 || rtt.is_some_and(|r| r > self.rtt_min + 120.0) {
             self.tight = Some(Instant::now());
+        }
+        // The level shown to people looks at every other report ([`STATS_EVERY`]).
+        self.odd = !self.odd;
+        if self.odd {
+            return;
         }
         let (l, r) = match self.link {
             // Smoothed over about three reports: one bad second does not flip the level.
@@ -2497,14 +2498,14 @@ impl Client {
                 }
                 for p in picks.iter_mut().filter(|p| p.t.screen()) {
                     let Some(at) = p.at else { continue };
-                    let o = &mut self.tracks_out[p.out];
+                    let o = &self.tracks_out[p.out];
                     let sent = o.layer.map(|l| l.max(o.target)).and_then(|l| p.avail.iter().position(|x| *x == l)).unwrap_or(0).min(p.cap);
                     if at >= sent {
-                        o.high = None;
                         continue;
                     }
-                    let since = *o.high.get_or_insert(now);
-                    if !tight || (now.duration_since(since) < SCREEN_HOLD && est * 2 > p.t.bps(p.avail[sent])) {
+                    // Only a link that is really full takes the full layer away: every change
+                    // costs a whole picture.
+                    if !tight {
                         p.at = Some(sent);
                     }
                 }
@@ -2606,7 +2607,8 @@ const LAYER_STALE: Duration = Duration::from_millis(400);
 const PICTURE_GRACE: Duration = Duration::from_secs(5);
 /// How old a forwarded video packet may be and still be sent again on a NACK.
 const RTX_MAX_AGE: Duration = Duration::from_millis(1000);
-/// How often str0m reports a peer connection's round trip and loss (connection quality).
+/// How often a peer connection's round trip and loss are looked at for the connection quality
+/// shown (str0m reports them twice as often, see `Client::tight`).
 const STATS_EVERY: Duration = Duration::from_secs(2);
 
 fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
@@ -2619,7 +2621,7 @@ fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
         .set_reordering_size_audio(REORDER_AUDIO)
         .set_reordering_size_video(REORDER_VIDEO)
         // Round trip and loss for the connection quality (4.2).
-        .set_stats_interval(Some(STATS_EVERY));
+        .set_stats_interval(Some(STATS_EVERY / 2));
     // Opus as str0m's default, plus `usedtx=1`: we ask senders for discontinuous
     // transmission, so a silent microphone sends a packet every 400 ms instead of 50 a
     // second (browsers and libwebrtc honour the receiver's usedtx).
@@ -3076,6 +3078,7 @@ impl Sfu {
                     keyframe_asked: HashMap::new(),
                     keyframe_due: HashMap::new(),
                     tight: None,
+                    odd: true,
                     rtt_min: f32::MAX,
                     carried: START_BITRATE,
                     reset: None,

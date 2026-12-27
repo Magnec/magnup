@@ -96,7 +96,8 @@ yalnız Opus %5 kayıpta %3,72, **Opus + RED** %0,31; %10'da RED %1,06. LiveKit'
 
 Düzeltme: **RED (RFC 2198)**.
 - str0m 0.11.1 RED'i bilmiyor. `third_party/str0m` altına alındı (MIT/Apache-2.0); tek değişiklik
-  `Codec::Red` (SDP'de `red/48000/2`, Opus gibi paket başına bir kare). İşaretli: `MAGNUP:`.
+  `Codec::Red` (SDP'de `red/48000/2`, Opus gibi paket başına bir kare). İşaretli: `MAGNUP:`. (5.1.1'de
+  ikinci bir değişiklik eklendi: kayıp görüntü paketi için bekleme süresi, §7.)
   Kök `Cargo.toml` `[patch.crates-io]` ile kullanılır. **Bağımlılık değişikliği: proje sahibinin
   onayı gerekir** (aşağıda).
 - Sunucu RED'i ses hatlarında önerir, SDP'ye libwebrtc'nin istediği `a=fmtp:63 111/111` satırını
@@ -216,21 +217,32 @@ izleyenin ne kadar geride kaldığı ölçülür.
 3. Üst kaliteye geçiş, tam kare 1 saniyede gelmezse iptal edilip yeniden başlıyordu.
 4. "Az önce istendi" diye atlanan tam kare isteği unutuluyordu.
 
+5. **Kalıcı donma (medya kütüphanesi, `third_party/str0m`):** paylaşandan sunucuya gelirken kaybolan bir
+   paket için 30 *kare* bekleniyordu. Kamerada bu 1 saniyedir; arada bir kare gönderen ekranda 10–30 saniye
+   ya da daha uzun. Artık en çok 1 saniye beklenir, tam bir kare (VP8 anahtar kare) ise hiç beklemez.
+   Aynı yerde, geç gelen paketten sonra bir karenin iki kez iletilmesi de düzeldi. Kameralar için de
+   geçerlidir. Birim testleri: `buffer_rx.rs`, "MAGNUP" işaretli.
+
 **Yeni kural:** ekran ancak hat gerçekten doluysa (kayıp %8'in ya da gidiş-dönüş en iyi değerin 120 ms
 üstünde) ve yetersizlik sürüyorsa duraklar; dinlenip yeniden denenir. Kaybı ve gecikmesi olmayan bir hatta
 4 saniye düşük kalan tahmin, hattın önceden taşıdığı değere geri alınır. Kameraların kuralları değişmedi.
 
 | Senaryo (izleyenin en uzun donması, saniye) | 5.1.0 | 5.1.1 |
 |---|---:|---:|
-| Temiz ağ, saniyede bir değişen sayfa | 8 (ölçüm boyunca hiç görüntü yok) | 1,6–2,0 |
-| Temiz ağ, kaydırılan metin | 2,6–10,1 | 1,1 |
-| Başka pencereden dönüş | 9,2–9,5 | 1,5–2,0 |
-| Paylaşanın ağı 2 s kesildi (kesinti dahil) | 11,5 | 2,4 |
-| İzleyende 1 Mbit/s | 3,3 | 1,8–4,6 |
+| Temiz ağ, saniyede bir değişen sayfa | 0,6–8 (8: hiç görüntü yok) | 1,5–2,4 |
+| Temiz ağ, kaydırılan metin | 2,6–10,1 | 0,9–1,1 |
+| Başka pencereden dönüş | 9,2–9,5 | 1,1–1,6 |
+| Paylaşanın ağı 2 s kesildi (kesinti dahil) | 11,5–20 (20: geri gelmedi) | 1,5–3,9 (9 deneme) |
+| İzleyende paket kaybı | 2,0–3,5 | 2,2–4,7 |
+| İzleyenin hattı aniden 1 Mbit/s'ye düştü | 3,2–10,0 | 3,9–5,6 |
 | İzleyende 300 kbit/s | 23 (duraklatılmış, ses önce) | 25 (duraklatılmış, ses önce) |
+
+Birkaç tekrarın en küçüğü ve en büyüğü. 5.1.1 sütunu, 5. nedenin düzeltmesinden sonraki kodla ölçüldü.
+Odaya katıldıktan sonraki ilk sayfa 3,4–4,1 saniyede geliyor; sonrakiler 1–1,5 saniyede.
 
 Kameralı arama, 1 Mbit/s ve 300 kbit/s görüntülü arama ve dört kişilik oda 5.1.0 ile aynı.
 
 **Bilinen sınırlar:** 1 Mbit/s'nin altında ekran birkaç saniye geriden gelebilir. Hat 300 kbit/s'ye *aniden*
-düştüğü ilk saniyelerde seste kısa bozulma olabilir (25 saniyede %1,4–4; 5.1.0'da %0,3–1). Ölçümler başsız
+düştüğü ilk saniyelerde seste kısa bozulma olabilir (25 saniyede %1,4–4; 5.1.0'da %0,3–1). Paket kaybında
+ve ani hat düşüşünde birkaç saniyelik takılma sürüyor. Ölçümler başsız
 Chrome ve 2 çekirdekli makineyle; gerçek kullanıcı ağında ve Safari/Firefox'ta denenmedi.

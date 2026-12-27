@@ -337,6 +337,25 @@ impl Depacketizer for Vp8Depacketizer {
     }
 }
 
+/// MAGNUP: does this RTP payload begin a VP8 keyframe? (RFC 7741 §4.2, §4.3)
+pub(crate) fn is_keyframe_start(p: &[u8]) -> bool {
+    let Some(&b0) = p.first() else { return false };
+    if b0 & 0x10 == 0 || b0 & 0x07 != 0 {
+        return false;
+    }
+    let mut at = 1;
+    if b0 & 0x80 != 0 {
+        let Some(&x) = p.get(at) else { return false };
+        at += 1;
+        if x & 0x80 != 0 {
+            let Some(&i) = p.get(at) else { return false };
+            at += if i & 0x80 != 0 { 2 } else { 1 };
+        }
+        at += usize::from(x & 0x40 != 0) + usize::from(x & 0x30 != 0);
+    }
+    p.get(at).is_some_and(|b| b & 1 == 0)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

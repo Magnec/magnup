@@ -8,7 +8,7 @@ Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/
 
 ## 5.1.1 — 2026-12-27
 
-- **Ekran paylaşımı artık takılmıyor:** ekranda bir şey kıpırdamayınca az veri gider; sunucu bunu "izleyenin interneti yavaş" sanıyor ve ekran değişince paylaşımı birkaç saniye duraklatıyordu. Artık yalnız gerçekten tıkanan bir hatta duraklatır. Temiz ağda en uzun donma 8–20 saniyeden yaklaşık 2 saniyeye indi. Başka sekmeden dönünce görüntü 9 yerine 2 saniyede gelir, kalite gidip gelmez ([docs/MEDYA-TESTLERI.md](docs/MEDYA-TESTLERI.md) §7).
+- **Ekran paylaşımı artık takılmıyor:** ekranda bir şey kıpırdamayınca az veri gider; sunucu bunu "izleyenin interneti yavaş" sanıyor ve ekran değişince paylaşımı birkaç saniye duraklatıyordu. Artık yalnız gerçekten tıkanan bir hatta duraklatır. Ayrıca yolda kaybolan tek bir paket ekranı uzun süre, bazen geri dönmemek üzere donduruyordu; artık en çok 1 saniye beklenir. Temiz ağda en uzun donma 8–10 saniyeden yaklaşık 2 saniyeye indi. Başka sekmeden dönünce görüntü 9 yerine 2 saniyede gelir, kalite gidip gelmez ([docs/MEDYA-TESTLERI.md](docs/MEDYA-TESTLERI.md) §7).
 - Yazma kutusunun kalın, italik ve bağlantı düğmeleri yeniden solda, yazıyla aynı hizada.
 
 ## 5.1.0 — 2026-12-26

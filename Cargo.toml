@@ -51,6 +51,7 @@ strip = true
 
 # str0m with the RED audio format (RFC 2198) known as a codec: the SFU sends redundant
 # audio, so a lost packet on the way to a listener is filled from the next one
-# (docs/MEDYA-TESTLERI.md). Only that change; see third_party/str0m/Cargo.toml.
+# (docs/MEDYA-TESTLERI.md); and a lost video packet is waited for one second, not thirty
+# frames (§7). Only these changes; see third_party/str0m/Cargo.toml.
 [patch.crates-io]
 str0m = { path = "third_party/str0m" }

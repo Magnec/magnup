@@ -7,7 +7,7 @@ Each release lists the highlights first, then the details.
 
 ## 5.1.1 — 2026-12-27
 
-- **Screen sharing no longer freezes:** a screen where nothing moves sends little; the server took that for a slow link on the viewer's side, and paused the share for seconds when something changed. It now pauses only on a link that is really full. On a clean network the longest freeze went from 8–20 seconds to about 2. Coming back from another tab shows the picture in 2 seconds instead of 9, and the quality no longer goes back and forth.
+- **Screen sharing no longer freezes:** a screen where nothing moves sends little; the server took that for a slow link on the viewer's side, and paused the share for seconds when something changed. It now pauses only on a link that is really full. A single packet lost on the way could also freeze the screen for long, sometimes for good; it is now waited for one second at most. On a clean network the longest freeze went from 8–10 seconds to about 2. Coming back from another tab shows the picture in 2 seconds instead of 9, and the quality no longer goes back and forth.
 - The message box's bold, italic and link buttons are on the left again, in line with the text.
 
 ## 5.1.0 — 2026-12-26

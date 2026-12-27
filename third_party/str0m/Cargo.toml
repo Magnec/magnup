@@ -1,6 +1,7 @@
-# str0m 0.11.1 (MIT OR Apache-2.0, https://github.com/algesten/str0m), with one change for
+# str0m 0.11.1 (MIT OR Apache-2.0, https://github.com/algesten/str0m), with two changes for
 # Magnup: the RED audio format (RFC 2198, `red/48000/2`) is known as a codec, so the SFU
-# can negotiate and forward redundant audio (docs/MEDYA-TESTLERI.md). Every Magnup change
+# can negotiate and forward redundant audio (docs/MEDYA-TESTLERI.md §3.2), and a lost video
+# packet holds the picture back for a second at most (§7). Every Magnup change
 # is marked with "MAGNUP:" in the source.
 [package]
 edition = "2021"

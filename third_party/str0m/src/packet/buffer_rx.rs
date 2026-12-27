@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
-use std::ops::{Range, RangeInclusive};
-use std::time::Instant;
+use std::ops::RangeInclusive;
+use std::time::{Duration, Instant};
 
 use crate::rtp_::{ExtensionValues, MediaTime, RtpHeader, SenderInfo, SeqNo};
 
@@ -9,6 +9,11 @@ use super::contiguity::Contiguity;
 use super::contiguity_vp8::Vp8Contiguity;
 use super::contiguity_vp9::Vp9Contiguity;
 use super::{CodecDepacketizer, CodecExtra, Depacketizer, PacketError};
+
+/// MAGNUP: the longest a frame waits for retransmissions of what came before it. `hold_back`
+/// counts frames: 30 are a second of a camera, but half a minute of a shared screen that
+/// sends one now and then, and all that time a single lost packet kept the picture frozen.
+const MAX_WAIT: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, PartialEq, Eq)]
 /// Holds metadata incoming RTP data.
@@ -103,7 +108,9 @@ pub struct DepacketizingBuffer {
     segments: Vec<(usize, usize)>,
     last_emitted: Option<(SeqNo, CodecExtra)>,
     max_time: Option<MediaTime>,
-    depack_cache: Option<(Range<usize>, Depacketized)>,
+    /// MAGNUP: by sequence numbers. It was by place in `queue`: a retransmitted frame that came
+    /// in before the waiting one took its place there, and the waiting one went out twice.
+    depack_cache: Option<(RangeInclusive<SeqNo>, Depacketized)>,
     contiguity: Contiguity,
 }
 
@@ -178,6 +185,7 @@ impl DepacketizingBuffer {
 
     pub fn pop(&mut self) -> Option<Result<Depacketized, PacketError>> {
         self.update_segments();
+        self.skip_to_keyframe();
 
         // println!(
         //     "{:?} {:?}",
@@ -210,16 +218,23 @@ impl DepacketizingBuffer {
 
         let more_than_hold_back = self.segments.len() >= self.hold_back;
         let contiguous_seq = self.is_following_last(start);
-        let wait_for_contiguity = !contiguous_seq && !more_than_hold_back;
+        // MAGNUP: a complete keyframe needs nothing before it; and time runs out too.
+        let keyframe = matches!(&dep.codec_extra, CodecExtra::Vp8(e) if e.is_keyframe);
+        let waited = self.hold_back > 0 && self.waited(stop) > MAX_WAIT;
+        let wait_for_contiguity = !contiguous_seq && !more_than_hold_back && !keyframe && !waited;
 
         if wait_for_contiguity {
             // if we are not sending, cache the depacked
-            self.depack_cache = Some((start..stop, dep));
+            self.depack_cache = Some((dep.seq_range(), dep));
             return None;
         }
 
+        if keyframe {
+            // MAGNUP: picture ids start over with it.
+            self.contiguity = Contiguity::Vp8(Vp8Contiguity::new());
+        }
         let (can_emit, contiguous_codec) = self.contiguity.check(&dep.codec_extra, contiguous_seq);
-        dep.contiguous = contiguous_codec;
+        dep.contiguous = contiguous_codec || keyframe; // MAGNUP: keyframe
 
         let last = self
             .queue
@@ -241,14 +256,49 @@ impl DepacketizingBuffer {
         Some(Ok(dep))
     }
 
+    /// MAGNUP: how long the frame ending at `stop` has been complete, by the newest packet.
+    fn waited(&self, stop: usize) -> Duration {
+        let newest = self.queue.iter().map(|e| e.meta.received).max();
+        let done = self.queue.get(stop).map(|e| e.meta.received);
+        match (newest, done) {
+            (Some(n), Some(d)) => n.saturating_duration_since(d),
+            _ => Duration::ZERO,
+        }
+    }
+
+    /// MAGNUP: when the next frame waits for lost packets and a complete VP8 keyframe is
+    /// behind it, what is before that keyframe is given up: the picture starts anew there.
+    fn skip_to_keyframe(&mut self) {
+        if self.hold_back == 0 || !matches!(self.depack, CodecDepacketizer::Vp8(_)) {
+            return;
+        }
+        let Some((first, _)) = self.segments.first().copied() else {
+            return;
+        };
+        if self.segments.len() < 2 || self.is_following_last(first) {
+            return;
+        }
+        let key = self.segments[1..].iter().rev().map(|(s, _)| *s).find(|s| {
+            self.queue
+                .get(*s)
+                .is_some_and(|e| super::vp8::is_keyframe_start(&e.data))
+        });
+        if let Some(start) = key {
+            self.queue.drain(0..start);
+            self.depack_cache = None;
+            self.update_segments();
+        }
+    }
+
     fn depacketize(
         &mut self,
         start: usize,
         stop: usize,
-        _seq: SeqNo,
+        last: SeqNo,
     ) -> Result<Depacketized, PacketError> {
         if let Some(cached) = self.depack_cache.take() {
-            if cached.0 == (start..stop) {
+            let first = self.queue.get(start).map(|e| e.meta.seq_no);
+            if first == Some(*cached.0.start()) && last == *cached.0.end() {
                 trace!("depack cache hit for segment start {}", start);
                 return Ok(cached.1);
             }
@@ -387,6 +437,68 @@ mod test {
     use super::*;
     use crate::packet::vp9::Vp9Depacketizer;
     use crate::rtp_::{Frequency, MediaTime, Pt, Ssrc};
+
+    /// MAGNUP: VP8 frames of one packet: `(seq, ms, keyframe)` → what comes out.
+    fn vp8(packets: &[(u64, u64, bool)]) -> Vec<(u64, bool)> {
+        let t0 = Instant::now();
+        let depack = CodecDepacketizer::Vp8(crate::packet::Vp8Depacketizer::default());
+        let mut buf = DepacketizingBuffer::new(depack, 30);
+        let mut out = vec![];
+        for (seq, ms, key) in packets {
+            let meta = RtpMeta {
+                received: t0 + Duration::from_millis(*ms),
+                seq_no: (*seq).into(),
+                time: MediaTime::from_90khz(*seq * 3000),
+                last_sender_info: None,
+                header: RtpHeader {
+                    sequence_number: *seq as u16,
+                    timestamp: (*seq * 3000) as u32,
+                    marker: true,
+                    ..Default::default()
+                },
+            };
+            // S bit, no extensions; then the frame's header, whose lowest bit is 0 in a keyframe.
+            buf.push(meta, vec![0x10, if *key { 0x10 } else { 0x11 }, 0, 0]);
+            while let Some(d) = buf.pop() {
+                let d = d.unwrap();
+                out.push((**d.seq_range().start(), d.contiguous));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_lost_packet_is_waited_for_a_second_not_thirty_frames() {
+        // A shared screen: a frame every 400 ms. Packet 3 never comes.
+        let v = vp8(&[
+            (1, 0, true),
+            (2, 400, false),
+            (4, 1200, false),
+            (5, 1600, false),
+            (6, 2000, false),
+            (7, 2400, false),
+        ]);
+        assert_eq!(
+            v,
+            [(1, true), (2, true), (4, false), (5, true), (6, true), (7, true)]
+        );
+        // It comes in time: nothing is lost, and everything is in order.
+        let v = vp8(&[(1, 0, true), (2, 400, false), (4, 1200, false), (3, 1300, false)]);
+        assert_eq!(v, [(1, true), (2, true), (3, true), (4, true)]);
+    }
+
+    #[test]
+    fn a_keyframe_does_not_wait_for_what_was_lost_before_it() {
+        let v = vp8(&[
+            (1, 0, true),
+            (3, 100, false),
+            (5, 200, true),
+            (6, 300, false),
+            (4, 350, false),
+        ]);
+        assert_eq!(v, [(1, true), (5, true), (6, true)]);
+        assert_eq!(vp8(&[(1, 0, true), (3, 50, true)]), [(1, true), (3, true)]);
+    }
 
     #[test]
     fn end_on_marker() {
