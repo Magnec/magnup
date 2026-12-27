@@ -6,6 +6,11 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.1.1 — 2026-12-27
+
+- **Ekran paylaşımı artık takılmıyor:** ekranda bir şey kıpırdamayınca az veri gider; sunucu bunu "izleyenin interneti yavaş" sanıyor ve ekran değişince paylaşımı birkaç saniye duraklatıyordu. Artık yalnız gerçekten tıkanan bir hatta duraklatır. Temiz ağda en uzun donma 8–20 saniyeden yaklaşık 2 saniyeye indi. Başka sekmeden dönünce görüntü 9 yerine 2 saniyede gelir, kalite gidip gelmez ([docs/MEDYA-TESTLERI.md](docs/MEDYA-TESTLERI.md) §7).
+- Yazma kutusunun kalın, italik ve bağlantı düğmeleri yeniden solda, yazıyla aynı hizada.
+
 ## 5.1.0 — 2026-12-26
 
 - **Destek'ten ekibe sor:** temsilci konuşmadan ayrılmadan bir sohbet kanalına soru yazar ("bu üründen var mı?"), isterse müşterinin gönderdiği fotoğrafı ekler; kanalda verilen yanıtlar, fotoğraflar dahil, konuşmaya iç not olarak düşer. Müşterinin adı ve numarası kanala gitmez, müşteri notları görmez. Yanıt kanalda düzeltilir ya da silinirse notta da öyle olur. Uçtan uca şifreli kanallara sorulamaz.

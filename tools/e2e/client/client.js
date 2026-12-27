@@ -431,6 +431,36 @@ const E2E = (() => {
     await ok('voice.media', { room: st.room, camera: !!st.cam, screen: true });
   }
 
+  // A real tab, as the web app shares it (voice.dart shareWeb, _applyScreenMode).
+  async function shareTab(mode) {
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: mode === 'motion' ? 30 : 15, max: 30 } },
+      audio: false,
+    });
+    st.screen = s;
+    const t = s.getVideoTracks()[0];
+    t.contentHint = mode === 'motion' ? 'motion' : 'detail';
+    await st.senders.screen.replaceTrack(t);
+    await shareMode(mode);
+    await ok('voice.media', { room: st.room, camera: !!st.cam, screen: true });
+  }
+
+  async function shareMode(mode) {
+    const t = st.screen.getVideoTracks()[0];
+    const motion = mode === 'motion';
+    t.contentHint = motion ? 'motion' : 'detail';
+    const h = t.getSettings().height, limit = motion ? 720 : 1080, fps = motion ? 30 : 15;
+    const base = h && h > limit ? h / limit : 1;
+    const p = st.senders.screen.getParameters();
+    for (const e of p.encodings) {
+      const top = e.rid === 'h' || p.encodings.length === 1;
+      e.scaleResolutionDownBy = base * (top ? 1 : 2);
+      if (top) e.maxBitrate = motion ? 3500000 : 2000000;
+      e.maxFramerate = top ? fps : Math.min(15, Math.max(5, Math.ceil(fps / 2)));
+    }
+    await st.senders.screen.setParameters(p);
+  }
+
   // mode "replace": the track comes off the sender (as the app in 4.2.0); "enabled": the
   // track stays and sends silence (DTX), as the app since 4.2.1.
   async function setMuted(m, mode) {
@@ -460,6 +490,11 @@ const E2E = (() => {
     if (st.pc) st.pc.close();
     st.pc = null;
     st.room = null;
+    // Joining again starts afresh: no picture or line of the last stay.
+    for (const r of Object.values(st.remote)) r.el.remove();
+    st.remote = {};
+    st.lines = {};
+    st.sentLayers = '';
   }
 
   // ------------------------------------------------------------------ stats
@@ -570,6 +605,12 @@ const E2E = (() => {
     cameraOn,
     cameraOff,
     screenOn,
+    shareTab,
+    shareMode,
+    sender: (k) => st.senders[k],
+    pc: () => st.pc,
+    el: (k) => st.remote[k].el,
+    layers: (caps) => ok('voice.layers', { room: st.room, caps }),
     setMuted,
     restartIce,
     waitEvent,

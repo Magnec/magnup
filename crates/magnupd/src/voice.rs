@@ -1945,6 +1945,8 @@ struct LayerStat {
     bytes: u64,
     since: Option<Instant>,
     bps: Option<u64>,
+    /// Frames the layers below it delivered since its last one: the sender stopped it.
+    behind: u32,
 }
 
 struct TrackIn {
@@ -1962,38 +1964,92 @@ struct TrackIn {
 }
 
 impl TrackIn {
+    fn screen(&self) -> bool {
+        self.label == "screen"
+    }
+
     fn note(&self, layer: usize, bytes: usize, now: Instant) {
         let mut l = self.layers.borrow_mut();
+        for s in l.iter_mut().skip(layer + 1) {
+            s.behind = s.behind.saturating_add(1);
+        }
         let Some(s) = l.get_mut(layer) else { return };
-        // A layer that paused starts a fresh measurement.
-        if s.seen.is_none_or(|t| now.duration_since(t) > Duration::from_millis(500)) {
-            s.since = Some(now);
-            s.bytes = 0;
+        // A camera layer that paused starts a fresh measurement. A shared screen sends a frame
+        // when something on it changes (large ones, seconds apart): there the pauses count
+        // (5.1.1; each frame alone, taken for a second's worth, looked like megabits).
+        if !self.screen() && s.seen.is_none_or(|t| now.duration_since(t) > Duration::from_millis(500)) {
+            s.since = None;
         }
         s.seen = Some(now);
-        s.bytes += bytes as u64;
-        let start = *s.since.get_or_insert(now);
+        s.behind = 0;
+        let start = *s.since.get_or_insert_with(|| {
+            s.bytes = 0;
+            now
+        });
         let span = now.duration_since(start);
         if span >= Duration::from_secs(1) {
-            // Payload bytes plus about 5 % for RTP headers and extensions.
+            // What came from `start` until before this frame; plus about 5 % for RTP headers
+            // and extensions.
             let bps = s.bytes * 8 * 1050 / span.as_millis().max(1) as u64;
             s.bps = Some(match s.bps {
-                Some(old) => (old * 3 + bps) / 4,
-                None => bps,
+                Some(old) if span < Duration::from_secs(3) => (old * 3 + bps) / 4,
+                _ => bps,
             });
             s.bytes = 0;
             s.since = Some(now);
         }
+        s.bytes += bytes as u64;
     }
 
-    /// Bitrate of a layer: measured, or the nominal value until a measurement exists.
+    /// Bitrate of a layer: measured, or the nominal value until a measurement exists. A
+    /// screen's is never taken for less than [`SCREEN_LOW`] or [`SCREEN_HIGH`]: what moves
+    /// next has to get through in reasonable time.
     fn bps(&self, layer: usize) -> u64 {
-        match self.layers.borrow().get(layer).and_then(|s| s.bps) {
+        let measured = self.layers.borrow().get(layer).and_then(|s| s.bps);
+        let of = self.rids.len();
+        if self.screen() {
+            let floor = if of > 1 && layer == 0 { SCREEN_LOW } else { SCREEN_HIGH };
+            return measured.map_or(floor, |b| b.max(floor));
+        }
+        match measured {
             Some(b) if b >= 20_000 => b,
-            _ => layer_bps(&self.label, layer, self.rids.len()),
+            _ => layer_bps(&self.label, layer, of),
         }
     }
+
+    /// The layers arriving now, lowest first. A camera's delivered within two seconds. A
+    /// screen where nothing moves delivers nothing at all, so its layers are measured against
+    /// each other: one the sender stopped falls behind while a lower one goes on.
+    fn arriving(&self, now: Instant) -> Vec<usize> {
+        let l = self.layers.borrow();
+        (0..l.len())
+            .filter(|k| {
+                l[*k].seen.is_some_and(|t| match self.screen() {
+                    true => l[*k].behind < 5 || now.duration_since(t) < Duration::from_millis(700),
+                    false => now.duration_since(t) < Duration::from_secs(2),
+                })
+            })
+            .collect()
+    }
 }
+
+/// What a shared screen's layers need at least, however little they send while nothing moves:
+/// a new page of text is 50–100 KB in the small layer and 150–250 KB in the full one.
+const SCREEN_LOW: u64 = 200_000;
+const SCREEN_HIGH: u64 = 1_000_000;
+/// Where the estimate of a viewer's link starts.
+const START_BITRATE: u64 = 800_000;
+/// The estimate at which a screen viewer's link needs no more probing, and what a screen is
+/// sent at, at least, while nothing says that the link is full.
+const SCREEN_ENOUGH: u64 = 2_500_000;
+const SCREEN_START: u64 = 1_000_000;
+/// A screen is paused for a viewer only when its link is full (`Client::tight`) and was too
+/// small for it this long without a break. The estimate is low after every quiet stretch, not because the link is slow but
+/// because little was sent; sending the picture is what raises it (5.1.1).
+const SCREEN_SHORT: Duration = Duration::from_secs(4);
+/// Likewise before it goes down to the small layer (every change costs a whole picture); on a
+/// full link that takes less than half of what is sent, at once.
+const SCREEN_HOLD: Duration = Duration::from_secs(2);
 
 /// Nominal bitrate of a layer (bps), used until it is measured. Matches the encodings the
 /// Magnup apps ask for (voice.dart); `of` 0 or 1 is a single stream.
@@ -2058,6 +2114,12 @@ struct TrackOut {
     /// carry it next to the audio (since when).
     off: bool,
     paused: Option<Instant>,
+    /// A screen: since when its viewer's link has been too small for it ([`SCREEN_SHORT`]).
+    short: Option<Instant>,
+    /// A screen: how long the next pause lasts before it is tried again.
+    rest: Duration,
+    /// A screen: since when its full layer has been too much ([`SCREEN_HOLD`]).
+    high: Option<Instant>,
     /// Audio: the last frames forwarded (RTP time, payload), newest last, sent again inside
     /// the next packets for a viewer that gets RED ([`RED_DEPTH`]).
     prev_audio: std::collections::VecDeque<(u64, Vec<u8>)>,
@@ -2083,6 +2145,9 @@ impl TrackOut {
             last_ts: None,
             off: false,
             paused: None,
+            short: None,
+            rest: Duration::ZERO,
+            high: None,
             prev_audio: std::collections::VecDeque::new(),
             started: None,
             ever_paused: false,
@@ -2124,8 +2189,21 @@ struct Client {
     ice_lost: Option<Instant>,
     /// Last keyframe request sent upstream, per incoming video line and layer.
     keyframe_asked: HashMap<(Mid, Option<Rid>), Instant>,
+    /// Requests that came too soon after the last one: sent when their time comes, unless a
+    /// keyframe arrives first.
+    keyframe_due: HashMap<(Mid, Option<Rid>), Instant>,
     /// What this viewer's link can take (TWCC estimate).
     estimate: Option<u64>,
+    /// Its link was really too full lately: packets lost or held up on the way. The estimate
+    /// alone does not say so; it also falls when little was sent, or on a hiccup (5.1.1).
+    tight: Option<Instant>,
+    /// The shortest round trip seen (ms).
+    rtt_min: f32,
+    /// What its link is known to have carried, and when the estimate was last put back to it.
+    carried: u64,
+    reset: Option<Instant>,
+    /// Since when the estimate has been far below that.
+    fell: Option<Instant>,
     /// When the layers were last chosen, and last moved up.
     allocated: Option<Instant>,
     upgraded: Option<Instant>,
@@ -2189,6 +2267,12 @@ impl Client {
     fn note_stats(&mut self, st: &str0m::stats::PeerStats) {
         let loss = st.ingress_loss_fraction.unwrap_or(0.0).max(st.egress_loss_fraction.unwrap_or(0.0)).clamp(0.0, 1.0);
         let rtt = st.rtt.map(|d| d.as_secs_f32() * 1000.0);
+        if let Some(r) = rtt {
+            self.rtt_min = self.rtt_min.min(r);
+        }
+        if st.egress_loss_fraction.unwrap_or(0.0) > 0.08 || rtt.is_some_and(|r| r > self.rtt_min + 120.0) {
+            self.tight = Some(Instant::now());
+        }
         let (l, r) = match self.link {
             // Smoothed over about three reports: one bad second does not flip the level.
             Some((l0, r0)) => (l0 * 0.6 + loss * 0.4, rtt.map_or(r0, |r| r0 * 0.6 + r * 0.4)),
@@ -2224,10 +2308,12 @@ impl Client {
         // A layer the sender does not have: ask its top one.
         let rid = if t.rids.is_empty() { None } else { rid.filter(|r| t.rids.contains(r)).or_else(|| t.rids.last().copied()) };
         let gap = Duration::from_millis(if screen { 1500 } else { 800 });
-        if self.keyframe_asked.get(&(mid, rid)).is_some_and(|t| t.elapsed() < gap) {
-            tracing::debug!("ses: {} anahtar kare isteği atlandı ({rid:?}, az önce istendi)", self.username);
+        if let Some(asked) = self.keyframe_asked.get(&(mid, rid)).filter(|t| t.elapsed() < gap) {
+            tracing::debug!("ses: {} anahtar kare isteği bekliyor ({rid:?}, az önce istendi)", self.username);
+            self.keyframe_due.insert((mid, rid), *asked + gap);
             return;
         }
+        self.keyframe_due.remove(&(mid, rid));
         if let Some(mut w) = self.rtc.writer(mid) {
             if w.request_keyframe(rid, kind).is_ok() {
                 tracing::debug!("ses: {} kişisinden anahtar kare istendi ({rid:?})", self.username);
@@ -2261,6 +2347,7 @@ impl Client {
             /// Chosen position in `avail`; None: paused.
             at: Option<usize>,
         }
+        let tight = self.tight.is_some_and(|t| now.duration_since(t) < Duration::from_secs(5));
         let mut audio = 0u64;
         let mut picks: Vec<Pick> = Vec::new();
         for (i, o) in self.tracks_out.iter_mut().enumerate() {
@@ -2281,10 +2368,7 @@ impl Client {
                 continue;
             }
             o.off = false;
-            let avail: Vec<usize> = {
-                let layers = t.layers.borrow();
-                (0..layers.len()).filter(|k| layers[*k].seen.is_some_and(|x| now.duration_since(x) < Duration::from_secs(2))).collect()
-            };
+            let avail = t.arriving(now);
             if avail.is_empty() {
                 continue;
             }
@@ -2310,6 +2394,29 @@ impl Client {
         }
         picks.sort_by_key(|p| if p.t.label == "screen" { 0 } else { 1 });
         let bps = |p: &Pick, at: usize| p.t.bps(p.avail[at]);
+        // A screen's viewer: an estimate that fell far below what the link carried, with
+        // nothing lost or held up, is a mistake (long quiet stretches and bursts mislead it)
+        // that would take it half a minute to grow out of. It starts again from there.
+        if let Some(est) = self.estimate.filter(|_| picks.iter().any(|p| p.t.screen())) {
+            let low = est * 2 < self.carried;
+            if !low || tight {
+                self.fell = None;
+            }
+            // A link that really shrank says so (losses, delay) within two reports.
+            let sure = self.reset.is_none() || now.duration_since(*self.fell.get_or_insert(now)) > STATS_EVERY * 2;
+            if tight {
+                self.carried = self.carried.min(est);
+            } else if low && !sure {
+                // Wait and see.
+            } else if low && self.reset.is_none_or(|t| now.duration_since(t) > Duration::from_secs(8)) {
+                tracing::debug!("ses: {} hat tahmini {est} → {}", self.username, self.carried);
+                self.rtc.bwe().reset(Bitrate::bps(self.carried));
+                self.estimate = Some(self.carried);
+                self.reset = Some(now);
+            } else {
+                self.carried = self.carried.max(est.min(SCREEN_ENOUGH));
+            }
+        }
         match self.estimate {
             None => {
                 // No estimate yet: start low (pictures appear at once), and if the
@@ -2329,10 +2436,25 @@ impl Client {
                     let o = &mut self.tracks_out[p.out];
                     let paused = o.paused;
                     let fresh = !o.ever_paused && now.duration_since(*o.started.get_or_insert(now)) < PICTURE_GRACE;
-                    let fits = match paused {
+                    let mut fits = match paused {
                         Some(t) => budget >= need + need * 15 / 100 && now.duration_since(t) > Duration::from_secs(3),
                         None => fresh || budget >= need,
                     };
+                    if p.t.screen() {
+                        if (fits && paused.is_none()) || !tight {
+                            // Paused, and the link is quiet again: tried again, after a longer
+                            // rest each time it did not fit.
+                            o.short = None;
+                            fits |= paused.is_none_or(|t| {
+                                let rested = now.duration_since(t);
+                                rested > o.rest * 3 || (rested > o.rest && budget * 3 >= need * 2)
+                            });
+                        } else if paused.is_none() {
+                            // Full, and not even two thirds of it fit: the voice suffers.
+                            let hold = if budget * 3 < need * 2 { SCREEN_SHORT / 4 } else { SCREEN_SHORT };
+                            fits = now.duration_since(*o.short.get_or_insert(now)) < hold;
+                        }
+                    }
                     if fits {
                         budget -= need;
                     } else {
@@ -2350,7 +2472,11 @@ impl Client {
                         }
                         let next = at + 1;
                         let extra = bps(p, next) as i64 - bps(p, at) as i64;
-                        let current = self.tracks_out[p.out].layer.and_then(|l| p.avail.iter().position(|x| *x == l)).unwrap_or(0);
+                        // (A step up that waits for its keyframe counts as made: taken back
+                        // after a second and tried again later, it never happened with a
+                        // sender that was slow to answer; 5.1.1.)
+                        let o = &self.tracks_out[p.out];
+                        let current = o.layer.map(|l| l.max(o.target)).and_then(|l| p.avail.iter().position(|x| *x == l)).unwrap_or(0);
                         // Going above what is sent now needs 15 % headroom and a pause
                         // since the last step up, so the picture does not flap.
                         let up = next > current;
@@ -2369,6 +2495,19 @@ impl Client {
                 if moved_up {
                     self.upgraded = Some(now);
                 }
+                for p in picks.iter_mut().filter(|p| p.t.screen()) {
+                    let Some(at) = p.at else { continue };
+                    let o = &mut self.tracks_out[p.out];
+                    let sent = o.layer.map(|l| l.max(o.target)).and_then(|l| p.avail.iter().position(|x| *x == l)).unwrap_or(0).min(p.cap);
+                    if at >= sent {
+                        o.high = None;
+                        continue;
+                    }
+                    let since = *o.high.get_or_insert(now);
+                    if !tight || (now.duration_since(since) < SCREEN_HOLD && est * 2 > p.t.bps(p.avail[sent])) {
+                        p.at = Some(sent);
+                    }
+                }
             }
         }
         let mut asks = Vec::new();
@@ -2381,6 +2520,8 @@ impl Client {
                     tracing::debug!("ses: {} için {}|{} duraklatıldı (tahmin {:?})", self.username, p.t.origin_name, p.t.label, self.estimate);
                     o.ever_paused = true;
                     o.paused = Some(now);
+                    o.short = None;
+                    o.rest = (o.rest * 2).clamp(Duration::from_secs(10), Duration::from_secs(40));
                     o.layer = None;
                 }
                 continue;
@@ -2409,8 +2550,20 @@ impl Client {
         // picture together overflowed the router's queue at every keyframe (freezes of 3–4 s,
         // docs/MEDYA-TESTLERI.md). Probing stays below 85 % of the estimate; the estimate still
         // grows from there and the picture still steps up.
-        let wanted = desired_bps + desired_bps / 10;
-        let probe_cap = self.estimate.map_or(wanted, |e| (e * 85 / 100).max(current_bps));
+        let mut wanted = desired_bps + desired_bps / 10;
+        // A screen (5.1.1): a new page goes out at the speed of the link, not at the screen's
+        // average (almost nothing while it stands still). The link is probed until it is known
+        // to carry that, then left alone.
+        let mut least = current_bps;
+        if let Some(p) = picks.iter().find(|p| p.t.screen()) {
+            let est = self.estimate.unwrap_or(0);
+            let age = self.tracks_out[p.out].started.map_or(Duration::ZERO, |t| now.duration_since(t));
+            let start = if age < PICTURE_GRACE || !tight { SCREEN_START } else { 0 };
+            least = current_bps.max(start);
+            bwe.set_current_bitrate(Bitrate::bps(least.max(est * 90 / 100)));
+            wanted = if est < SCREEN_ENOUGH { wanted.max(SCREEN_ENOUGH) } else { 0 };
+        }
+        let probe_cap = self.estimate.map_or(wanted, |e| (e * 85 / 100).max(least));
         bwe.set_desired_bitrate(Bitrate::bps(wanted.min(probe_cap)));
         asks
     }
@@ -2462,7 +2615,7 @@ fn new_rtc(addr: SocketAddr, tcp: bool) -> Rtc {
         .set_ice_lite(true)
         .clear_codecs()
         .enable_vp8(true)
-        .enable_bwe(Some(Bitrate::kbps(800)))
+        .enable_bwe(Some(Bitrate::bps(START_BITRATE)))
         .set_reordering_size_audio(REORDER_AUDIO)
         .set_reordering_size_video(REORDER_VIDEO)
         // Round trip and loss for the connection quality (4.2).
@@ -2704,6 +2857,11 @@ impl Sfu {
                     keyframes.push((tin.origin, tin.mid, tin.rids.get(t.target).copied()));
                 }
             }
+            for ((mid, rid), at) in &c.keyframe_due {
+                if *at <= now {
+                    keyframes.push((*key, *mid, *rid));
+                }
+            }
             keyframes.extend(c.allocate(now));
             if c.wants_negotiation() {
                 negotiate.push(*key);
@@ -2916,6 +3074,12 @@ impl Sfu {
                     created: Instant::now(),
                     ice_lost: None,
                     keyframe_asked: HashMap::new(),
+                    keyframe_due: HashMap::new(),
+                    tight: None,
+                    rtt_min: f32::MAX,
+                    carried: START_BITRATE,
+                    reset: None,
+                    fell: None,
                     estimate: None,
                     allocated: None,
                     upgraded: None,
@@ -3200,6 +3364,7 @@ fn drive(client: &mut Client, udp: &UdpSocket, tcp: &TcpOut, props: &mut Vec<(u6
                         let layer = if tin.rids.is_empty() { Some(0) } else { d.rid.and_then(|r| tin.rids.iter().position(|x| *x == r)) };
                         if is_keyframe(&d) {
                             tracing::trace!("ses: {} anahtar kare gönderdi ({:?})", client.username, d.rid);
+                            client.keyframe_due.remove(&(d.mid, d.rid));
                         }
                         if let Some(k) = layer {
                             tin.note(k, d.data.len(), Instant::now());
@@ -3378,6 +3543,68 @@ fn forward(c: &mut Client, origin: u64, d: &MediaData) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{TrackIn, LayerStat, SCREEN_HIGH, SCREEN_LOW};
+    use std::time::{Duration, Instant};
+
+    fn line(label: &str, rids: &[&str]) -> TrackIn {
+        TrackIn {
+            origin: 1,
+            origin_name: "a".into(),
+            mid: "2".into(),
+            kind: str0m::media::MediaKind::Video,
+            label: label.into(),
+            rids: rids.iter().map(|r| (*r).into()).collect(),
+            layers: std::cell::RefCell::new(vec![LayerStat::default(); rids.len().max(1)]),
+        }
+    }
+
+    /// 5.1.1: a shared screen sends a large frame when something on it changes. Each one,
+    /// taken for a second's worth, made the screen look too much for the viewer's link, and
+    /// it was paused.
+    #[test]
+    fn a_screen_is_measured_with_its_pauses() {
+        let t0 = Instant::now();
+        let t = line("screen", &["l", "h"]);
+        for i in 0..5 {
+            t.note(0, 70_000, t0 + Duration::from_secs(4 * i));
+            t.note(1, 1_000_000, t0 + Duration::from_secs(4 * i));
+        }
+        assert_eq!(t.bps(0), SCREEN_LOW, "70 KB every 4 s is 147 kbit/s: the least kept free for a page");
+        assert!((2_000_000..2_200_000).contains(&t.bps(1)), "{}", t.bps(1));
+        assert_eq!(line("screen", &["l", "h"]).bps(1), SCREEN_HIGH, "not measured yet");
+        // A camera as before: steady frames, and a pause starts the measurement again.
+        let c = line("camera", &["l", "m", "h"]);
+        for i in 0..100 {
+            c.note(0, 1_000, t0 + Duration::from_millis(50 * i));
+        }
+        let steady = c.bps(0);
+        assert!((160_000..176_000).contains(&steady), "{steady}");
+        c.note(0, 1_000, t0 + Duration::from_secs(60));
+        assert_eq!(c.bps(0), steady);
+    }
+
+    /// A screen where nothing moves is still there for whoever starts to watch; a layer the
+    /// sender stopped is not.
+    #[test]
+    fn a_still_screen_is_there_and_a_stopped_layer_is_not() {
+        let t0 = Instant::now();
+        let t = line("screen", &["l", "h"]);
+        assert!(t.arriving(t0).is_empty(), "nothing yet");
+        t.note(0, 10, t0);
+        t.note(1, 10, t0);
+        let later = t0 + Duration::from_secs(600);
+        assert_eq!(t.arriving(later), [0, 1]);
+        for i in 0..6 {
+            t.note(0, 10, later + Duration::from_millis(125 * i));
+        }
+        assert_eq!(t.arriving(later + Duration::from_secs(1)), [0]);
+        t.note(1, 10, later + Duration::from_secs(2));
+        assert_eq!(t.arriving(later + Duration::from_secs(2)), [0, 1], "back again");
+        let c = line("camera", &["l"]);
+        c.note(0, 10, t0);
+        assert!(c.arriving(t0 + Duration::from_secs(3)).is_empty(), "a camera that stopped");
+    }
+
     /// Only a binding request with a USERNAME names a client; anything else is not looked
     /// up at all.
     #[test]

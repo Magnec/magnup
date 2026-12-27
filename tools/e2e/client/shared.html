@@ -1,0 +1,38 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><title>Paylasilan sayfa</title>
+<style>body{margin:0;background:#fff;font:18px/1.5 sans-serif;overflow:hidden}#code{position:fixed;top:0;left:0;z-index:9}#t{padding:80px 30px;columns:2}canvas{display:block}</style>
+<canvas id="code" width="1280" height="64"></canvas><div id="t"></div><canvas id="v" width="1280" height="600" hidden></canvas>
+<script>
+// A page to share in the tests. The strip on top holds the time it was drawn (32 bits of
+// Date.now(), black or white blocks of 40 px), so a viewer can tell how old what it sees is.
+const g = document.getElementById('code').getContext('2d');
+const words = 'ekran paylaşımı donmadan sürsün diye uzun bir metin yazıyoruz burada her satır okunabilir kalmalı'.split(' ');
+let n = 0, timer = 0, S = {drawn: 0};
+function stamp() {
+  const t = Date.now() >>> 0;
+  for (let i = 0; i < 32; i++) { g.fillStyle = (t >>> (31 - i)) & 1 ? '#000' : '#fff'; g.fillRect(i * 40, 0, 40, 64); }
+  S.drawn = t;
+}
+function text() {
+  let s = '';
+  for (let i = 0; i < 700; i++) s += words[(i * 7 + n * 3 + (i % 5) * n) % words.length] + ' ';
+  document.getElementById('t').textContent = s; n++;
+}
+// still: nothing moves. page: a new page of text every `ms`. video: 30 frames a second.
+S.mode = (m, ms) => {
+  clearInterval(timer);
+  const v = document.getElementById('v'); v.hidden = m !== 'video'; document.getElementById('t').hidden = m === 'video';
+  const step = () => {
+    if (m === 'video') {
+      const c = v.getContext('2d'); n++;
+      const f = c.createLinearGradient(0, 0, 1280, 600);
+      for (let i = 0; i < 6; i++) f.addColorStop(i / 5, `hsl(${(n * 3 + i * 60) % 360} 70% 50%)`);
+      c.fillStyle = f; c.fillRect(0, 0, 1280, 600);
+      for (let i = 0; i < 60; i++) { c.fillStyle = `hsl(${i * 6} 80% 40%)`; c.beginPath(); c.arc((i * 97 + n * (3 + i % 7)) % 1280, (i * 53 + n * (2 + i % 5)) % 600, 24, 0, 7); c.fill(); }
+    } else text();
+    stamp();
+  };
+  step();
+  if (m !== 'still') timer = setInterval(step, m === 'video' ? 33 : ms);
+};
+S.mode('still');
+</script></html>

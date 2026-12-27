@@ -198,3 +198,39 @@ python3 tools/e2e/run.py --list
 nice -n -10 python3 tools/e2e/run.py call_voice loss5 loss10 blackout bw1000_video --out sonuc.json
 python3 tools/e2e/run.py webui_call --web app/build/web
 ```
+
+## 7. Ekran paylaşımının takılması (5.1.1, 2026-12-27)
+
+**Şikâyet:** web'den ekran paylaşırken görüntü bazen takılıyor.
+
+**Neden önceki ölçümde görülmedi:** `run.py screen` durmadan değişen yapay bir resim paylaşıyordu. Gerçek
+paylaşım öyle değil: sayfa durur, sonra birden değişir. `tools/e2e/screen_share.py` `getDisplayMedia` ile
+gerçek bir sekme paylaşır; sayfanın üstündeki şeritte çizildiği an yazılıdır, izleyen onu okur. Böylece
+izleyenin ne kadar geride kaldığı ölçülür.
+
+**Kök neden (sunucu, `voice.rs` `allocate`):**
+
+1. Duran ekran az veri gönderir, izleyenin bant tahmini düşer (temiz ağda 150–300 kbit/s'ye). Sayfa değişince
+   sunucu "sığmaz" deyip paylaşımı duraklatıyor, geri dönmesi tahminin büyümesini bekliyordu.
+2. Seyrek ve büyük kareler tek başına bir saniyelik hız sayılıyor, ekran olduğundan pahalı görünüyordu.
+3. Üst kaliteye geçiş, tam kare 1 saniyede gelmezse iptal edilip yeniden başlıyordu.
+4. "Az önce istendi" diye atlanan tam kare isteği unutuluyordu.
+
+**Yeni kural:** ekran ancak hat gerçekten doluysa (kayıp %8'in ya da gidiş-dönüş en iyi değerin 120 ms
+üstünde) ve yetersizlik sürüyorsa duraklar; dinlenip yeniden denenir. Kaybı ve gecikmesi olmayan bir hatta
+4 saniye düşük kalan tahmin, hattın önceden taşıdığı değere geri alınır. Kameraların kuralları değişmedi.
+
+| Senaryo (izleyenin en uzun donması, saniye) | 5.1.0 | 5.1.1 |
+|---|---:|---:|
+| Temiz ağ, saniyede bir değişen sayfa | 8 (ölçüm boyunca hiç görüntü yok) | 1,6–2,0 |
+| Temiz ağ, kaydırılan metin | 2,6–10,1 | 1,1 |
+| Başka pencereden dönüş | 9,2–9,5 | 1,5–2,0 |
+| Paylaşanın ağı 2 s kesildi (kesinti dahil) | 11,5 | 2,4 |
+| İzleyende 1 Mbit/s | 3,3 | 1,8–4,6 |
+| İzleyende 300 kbit/s | 23 (duraklatılmış, ses önce) | 25 (duraklatılmış, ses önce) |
+
+Kameralı arama, 1 Mbit/s ve 300 kbit/s görüntülü arama ve dört kişilik oda 5.1.0 ile aynı.
+
+**Bilinen sınırlar:** 1 Mbit/s'nin altında ekran birkaç saniye geriden gelebilir. Hat 300 kbit/s'ye *aniden*
+düştüğü ilk saniyelerde seste kısa bozulma olabilir (25 saniyede %1,4–4; 5.1.0'da %0,3–1). Ölçümler başsız
+Chrome ve 2 çekirdekli makineyle; gerçek kullanıcı ağında ve Safari/Firefox'ta denenmedi.

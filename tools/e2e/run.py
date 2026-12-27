@@ -172,7 +172,7 @@ class Relay:
 
 
 class Browser:
-    def __init__(self, chrome, speech, headless=True):
+    def __init__(self, chrome, speech, headless=True, more=(), without=()):
         from playwright.sync_api import sync_playwright
 
         self.pw = sync_playwright().start()
@@ -184,7 +184,9 @@ class Browser:
             "--disable-features=WebRtcHideLocalIpsWithMdns",
             "--enable-blink-features=MediaStreamInsertableStreams",
             "--no-sandbox",
+            *more,
         ]
+        args = [x for x in args if x not in without]
         self.browser = self.pw.chromium.launch(executable_path=chrome, headless=headless, args=args)
         self.pages = []
 

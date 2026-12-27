@@ -5,6 +5,11 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.1.1 — 2026-12-27
+
+- **Screen sharing no longer freezes:** a screen where nothing moves sends little; the server took that for a slow link on the viewer's side, and paused the share for seconds when something changed. It now pauses only on a link that is really full. On a clean network the longest freeze went from 8–20 seconds to about 2. Coming back from another tab shows the picture in 2 seconds instead of 9, and the quality no longer goes back and forth.
+- The message box's bold, italic and link buttons are on the left again, in line with the text.
+
 ## 5.1.0 — 2026-12-26
 
 - **Ask the team from Support:** without leaving the conversation an agent asks in a chat channel ("do we have this one?"), with the customer's photo if they like; answers given there, photos included, come back to the conversation as private notes. The customer's name and number are not sent to the channel, and the customer never sees the notes. An answer edited or deleted in the channel changes in the note too. End-to-end encrypted channels cannot be used.
