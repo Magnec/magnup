@@ -103,14 +103,18 @@ def login(page, base, name, out, tag):
     if user is None:
         page.screenshot(path=str(out / f"{tag}-login-missing.png"))
         raise RuntimeError("login form not found; labels: " + "; ".join(labels(page)[:40]))
+    # A field takes a moment to take the keyboard after a click: typed at once, the first
+    # letter would be lost.
     user.click()
-    page.keyboard.type(name)
+    time.sleep(0.3)
+    page.keyboard.type(name, delay=20)
     pw = find(page, ["Parola", "Password"])
     if pw is not None:
         pw.click()
     else:
         page.keyboard.press("Tab")
-    page.keyboard.type("parola123")
+    time.sleep(0.3)
+    page.keyboard.type("parola123", delay=20)
     page.keyboard.press("Enter")
     # Logged in once the login form is gone.
     for _ in range(60):
