@@ -84,6 +84,7 @@ Türkçe kısaltmalar (`10dk`, `2sa`, `1g`, `1hf`) da kabul edilir; ipuçlarınd
 | /kim | **/whois** |
 | /tema | **/theme** |
 | /np | /np |
+| (5.3) | /vip, /devip |
 
 IRC ağlarında zaten İngilizce IRC komutları geçer; değişmez (`/leave` IRC'de `PART` olarak gider, `/part` da IRC komutu olarak çalışmaya devam eder).
 

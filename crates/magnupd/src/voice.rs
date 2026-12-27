@@ -1477,6 +1477,32 @@ pub fn leave_everything(app: &App, user: i64) {
     }
 }
 
+/// A new username (5.3): the room someone is in, and their call, show it at once.
+pub fn renamed(app: &App, user: i64, name: &str) {
+    for c in app.voice.calls.lock().unwrap().values_mut() {
+        if c.caller == user {
+            c.caller_name = name.into();
+        }
+        if c.callee == user {
+            c.callee_name = name.into();
+        }
+    }
+    let rooms: Vec<String> = {
+        let mut rooms = app.voice.rooms.lock().unwrap();
+        let mut hit = Vec::new();
+        for (key, r) in rooms.iter_mut() {
+            for part in r.parts.iter_mut().filter(|p| p.user == user) {
+                part.username = name.into();
+                hit.push(key.clone());
+            }
+        }
+        hit
+    };
+    for r in rooms {
+        broadcast_state(app, &r);
+    }
+}
+
 /// Writes finished stays to `voice_sessions` (minute job; karar 0047). Calls (`call:…`)
 /// are not counted.
 pub fn flush_sessions(app: &App) {

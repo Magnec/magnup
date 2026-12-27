@@ -467,7 +467,7 @@ A method outside the list answers `forbidden`, and `msg` names the missing scope
 | `dm` | Özel mesaj gönderme | `msg.send` and `msg.schedule` to `@user`, `fun.send` |
 | `threads` | Alt başlık açma | `msg.send` with `thread` |
 | `commands` | Eğik çizgi komutları | `command.register`, `command.list`, `command.run`, `interaction.*` |
-| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `role.create/update/delete/reorder` |
+| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `channel.vip`, `role.create/update/delete/reorder` |
 | `channels` | Kanal açma ve düzenleme | `channel.join` that creates a channel, `channel.update/delete/reorder/topic`, overrides, categories |
 | `moderation` | Moderasyon | `channel.kick`, `channel.ban`, `channel.unban`, `channel.mute`, `channel.purge`, `channel.purge.preview` |
 | `games` | Oyun daveti | `game.*` (opening tables, inviting people), `tourney.*` |

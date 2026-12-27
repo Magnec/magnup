@@ -94,6 +94,10 @@ String? get pageOrigin => web.window.location.origin;
 String? get guestKey => web.window.sessionStorage.getItem('magnup.guest');
 void forgetGuestKey() => web.window.sessionStorage.removeItem('magnup.guest');
 
+/// The key of the game table's link this page was opened with (5.3).
+String? get tableKey => web.window.sessionStorage.getItem('magnup.table');
+void forgetTableKey() => web.window.sessionStorage.removeItem('magnup.table');
+
 /// The token of a guest waiting at the door in this tab.
 String? get guestWaitKept => web.window.sessionStorage.getItem('magnup.guest.wait');
 void keepGuestWait(String? token) => token == null ? web.window.sessionStorage.removeItem('magnup.guest.wait') : web.window.sessionStorage.setItem('magnup.guest.wait', token);

@@ -20,6 +20,7 @@ pub mod http;
 pub mod jobs;
 pub mod hooks;
 pub mod hub;
+pub mod letters;
 pub mod mail;
 pub mod passkeys;
 pub mod perms;
@@ -317,6 +318,16 @@ impl App {
         self.mailer.read().unwrap().clone()
     }
 
+    /// Whose letters the server's e-mails are, and how they look (5.3).
+    pub fn letter_sender(&self) -> letters::Sender {
+        let st = self.settings();
+        let icon = st.brand.icon.as_deref().filter(|f| !f.contains(['/', '\\'])).and_then(|f| {
+            let mime = if f.ends_with(".png") { "image/png" } else { "image/jpeg" };
+            std::fs::read(self.brand_dir().join(f)).ok().map(|b| (mime, b))
+        });
+        letters::Sender { design: letters::design_or_default(&st.mail.design), name: st.name.clone(), url: self.public_url(), icon }
+    }
+
     pub fn public_url(&self) -> String {
         self.public_url.clone()
     }
@@ -373,7 +384,7 @@ impl App {
         // 4.2 (docs/OZELLIKLER-4-2.md): every public channel in everyone's list,
         // `channel.hide`, saved messages on the server, the media tab, `ready.stats`.
         // End-to-end encrypted private channels (karar 0061 §B, PROTOCOL §39).
-        for f in ["public_channels", "channel_hide", "saved", "media", "stats", "e2ee_channels"] {
+        for f in ["public_channels", "channel_hide", "saved", "media", "stats", "e2ee_channels", "vip", "table_links"] {
             features.push(f.into());
         }
         // The support centre (5.0, karar 0062, PROTOCOL §41), only where it is turned on.

@@ -202,7 +202,7 @@ pub(crate) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             let c = app.db.lock().unwrap();
             let (row, info) = member_channel(&c, me.id, s(p, "name")?)?;
             let mut out = serde_json::Map::new();
-            for (uid, uname, _, _) in db::members(&c, row.id)? {
+            for (uid, uname, ..) in db::members(&c, row.id)? {
                 out.insert(uname, super::e2ee::user_devices(&c, uid)?);
             }
             Ok(json!({"id": info.id, "epoch": info.epoch, "members": out}))

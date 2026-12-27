@@ -765,18 +765,29 @@ class AppState extends ChangeNotifier {
   /// The key of the guest link this page was opened with (5.2); until it is used.
   String? pendingGuest;
 
+  /// The key of the game table's link this page was opened with (5.3), until the table is
+  /// open; and what the server said about it (`auth.table`).
+  String? pendingTable;
+  Map<String, dynamic>? tableCall;
+
   /// A mark of the link the visit in this browser came by: opening it again goes back in
   /// without a question.
   String? guestLinkUsed;
 
   /// Opened with a guest link: this server's login screen, with that link's place on it.
   void _webGuestLink() {
-    final key = plat.guestKey;
+    final table = plat.tableKey;
+    final key = table ?? plat.guestKey;
     if (key == null || key.isEmpty) return;
     final here = Uri.tryParse(plat.pageOrigin ?? '')?.host;
     final s = sessions.values.where((x) => x.isMagnup && x.info.magnup!.host.split(':').first == here).firstOrNull;
     if (s == null) return;
-    pendingGuest = key;
+    if (table != null) {
+      pendingTable = table;
+      plat.forgetGuestKey();
+    } else {
+      pendingGuest = key;
+    }
     selectedAccount = s.info.id;
     selectedBuffer = '';
     // Reloaded while waiting at the door: back into the line (else `AuthRequired` does it).
@@ -2639,7 +2650,7 @@ class AppState extends ChangeNotifier {
     profileAltNick = '';
     profileRealName = '';
     profileAbout = '';
-    guestLinkUsed = pendingGuest = null;
+    guestLinkUsed = pendingGuest = pendingTable = null;
     _ircAvatarId = null;
     _ircAvatarFor = null;
     toured.clear();

@@ -353,11 +353,13 @@ pub struct MailSettings {
     pub from_addr: String,
     pub from_name: String,
     pub smtp: Option<SmtpConfig>,
+    /// How the mails look (5.3, [`crate::letters::DESIGNS`]).
+    pub design: String,
 }
 
 impl Default for MailSettings {
     fn default() -> Self {
-        MailSettings { mode: "none".into(), from_addr: String::new(), from_name: "Magnup".into(), smtp: None }
+        MailSettings { mode: "none".into(), from_addr: String::new(), from_name: "Magnup".into(), smtp: None, design: crate::letters::DESIGNS[0].into() }
     }
 }
 

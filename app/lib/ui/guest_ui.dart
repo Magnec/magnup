@@ -18,6 +18,8 @@ import 'games_ui.dart' show TableTile, joinTable, openTables, showCreateTable;
 import 'magnup_pages.dart' show EmptyPage;
 import 'scope.dart';
 import 'server_brand.dart';
+import 'game_room.dart' show botsOf;
+import 'table_link.dart';
 import 'server_rail.dart';
 import 'theme.dart';
 import 'thread_panel.dart';
@@ -256,6 +258,17 @@ class _GuestPageState extends State<GuestPage> {
 
   AccountSession get s => widget.session;
 
+  /// Came by a table's link (5.3): straight to a seat there.
+  void _sit(AppState app, GuestVisit g) {
+    final t = s.tables[g.table];
+    if (app.pendingTable == null || app.pendingGuest != null || t == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || app.pendingTable == null) return;
+      app.dropTableLink();
+      if (g.allows('play')) sitDown(context, s.info.id, t);
+    });
+  }
+
   /// Opened another link while a visit was still on: which one?
   void _otherLink(AppState app) {
     if (app.pendingGuest == null || _asking) return;
@@ -278,6 +291,7 @@ class _GuestPageState extends State<GuestPage> {
         await app.magnupLogout(s.info.id);
       } else {
         app.dropGuestLink();
+        if (app.pendingTable != null) app.dropTableLink();
       }
       _asking = false;
     });
@@ -288,6 +302,7 @@ class _GuestPageState extends State<GuestPage> {
     final app = AppScope.of(context);
     final g = s.guest!;
     _otherLink(app);
+    _sit(app, g);
     return LayoutBuilder(builder: (context, c) {
       final phone = c.maxWidth < 600;
       final wide = c.maxWidth >= 860;
@@ -514,7 +529,8 @@ class _GuestTable extends StatelessWidget {
     if (t == null) return EmptyPage(icon: Icons.sports_esports_outlined, title: l10n.guestTableLoading, text: l10n.guestTableLoadingText);
     final seats = (t['seats'] as List<dynamic>? ?? const []).cast<String?>();
     final mine = usersOf(t).contains(s.nick);
-    final free = t['status'] == 'waiting' && seats.contains(null) && s.guest!.allows('play');
+    // While a game is on, a computer's place (5.3).
+    final free = s.guest!.allows('play') && (t['status'] == 'waiting' ? seats.contains(null) : t['status'] == 'playing' && botsOf(t).contains(true));
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),

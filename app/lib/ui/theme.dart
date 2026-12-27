@@ -444,7 +444,7 @@ class MagnupColors {
         'Sop' => sop,
         'Aop' => aop,
         'Op' => op,
-        'Voice' => voice,
+        'Voice' || 'Vip' => voice,
         _ => muted,
       };
 
@@ -460,6 +460,7 @@ class MagnupColors {
         'Aop' => 'AOP',
         'Op' => 'OP',
         'Voice' => 'Voice',
+        'Vip' => 'VIP',
         _ => l10n.roleUsers,
       };
 

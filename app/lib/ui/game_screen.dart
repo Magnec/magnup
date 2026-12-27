@@ -28,6 +28,7 @@ import 'scope.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
 import 'guest_ui.dart';
+import 'table_link.dart';
 
 /// Opens the table full screen. Joins as a spectator when not seated.
 Future<void> openGame(BuildContext context, String accountId, int id) async {
@@ -480,6 +481,8 @@ class _GameScreenState extends State<GameScreen> {
           ),
         );
         if (pick != null) await _call('game.kick', {'user': pick});
+      case 'link':
+        await showTableLink(context, s, widget.id);
       case 'guest':
         // The host opens the waiting table to guests, then sends the link.
         if (t['guests'] != true) {
@@ -583,12 +586,14 @@ class _TopBar extends StatelessWidget {
             badge: chatUnread,
             onTap: onPanel,
           ),
+        if (!phone && canShareTable(session, t)) _BarButton(icon: Icons.link_rounded, label: l10n.tableLinkShare, onTap: () => onMenu('link')),
         PopupMenuButton<String>(
           tooltip: l10n.gTableMenu,
           color: const Color(0xFF231A14),
           icon: const Icon(Icons.more_vert_rounded, color: GameMat.textOnRoom),
           onSelected: onMenu,
           itemBuilder: (_) => [
+            if (canShareTable(session, t)) _item('link', Icons.link_rounded, l10n.tableLinkTitle),
             _item('rules', Icons.menu_book_outlined, l10n.pageRules),
             _item('sound', GameSounds.muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, GameSounds.muted ? l10n.gSoundsOn : l10n.gSoundsOff),
             if ((t['kind'] == 'chess' || t['kind'] == 'dama') && status == 'playing' && you != null) _item('draw', Icons.handshake_outlined, l10n.gOfferDraw),
@@ -996,6 +1001,16 @@ class _WaitingRoom extends StatelessWidget {
                 Text(l10n.gSitToJoin, style: const TextStyle(color: GameMat.mutedOnRoom)),
               ] else
                 _Dots(text: l10n.gWaitingHost),
+              if (canShareTable(session, t)) ...[
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  key: const Key('tableShare'),
+                  onPressed: () => showTableLink(context, session, (t['id'] as num).toInt()),
+                  style: OutlinedButton.styleFrom(foregroundColor: GameMat.gold, side: BorderSide(color: GameMat.gold.withValues(alpha: 0.5)), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12)),
+                  icon: const Icon(Icons.link_rounded, size: 19),
+                  label: Text(l10n.tableLinkShare),
+                ),
+              ],
             ]),
           ),
         ),

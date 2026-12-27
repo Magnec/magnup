@@ -157,7 +157,7 @@ pub(crate) fn join_and_tell(app: &App, c: &Connection, ch: &db::ChannelRow, u: i
     }
     app.hub.send_user(u, &event("channel.joined", json!({"state": state, "presence": presence, "users": users_json})), None);
     let others: Vec<i64> = db::member_ids(c, ch.id)?.into_iter().filter(|x| *x != u).collect();
-    let frame = event("member.joined", json!({"channel": ch.name, "member": member_proto(&urow.username, "member", None), "user": urow.to_proto(&pu)}));
+    let frame = event("member.joined", json!({"channel": ch.name, "member": member_proto(&urow.username, "member", None, false), "user": urow.to_proto(&pu)}));
     app.hub.send_users(&others, &frame, None);
     Ok(())
 }

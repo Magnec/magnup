@@ -465,7 +465,7 @@ yetkinin eksik olduğunu söyler:
 | `dm` | Özel mesaj gönderme | `msg.send` ve `msg.schedule` ile `@kişi`, `fun.send` |
 | `threads` | Alt başlık açma | `msg.send` ile `thread` |
 | `commands` | Eğik çizgi komutları | `command.register`, `command.list`, `command.run`, `interaction.*` |
-| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `role.create/update/delete/reorder` |
+| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `channel.vip`, `role.create/update/delete/reorder` |
 | `channels` | Kanal açma ve düzenleme | yeni kanal açan `channel.join`, `channel.update/delete/reorder/topic`, izinler, kategoriler |
 | `moderation` | Moderasyon | `channel.kick`, `channel.ban`, `channel.unban`, `channel.mute`, `channel.purge`, `channel.purge.preview` |
 | `games` | Oyun daveti | `game.*` (masa açmak, kişiyi oyuna çağırmak), `tourney.*` |

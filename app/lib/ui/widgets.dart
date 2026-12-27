@@ -259,6 +259,7 @@ class RoleIcon extends StatelessWidget {
       'Aop' => Icon(Icons.star_rounded, size: size + 2, color: color),
       'Op' => Icon(Icons.diamond, size: size, color: color),
       'Voice' => Icon(Icons.mic, size: size, color: color),
+      'Vip' => Icon(Icons.add_circle_rounded, size: size, color: color, semanticLabel: 'VIP'),
       _ => SizedBox(width: size, height: size),
     };
   }

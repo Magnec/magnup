@@ -189,6 +189,10 @@ pub struct Member {
     pub user: String,
     pub role: String,
     pub muted_until: Option<i64>,
+    /// VIP in this channel (5.3), like IRC's +v: listed above everyone else online. A mark
+    /// only; it opens nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vip: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

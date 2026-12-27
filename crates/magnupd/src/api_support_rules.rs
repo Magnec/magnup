@@ -575,19 +575,26 @@ fn send_mails(app: &App, c: &Connection, ws: i64, conv: i64, mails: Vec<(String,
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let en = serde_json::from_str::<Value>(&settings).is_ok_and(|s| s["lang"] == "en");
+    let lang = if en { crate::i18n::EN } else { crate::i18n::TR };
+    let sender = app.letter_sender();
     let Ok(rt) = tokio::runtime::Handle::try_current() else { return Ok(()) };
     for (to, text, rule) in mails {
         // One line in the subject, whatever the names hold.
         let subject: String = format!("[{name}] {rule}").chars().map(|c| if c.is_control() { ' ' } else { c }).take(150).collect();
-        let lead = if text.is_empty() { String::new() } else { format!("{text}\n\n") };
-        let body = if en {
-            format!("{lead}Customer: {who}\nChannel: {inbox}\nConversation: #{conv}\n\nOpen it in Support: {}\n\nThe rule \"{rule}\" of {name} sent this mail.\n", app.public_url())
-        } else {
-            format!("{lead}Müşteri: {who}\nKanal: {inbox}\nKonuşma: #{conv}\n\nDestek'te açın: {}\n\nBu postayı {name} alanındaki \"{rule}\" kuralı gönderdi.\n", app.public_url())
-        };
+        let word = |k: &str| crate::i18n::t(lang, &format!("letter.rule.{k}"), Some(&json!({"name": name, "rule": rule})));
+        let letter = crate::letters::Letter {
+            subject,
+            title: rule.clone(),
+            hello: text,
+            facts: vec![(word("customer"), who.clone()), (word("channel"), inbox.clone()), (word("conversation"), format!("#{conv}"))],
+            button: Some((word("button"), app.public_url())),
+            notes: vec![word("why")],
+            ..Default::default()
+        }
+        .draw(lang, &sender);
         let mailer = app.mailer();
         rt.spawn(async move {
-            if let Err(e) = mailer.send(&to, &subject, &body).await {
+            if let Err(e) = mailer.send(&to, &letter).await {
                 tracing::warn!(ws, conv, "support rule mail: {e}");
             }
         });

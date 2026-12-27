@@ -65,6 +65,9 @@ Future<void> showMagnupMemberMenu(
   final theirManager = them?.prefixes.contains('%') ?? false;
   final canGrant = above && s.can(P.manageChannel, b) && !theirManager;
   final canRevoke = above && s.can(P.manageChannel, b) && theirManager;
+  // The VIP mark opens nothing, so rank does not matter, and managers may wear it too.
+  final canVip = inChannel && s.can(P.manageChannel, b) && (s.serverInfo?['features'] as List<dynamic>? ?? const []).contains('vip');
+  final theirVip = them?.prefixes.contains('+') ?? false;
   // Roles: anything below my highest role, on people below me (or myself).
   final myRank = s.rankOf(s.nick ?? '');
   final assignable = s.can(P.manageRoles) && !bot && (isMe || s.rankOf(nick) < myRank || s.isOwnerName(s.nick ?? ''))
@@ -121,10 +124,11 @@ Future<void> showMagnupMemberMenu(
         item('video', Icons.videocam_outlined, l10n.chvVideoCall),
       ],
       if (!isMe && !bot && !s.isBlocked(nick)) item('game', Icons.sports_esports_outlined, l10n.gInvite),
-      if (canGrant || canRevoke || moderate || assignable.isNotEmpty) const PopupMenuDivider(),
+      if (canGrant || canRevoke || canVip || moderate || assignable.isNotEmpty) const PopupMenuDivider(),
       if (assignable.isNotEmpty) item('roles', Icons.badge_outlined, l10n.pplRoles),
       if (canGrant) item('manager', Icons.star_outline_rounded, l10n.pplMakeManager),
       if (canRevoke) item('unmanager', Icons.star_rounded, l10n.pplRemoveManager),
+      if (canVip) item('vip', theirVip ? Icons.remove_circle_outline_rounded : Icons.add_circle_outline_rounded, theirVip ? l10n.pplRemoveVip : l10n.pplMakeVip),
       if (canMute) ...[
         item('mute', Icons.volume_off_outlined, l10n.pplMute),
         item('unmute', Icons.volume_up_outlined, l10n.pplUnmute),
@@ -154,6 +158,9 @@ Future<void> showMagnupMemberMenu(
     case 'manager' || 'unmanager':
       final r = await app.mreq(accountId, 'channel.role', {'name': channel, 'user': nick, 'role': choice == 'manager' ? 'manager' : 'member'});
       if (context.mounted) _report(context, r, choice == 'manager' ? l10n.pplIsManager(nick) : l10n.pplNotManager(nick));
+    case 'vip':
+      final r = await app.mreq(accountId, 'channel.vip', {'name': channel, 'user': nick, 'on': !theirVip});
+      if (context.mounted) _report(context, r, theirVip ? l10n.pplNotVip(nick) : l10n.pplIsVip(nick));
     case 'mute':
       final minutes = await _askMute(context, nick);
       if (minutes == null) return;

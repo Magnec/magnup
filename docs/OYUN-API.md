@@ -298,7 +298,9 @@ Ayrıntılı alanlar [PROTOCOL.md §21](../protokol/PROTOCOL.md)'dedir.
 | `game.create` | `kind, place?, options?` | `{table}` — `place`: `""` lobi, `"#kanal"` (sesli oda da bir kanaldır), `"@kişi"`. Kanal ya da kişiye davet kartı gider. Kişi başına en çok 5 açık masa. |
 | `game.list` | — | `{tables: [özet]}` görebildiğin açık masalar |
 | `game.get` | `id` | `{table}` (senin görünümünle) |
-| `game.join` | `id, seat?` | `{table}`; iki kişilik oyun dolunca kendiliğinden başlar |
+| `game.join` | `id, seat?` | `{table}`; iki kişilik oyun dolunca kendiliğinden başlar. Masanın bağlantısıyla gelen, oyun sürerken bilgisayarın yerine oturabilir (5.3) |
+| `game.link` | `id, guests?` | `{url, guests, may_guests}`; masanın bağlantısı, masada oturanlara (5.3, PROTOCOL §44) |
+| `game.open` | `key` | `{table}`; bağlantıyla gelen üye masayı görür, sonra `game.join` |
 | `game.start` | `id, bots?` | Yalnız masayı açan. Okeyde boş koltuklara bilgisayar oturur. |
 | `game.leave` | `id` | Kalk; oyun sürüyorsa çekil. Masayı açan kalkarsa ve masa beklemedeyse masa kapanır. |
 | `game.watch` | `id, on` | İzleyici ol / bırak |

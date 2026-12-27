@@ -9,7 +9,7 @@ void main() {
 
   test('the app commands have English names only (docs/COK-DIL.md §3)', () {
     final names = clientCommands.map((c) => c.name).toSet();
-    expect(names, {'join', 'leave', 'msg', 'away', 'back', 'list', 'whois', 'theme', 'np'});
+    expect(names, {'join', 'leave', 'msg', 'away', 'back', 'list', 'whois', 'theme', 'np', 'vip', 'devip'});
     for (final old in ['katıl', 'ayrıl', 'mesaj', 'uzakta', 'döndüm', 'kanallar', 'kim', 'tema']) {
       expect(names.contains(old), isFalse, reason: old);
     }

@@ -104,3 +104,16 @@ Sık görülen nedenler: `direct` yolunda 25 portunun bulut sağlayıcısınca k
 ekranı gösterir), sunucu IP'sinin ters DNS (PTR) kaydının olmaması, SPF/DKIM kaydının eksik
 olması (Gmail "550 5.7.26/5.7.1" ile reddeder). Teslimin garantili olması isteniyorsa `postfix`
 ya da `smtp` yolu kuyruk ve uzun süreli yeniden deneme sağlar.
+
+## Mailin görünüşü (5.3)
+
+Panelde **E-posta → E-posta tasarımı**: Meraklı maskot, Gece ya da Sohbet. Örnek mailin türünü ve genişliğini
+seçip bakın, **Bu tasarımı kullan** deyin; sonraki mailler öyle gider. Her yönetici seçebilir, denetim kaydına
+yazılır. Altındaki deneme maili seçili tasarımla gider.
+
+- Her mail iki biçimde gider: düz yazı ve HTML. İkisi aynı şeyi söyler. Resimler mailin içindedir (üç tasarımda da
+  400 KB'nin altında), hiçbir şey uzaktan yüklenmez, okuma izlenmez.
+- Sunucunun adı Magnup değilse mailde sunucunun kendi logosu (Marka sayfası) ve adı görünür.
+- Masaüstü Outlook'un eski sürümleri yuvarlak köşeleri düz çizer; yazılar ve düğmeler aynı kalır.
+- Kod: `crates/magnupd/src/letters.rs`; görseller `crates/magnupd/web/mail/`. Testler: aynı dosyada,
+  `crates/magnupd/tests/accounts.rs`, `tools/e2e/panel_mail_users.py`.

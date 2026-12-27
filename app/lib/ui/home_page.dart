@@ -28,6 +28,7 @@ import 'voice_ui.dart';
 import 'top_bar.dart';
 import '../l10n/l10n.dart';
 import 'guest_ui.dart';
+import 'table_link.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -92,17 +93,29 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// Opened with a game table's link (5.3): with an account, straight to the seat.
+  void _maybeTable(AppState app) {
+    final key = app.pendingTable, s = app.current;
+    if (key == null || s == null || !s.isMagnup || s.authRequired || s.guest != null || s.nick == null || s.state != ConnState.connected) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || app.pendingTable != key) return;
+      app.dropTableLink();
+      openTableLink(context, s.info.id, key);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     _maybeOpenChannelList(context);
     _maybeOpenTour(app);
     _maybeWhatsNew(app);
+    _maybeTable(app);
     if (app.sessions.isEmpty) return const _Welcome();
     final visiting = app.current?.guest != null;
     // Someone who came with a guest link sees the door, not an empty app around it.
     final here = app.current;
-    if (here != null && here.isMagnup && here.authRequired && (app.pendingGuest != null || here.guestWait != null)) {
+    if (here != null && here.isMagnup && here.authRequired && (app.pendingGuest != null || app.pendingTable != null || here.guestWait != null)) {
       return Scaffold(body: SafeArea(child: MagnupAuthPanel(key: ValueKey('door-${here.info.id}'), session: here)));
     }
 

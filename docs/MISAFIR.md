@@ -17,7 +17,9 @@ Hesabı olmayan biri adını yazar, tarayıcıdan girer ve yalnız ona açılan 
 - **Kanala:** kanalın menüsünden **Misafir çağır**. Davet tek kişiliktir ve bir kez kullanılır, bağlantıyı
   birden çok kişi kullanabilir. Süreyi, kişi sayısını ve izinleri burada kısabilirsiniz; panelin izin
   verdiğinden fazlası seçilemez.
-- **Oyun masasına:** masayı açın, menüsünden **Misafir çağır**. Masa o andan sonra puansızdır ve bu masada
+- **Oyun masasına, en kısa yol (5.3):** masada **Bağlantıyı paylaş** deyip **Hesabı olmayanlar misafir olarak
+  otursun** anahtarını açın. Aynı bağlantı üyeleri de oturtur.
+- **Oyun masasına, adına davet:** masayı açın, menüsünden **Misafir çağır**. Masa o andan sonra puansızdır ve bu masada
   yazar.
 - Bağlantı yalnız bir kez gösterilir. Kaybederseniz iptal edip yenisini oluşturun.
 - Bağlantı iptal edilince onunla girenler hemen çıkar.

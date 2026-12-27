@@ -5,6 +5,14 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.3.0 — 2026-12-27
+
+- **A link to a game table:** anyone sitting at a table can **share its link**, before or during the game. Someone with an account sits down at once; if the game is on they take a computer's place, and if no seat is free they watch. Someone without an account sees who calls them, then logs in or signs up and sits; if the host allowed it, they just write a name and sit as a guest. A link written in a chat opens inside the app.
+- **VIP (+):** those who manage a channel can give someone the VIP mark (member menu, `/vip name` or `/voice name`). VIPs are listed under the managers and above everyone else online, with a + next to their name. The mark gives no permissions.
+- **New e-mails:** codes, invitations and account mails are now designed. There are three designs: Curious mascot, Night and Chat. An administrator sees the real mail at desktop and phone width in the panel and picks one. Pictures are inside the mail and reading is not tracked.
+- **Editing people from the panel:** username, display name, about, e-mail and profile picture. Only the server owner changes e-mail addresses. The person is told when their name or address changes, and every change is in the audit log. The username of someone who uses end-to-end encryption cannot be changed, as their earlier encrypted messages are tied to it.
+- **Fixed:** someone else's game history could show the name of a channel you cannot see.
+
 ## 5.2.0 — 2026-12-27
 
 - **Guests:** someone without an account types a name in a browser and sees only the place opened to them: a channel, a voice room or a game table. Three ways in: an **invitation** for one person (also by e-mail), a **link** several people can use, and a **"Come in as a guest"** button on the login screen. Off by default; turned on from the panel's Guests page ([docs/MISAFIR.md](docs/MISAFIR.md), Turkish; protocol: PROTOCOL §43).

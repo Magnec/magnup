@@ -830,6 +830,7 @@ class AccountSession {
   void renameUser(String from, String to) {
     final a = from.toLowerCase(), b = to.toLowerCase();
     bool it(String? n) => n?.toLowerCase() == a;
+    if (it(nick)) nick = to;
     for (final x in buffers.values) {
       for (final l in x.lines) {
         if (it(l.from)) l.from = to;

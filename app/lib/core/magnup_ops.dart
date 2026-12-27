@@ -64,22 +64,25 @@ String magnupErrorText(String code, String fallback) => switch (code) {
 
 /// A member of a Magnup channel (karar 0039). `role` is the group in the member list:
 /// "Owner", "r<id>" for their highest "show separately" role, "Manager" for a channel
-/// manager, otherwise "Member". `prefixes` has `~` for the owner and `%` for a manager.
+/// manager, "Vip" for a channel's VIP (5.3, IRC's +v), otherwise "Member". `prefixes` has `~`
+/// for the owner, `%` for a manager and `+` for a VIP.
 Member magnupMember(Map<String, dynamic> m, AccountSession s) {
   final user = m['user'] as String? ?? '';
   final owner = s.isOwnerName(user);
   final manager = (m['role'] as String? ?? 'member') == 'manager';
+  final vip = m['vip'] == true;
   final hoisted = s.hoistedRole(user);
-  final role = owner ? 'Owner' : (hoisted != null ? 'r${hoisted.id}' : (manager ? 'Manager' : 'Member'));
+  final role = owner ? 'Owner' : (hoisted != null ? 'r${hoisted.id}' : (manager ? 'Manager' : (vip ? 'Vip' : 'Member')));
   final st = s.presence[user.toLowerCase()];
-  return Member(nick: user, role: role, prefixes: '${owner ? '~' : ''}${manager ? '%' : ''}', away: st == 'away' || st == 'dnd', offline: st == null);
+  return Member(nick: user, role: role, prefixes: '${owner ? '~' : ''}${manager ? '%' : ''}${vip ? '+' : ''}', away: st == 'away' || st == 'dnd', offline: st == null);
 }
 
-/// Order of member-list groups: owner, roles by position, channel managers, everyone else.
+/// Order of member-list groups: owner, roles by position, channel managers, VIPs, everyone else.
 int magnupGroupRank(AccountSession s, String group) {
   if (group == 'Owner') return 1 << 40;
   if (group.startsWith('r')) return 4 + 2 * (s.role(int.tryParse(group.substring(1)) ?? -1)?.position ?? 0);
   if (group == 'Manager') return 2;
+  if (group == 'Vip') return 1;
   return 0;
 }
 
@@ -1362,6 +1365,9 @@ extension MagnupOps on AppState {
         _sortMembers(s, b);
         if (before != null && before.prefixes.contains('%') != after.prefixes.contains('%')) {
           _event(s, ch, after.prefixes.contains('%') ? l10n.evNowManager(m['user']) : l10n.evNoLongerManager(m['user']));
+        }
+        if (before != null && before.prefixes.contains('+') != after.prefixes.contains('+')) {
+          _event(s, ch, after.prefixes.contains('+') ? l10n.evNowVip(m['user']) : l10n.evNoLongerVip(m['user']));
         }
         final muted = m['muted_until'];
         if (muted is num) {
@@ -2790,9 +2796,13 @@ extension MagnupOps on AppState {
       case 'Unban':
         await run('channel.unban', {'name': parsed['channel'], 'user': parsed['mask']});
       case 'Rank':
-        // /op and friends: on Magnup servers any "rank up" makes a channel manager.
-        final role = parsed['add'] == true && parsed['mode'] != 'v' ? 'manager' : 'member';
+        // /voice gives the VIP mark (5.3); any other "rank up" makes a channel manager.
+        final role = parsed['add'] == true ? 'manager' : 'member';
         for (final n in (parsed['nicks'] as List<dynamic>)) {
+          if (parsed['mode'] == 'v') {
+            await run('channel.vip', {'name': parsed['channel'], 'user': n, 'on': parsed['add'] == true});
+            continue;
+          }
           await run('channel.role', {'name': parsed['channel'], 'user': n, 'role': role});
         }
       case 'Away':

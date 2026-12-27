@@ -70,6 +70,8 @@ List<CommandInfo> get clientCommands => [
     ('whois', 'whois', l10n.cmdWhoisDesc, [('user', 'user', l10n.cmdWhoisUser, true, '')]),
     ('theme', 'theme', l10n.cmdThemeDesc, [('name', 'string', l10n.cmdThemeName, false, 'classic')]),
     ('np', 'np', l10n.cmdNpDesc, <(String, String, String, bool, String)>[]),
+    ('vip', 'voice', l10n.cmdVipDesc, [('user', 'user', l10n.cmdVipUser, true, '')]),
+    ('devip', 'devoice', l10n.cmdDevipDesc, [('user', 'user', l10n.cmdVipUser, true, '')]),
   ])
     CommandInfo({
       'name': c.$1,
@@ -117,8 +119,12 @@ extension MagnupCommands on AppState {
     final hit = cache[key];
     if (hit != null) return hit;
     final r = await mreq(accountId, 'command.list', {'channel': _target(buffer)});
-    if (!r.ok) return clientCommands;
-    final list = [for (final c in (r.r['commands'] as List<dynamic>? ?? [])) CommandInfo(c as Map<String, dynamic>), ...clientCommands];
+    // Only who manages this channel gives the VIP mark.
+    final b = s.find(buffer);
+    final manages = b != null && b.isChannel && s.can(P.manageChannel, b);
+    final own = [for (final c in clientCommands) if (manages || !const {'vip', 'devip'}.contains(c.name)) c];
+    if (!r.ok) return own;
+    final list = [for (final c in (r.r['commands'] as List<dynamic>? ?? [])) CommandInfo(c as Map<String, dynamic>), ...own];
     cache[key] = list;
     return list;
   }

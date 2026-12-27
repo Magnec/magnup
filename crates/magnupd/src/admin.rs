@@ -260,6 +260,8 @@ fn mail_settings(req: MailReq, keep: Option<&MailSettings>) -> Result<MailSettin
         from_addr,
         from_name: if req.from_name.trim().is_empty() { "Magnup".into() } else { req.from_name.trim().into() },
         smtp: if smtp.as_ref().is_some_and(|s| !s.host.trim().is_empty()) { smtp } else { None },
+        // Chosen apart from how mail goes out ([`admin_mail_design`]).
+        design: keep.map_or_else(|| MailSettings::default().design, |k| k.design.clone()),
     })
 }
 
@@ -850,6 +852,7 @@ pub async fn admin_mail(State(app): State<Arc<App>>, headers: HeaderMap) -> Res 
         "status": status,
         "postfix": postfix_state(&app),
         "domain": st.domain,
+        "look": crate::letters::choices(&st.mail.design),
     })))
 }
 
@@ -893,6 +896,42 @@ pub async fn admin_mail_save(State(app): State<Arc<App>>, headers: HeaderMap, Js
 }
 
 #[derive(Deserialize)]
+pub struct DesignReq {
+    design: String,
+}
+
+/// How the server's e-mails look: any administrator (who sends them stays the owner's).
+pub async fn admin_mail_design(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<DesignReq>) -> Res {
+    let me = admin_user(&app, &headers)?;
+    if !crate::letters::DESIGNS.contains(&req.design.as_str()) {
+        return Err(bad(tx!("admin.err.mail_design")));
+    }
+    let mut st = app.settings();
+    if st.mail.design != req.design {
+        st.mail.design = req.design.clone();
+        app.save_settings(st).map_err(|e| bad(&e))?;
+        crate::audit::log(&app.db.lock().unwrap(), me.id, "mail.design", None, json!({"design": req.design})).map_err(internal)?;
+    }
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    design: String,
+    #[serde(default)]
+    kind: String,
+}
+
+/// An example mail in a design, as `{subject, html}`: the panel shows it in a closed frame.
+pub async fn admin_mail_preview(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<PreviewQuery>) -> Res {
+    admin_user(&app, &headers)?;
+    let lang = crate::i18n::lang_of_headers(&headers);
+    let who = crate::letters::Sender { design: crate::letters::design_or_default(&q.design), ..app.letter_sender() };
+    let m = crate::letters::sample(&q.kind, lang, &who);
+    Ok(Json(json!({"subject": m.subject, "html": crate::letters::standalone(&m)})))
+}
+
+#[derive(Deserialize)]
 pub struct TestReq {
     to: String,
 }
@@ -904,9 +943,8 @@ pub async fn admin_mail_test(State(app): State<Arc<App>>, headers: HeaderMap, Js
     }
     let name = app.name();
     let lang = crate::i18n::lang_of_headers(&headers);
-    let args = json!({"server": name});
-    let body = crate::i18n::t(lang, "mail.test.body", Some(&args));
-    match app.mailer().send(req.to.trim(), &crate::i18n::t(lang, "mail.test.subject", Some(&args)), &body).await {
+    let letter = crate::letters::Letter::test(lang, &name).draw(lang, &app.letter_sender());
+    match app.mailer().send(req.to.trim(), &letter).await {
         Ok(()) => Ok(Json(json!({"ok": true}))),
         Err(e) => Ok(Json(json!({"ok": false, "error": e}))),
     }
@@ -1253,6 +1291,7 @@ pub fn routes() -> axum::Router<Arc<App>> {
         .route("/api/admin/users/bulk", post(users_admin::bulk))
         .route("/api/admin/users/{id}/suspend", post(users_admin::suspend))
         .route("/api/admin/users/{id}/unsuspend", post(users_admin::unsuspend))
+        .route("/api/admin/users/{id}/edit", post(users_admin::edit))
         .route("/api/admin/users/{id}/reset", post(users_admin::reset))
         .route("/api/admin/users/{id}/sessions", delete(users_admin::revoke_all))
         .route("/api/admin/users/{id}/sessions/{sid}", delete(users_admin::revoke_one))
@@ -1286,6 +1325,8 @@ pub fn routes() -> axum::Router<Arc<App>> {
         .route("/api/admin/settings", get(admin_settings).post(admin_settings_save))
         .route("/api/admin/mail", get(admin_mail).post(admin_mail_save))
         .route("/api/admin/mail/dns", get(admin_mail_dns))
+        .route("/api/admin/mail/design", post(admin_mail_design))
+        .route("/api/admin/mail/preview", get(admin_mail_preview))
         .route("/api/admin/mail/test", post(admin_mail_test))
         .route("/api/admin/restart", post(admin_restart))
         .route("/api/admin/emoji", get(admin_emoji).post(admin_emoji_add))

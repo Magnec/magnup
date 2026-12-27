@@ -6,6 +6,14 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.3.0 — 2026-12-27
+
+- **Oyun masasının bağlantısı:** masada oturan herkes, oyundan önce ya da oyun sırasında **Bağlantıyı paylaş** der. Hesabı olan tıklayınca hemen oturur; oyun başladıysa bilgisayarın yerine geçer, boş yer yoksa izler. Hesabı olmayan kimin çağırdığını görür, giriş yapıp ya da kayıt olup oturur; masayı açan izin verdiyse yalnız adını yazarak misafir olarak oturur. Sohbette yazılan bağlantı uygulamanın içinde açılır.
+- **VIP (+):** kanalı yönetenler birine VIP işareti verir (üye menüsü ya da `/vip ad`, `/voice ad`). VIP'ler çevrimiçi listesinde yöneticilerin altında, herkesin üstünde durur ve adlarının yanında + işareti olur. İşaret izin vermez.
+- **Yeni e-postalar:** kod, davet ve hesap mailleri artık tasarımlı gider. Üç tasarım var: Meraklı maskot, Gece, Sohbet. Yönetici panelde gerçek maili masaüstü ve telefon genişliğinde görüp seçer. Resimler mailin içindedir, okuma izlenmez.
+- **Panelden kullanıcı düzenleme:** kullanıcı adı, görünen ad, hakkında, e-posta ve profil resmi. E-postayı yalnız sunucu sahibi değiştirir. Ad ya da adres değişince kişiye haber gider, her değişiklik denetim kaydına yazılır. Uçtan uca şifreleme kullananın kullanıcı adı değiştirilemez; eski şifreli mesajları ona bağlıdır.
+- **Düzeltme:** başkasının oyun geçmişinde, sizin göremediğiniz bir kanalın adı görünebiliyordu.
+
 ## 5.2.0 — 2026-12-27
 
 - **Misafir girişi:** hesabı olmayan biri adını yazıp tarayıcıdan girer ve yalnız ona açılan yeri görür: bir kanal, bir sesli oda ya da bir oyun masası. Üç yolu var: tek kişilik **davet** (e-postayla da gider), birden çok kişinin kullandığı **bağlantı** ve giriş ekranındaki **"Misafir olarak gir"** düğmesi. Kapalı gelir; panelde Misafirler sayfasından açılır ([docs/MISAFIR.md](docs/MISAFIR.md)).

@@ -227,6 +227,7 @@ Emoji     {name, url}
 | `channel.part` | `name` | `{}` |
 | `channel.topic` | `name, topic` | `{}` — manage. |
 | `channel.role` | `name, user, role` | `{}` — `role` is `manager` or `member`. Anyone who can manage may make a member a manager; taking it away needs more power than theirs. Other values are `bad_request`. |
+| `channel.vip` | `name, user, on` | `{}` — since 5.3 (feature `vip`): gives or takes the channel's VIP mark (`Member.vip`), like IRC's +v. Who can manage the channel gives it, to managers too, not to guests. It opens nothing; apps list VIPs above everyone else online. |
 | `channel.kick` | `name, user, reason?` | `{}` — manage, on people with less power. |
 | `channel.ban` | `name, user, reason?` | `{}` — manage, on people with less power; also kicks. |
 | `channel.unban` | `name, user` | `{}` — manage. |
@@ -1842,7 +1843,9 @@ log); internal bots are refused.
 `POST /api/admin/bots/{id}/name {username?, display_name?}` and `POST /api/admin/webhooks/{id}/name`
 (5.1) rename one, store and script bots included; the token or address stays. With a new username its
 connections are closed (it resumes with the same token) and everyone who shares a conversation with it
-gets `user.renamed {old, name}`, then `profile.updated`. Audit: `bot.rename`, `webhook.rename`.
+gets `user.renamed {old, name}`, then `profile.updated`. Audit: `bot.rename`, `webhook.rename`. Since 5.3 administrators can rename people too
+(`user.edit`): the person's own apps get `user.renamed` as well, their connections close, and the same
+session token comes back under the new name.
 
 ### 29.5 Community catalog
 
@@ -3225,3 +3228,22 @@ reactions follow, and people who can see them get `user.renamed {old, name}`.
 `game.create {…, guests: true}` or `guest.table {id, on}` (the host, while it waits) opens a table to
 guests. Such a table has `guests: true`, no ratings, and does not count for statistics, leagues or
 achievements. `game.kick` works on guests as on anyone.
+
+## 44. A game table's link (since 5.3, karar 0065)
+
+Servers that have it list `table_links` in `features`. A table has one address, `https://SERVER/table#KEY`;
+as with guests, the key is after `#` and apps take it out of the address bar. It works until the table closes.
+
+- `game.link {id, guests?}` → `{url, guests, may_guests}`: for whoever sits at the table (not guests, not at
+  tournament tables; otherwise `forbidden`). `guests: true` from the host opens a waiting table to guests
+  (§43.6) and lets people without an account in with the same key. `guests` says whether it does now;
+  `may_guests` whether this person could still turn it on.
+- `game.open {key}` → `{table}`: from now on this member sees the table, wherever it is. If its channel is not
+  theirs, `place` is empty and `voice` is the table's own room. `not_found`: no such table any more;
+  `forbidden`: removed from this table, or blocked by (or blocking) its host.
+- Then `game.join {id}` as usual. For someone who came by the link (or a guest called to this table) it also
+  works while the game is on: they take a computer's seat and its hand. `conflict`: no seat is free; watch
+  with `game.watch`. Such a game changes nobody's rating and is not in the late-comer's statistics.
+- `auth.table {key}`, before login → `{name, game, by, status, filled, seats, guests}`: who calls, to what.
+  With `guests: true`, `auth.guest.info` and `auth.guest` (§43.1) take the same key. Wrong keys are slowed
+  down by address, together with guest keys.

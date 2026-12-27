@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:magnup/l10n/l10n.dart';
 import 'package:magnup/ui/guest_ui.dart';
 import 'package:magnup/ui/home_page.dart';
+import 'package:magnup/ui/table_link.dart';
 
 import 'guest_fixture.dart';
 import 'okey101_layout_test.dart' show loadFonts;
+import 'table_link_vip_test.dart' as tl;
 import 'ui_sweep/harness.dart';
 
 Future<void> _tap(WidgetTester tester, Finder f) async {
@@ -22,6 +24,9 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
 void main() {
   setUpAll(loadFonts);
   const home = HomePage();
+  // A table's link (5.3): on the login screen, and the window that shares it.
+  tableDoor({required bool guests}) => atTheDoor(key: null, table: true, answer: (m, p) => m == 'auth.table' ? tl.call(guests: guests) : null)..pendingTable = tl.key;
+  sharing({required bool guests, bool may = false}) => hosting(answer: (m, p) => m == 'game.link' ? {'url': 'https://chat.bahce.example/table#${tl.key}', 'guests': guests, 'may_guests': may} : null);
   final rules = 'Birbirinize saygılı olun. Kişisel bilgi paylaşmayın. ' * 8;
   sweep([
     SweepCase('misafir: bağlantıyla', app: () => atTheDoor(approve: true), page: (_) => home, wrap: false, readable: [() => find.byKey(const Key('guestName'))]),
@@ -49,6 +54,10 @@ void main() {
       await _tap(t, find.text(l10n.guestWhat));
     }),
     SweepCase('üye: bağlantı hazır', app: hosting, open: (c, app) => showCallGuest(c, app.sessions['m']!, channel: '#genel'), after: (t) => _tap(t, find.byKey(const Key('guestCreate')))),
+    SweepCase('masa bağlantısı: giriş', app: () => tableDoor(guests: false), page: (_) => home, wrap: false),
+    SweepCase('masa bağlantısı: misafir', app: () => tableDoor(guests: true), page: (_) => home, wrap: false),
+    SweepCase('masa bağlantısı: paylaş', app: () => sharing(guests: false, may: true), open: (c, app) => showTableLink(c, app.sessions['m']!, 5)),
+    SweepCase('masa bağlantısı: misafire açık', app: () => sharing(guests: true), open: (c, app) => showTableLink(c, app.sessions['m']!, 5)),
     SweepCase('üye: misafiri çıkar', app: hosting, open: (c, app) => removeGuest(c, app.sessions['m']!, me)),
     SweepCase('üye: misafir menüsü', app: hosting, open: (c, app) => showGuestMenu(c, app.sessions['m']!, me, const Offset(100, 100), onKick: null)),
   ]);

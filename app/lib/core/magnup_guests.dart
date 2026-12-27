@@ -41,6 +41,31 @@ extension MagnupGuests on AppState {
     changed();
   }
 
+  /// What is behind the table's link this page was opened with. A guest may come in with the
+  /// same key where the table is open to them. An error to show, or null.
+  Future<String?> loadTableCall(String accountId) async {
+    final key = pendingTable;
+    if (key == null) return null;
+    final r = await mreq(accountId, 'auth.table', {'key': key});
+    if (pendingTable != key) return null;
+    if (r.ok) {
+      tableCall = r.r;
+      if (r.r['guests'] == true) pendingGuest = key;
+    } else if (r.code != 'offline') {
+      dropTableLink();
+      return r.message;
+    }
+    changed();
+    return null;
+  }
+
+  /// The table's link has done its work (or does not work).
+  void dropTableLink() {
+    pendingTable = tableCall = null;
+    plat.forgetTableKey();
+    changed();
+  }
+
   static String _linkMark(String key) => const DartSha256().hashSync(utf8.encode(key)).bytes.take(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   /// Logged in: what becomes of the guest link this page was opened with, and of a visit
@@ -48,6 +73,15 @@ extension MagnupGuests on AppState {
   void _guestLinkAfterReady(AccountSession s, bool wasGuest) {
     // The voice room was the guest's; the account starts outside it.
     if (wasGuest && s.guest == null && voice.accountId == s.info.id) unawaited(voice.drop());
+    // A table's link: a member sits down with it (the page does that), a guest who came by
+    // it as well; a visit that was on already is asked about, as with any other link.
+    if (pendingTable != null && selectedAccount == s.info.id) {
+      if (s.guest == null) {
+        pendingGuest = null;
+        return;
+      }
+      if (guestLinkUsed != _linkMark(pendingTable!)) pendingGuest = pendingTable;
+    }
     final key = pendingGuest;
     if (key == null || selectedAccount != s.info.id) return;
     if (s.guest == null) {

@@ -60,6 +60,7 @@ SOURCES = [
                 "strict": [
                     r'tx!\(\s*&?(?:format!\(\s*)?"([a-z][a-z0-9_]*(?:\.[a-z0-9_{}]+)+)"',
                     r'i18n::t\(\s*[^,()]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"',
+                    r'\bt\(\s*[^,()]+,\s*&format!\(\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_{}]+)+)"',
                 ],
                 # Any literal equal to a key counts as a use (tables of keys).
                 "loose": [KEY_LITERAL],

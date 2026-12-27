@@ -150,21 +150,33 @@ pub(crate) fn can_see(c: &Connection, user: i64, place: &str, host: i64) -> Resu
 pub(crate) fn sees(app: &App, c: &Connection, user: i64, t: &Table) -> Result<bool, ApiError> {
     match crate::guests::get(c, user)? {
         Some(guest) => guests::can_see_table(&app.settings().guests, c, &guest, t),
-        None => can_see(c, user, &t.place, t.host),
+        // Whoever came by the table's link sees it wherever it is.
+        None => Ok(t.invited.contains(&user) || can_see(c, user, &t.place, t.host)?),
     }
 }
 
-/// The table for one person. A guest who is not in the table's channel is not told its name.
-fn view(app: &App, c: &Connection, t: &Table, user: i64) -> Value {
+/// The table a link's key opens, unless it was closed.
+pub(super) fn by_link<'a>(tables: &'a mut std::collections::HashMap<i64, Table>, key: &str) -> Option<&'a mut Table> {
+    tables.values_mut().find(|t| t.link.as_deref() == Some(key) && !closed(t))
+}
+
+pub(super) fn closed(t: &Table) -> bool {
+    t.status == Status::Done && t.outcome.as_ref().is_none_or(|o| o.reason == tx!("game.reason.table_closed"))
+}
+
+/// The table for one person. A guest, or someone who came by its link, is not told the name
+/// of a channel they are not in.
+pub(super) fn view(app: &App, c: &Connection, t: &Table, user: i64) -> Value {
     let mut v = t.view_for(user);
-    if t.guests {
-        trim(app, c, user, &mut v);
-    }
+    trim(app, c, t, user, &mut v);
     v
 }
 
-fn trim(app: &App, c: &Connection, user: i64, table: &mut Value) {
-    let guest = app.hub.guests_online().contains(&user) || crate::guests::is_guest(c, user).unwrap_or(true);
+fn trim(app: &App, c: &Connection, t: &Table, user: i64, table: &mut Value) {
+    if !t.guests && !t.invited.contains(&user) {
+        return;
+    }
+    let guest = t.invited.contains(&user) || app.hub.guests_online().contains(&user) || crate::guests::is_guest(c, user).unwrap_or(true);
     let place = table["place"].as_str().unwrap_or("").to_string();
     if guest && !place.is_empty() && !can_see(c, user, &place, 0).unwrap_or(false) {
         table["place"] = json!("");
@@ -179,6 +191,11 @@ fn place_audience(app: &App, c: &Connection, t: &Table) -> Vec<i64> {
     to.retain(|u| !guests.contains(u));
     // Guests called to this very table are in no channel.
     to.extend(guests.into_iter().filter(|u| sees(app, c, *u, t).unwrap_or(false)));
+    for u in &t.invited {
+        if !to.contains(u) {
+            to.push(*u);
+        }
+    }
     to
 }
 
@@ -218,11 +235,12 @@ pub(crate) fn broadcast(app: &App, c: &Connection, t: &mut Table, summary: bool)
         let frame = event("game.summary", json!({ "table": t.summary() }));
         let mut to = place_audience(app, c, t);
         to.retain(|u| !t.audience().contains(u));
-        if t.guests {
-            let theirs: Vec<i64> = app.hub.guests_online().into_iter().filter(|u| to.contains(u)).collect();
+        if t.guests || !t.invited.is_empty() {
+            let guests = app.hub.guests_online();
+            let theirs: Vec<i64> = to.iter().copied().filter(|u| guests.contains(u) || t.invited.contains(u)).collect();
             for u in theirs {
                 let mut s = t.summary();
-                trim(app, c, u, &mut s);
+                trim(app, c, t, u, &mut s);
                 app.hub.send_user(u, &event("game.summary", json!({ "table": s })), None);
                 to.retain(|x| *x != u);
             }
@@ -284,9 +302,7 @@ fn alerts(app: &App, c: &Connection, t: &mut Table) {
     for (u, kind, by) in out {
         if app.hub.is_online(u) {
             let mut table = summary.clone();
-            if t.guests {
-                trim(app, c, u, &mut table);
-            }
+            trim(app, c, t, u, &mut table);
             app.hub.send_user(u, &event("game.alert", json!({"id": t.id, "kind": kind, "by": by, "table": table})), None);
             continue;
         }
@@ -388,7 +404,7 @@ fn record(c: &Connection, t: &mut Table) -> Result<(), ApiError> {
     }
     let people: Vec<i64> = t.seats.iter().filter_map(Seat::user).collect();
     // A table open to guests counts for nothing: no rating, no statistics, no league.
-    let rated = people.len() >= 2 && people.len() == t.seats.len() && !t.guests;
+    let rated = people.len() >= 2 && people.len() == t.seats.len() && !t.guests && t.late.is_empty();
     let now = now_ms();
     let names: Vec<Option<&str>> = t.seats.iter().map(Seat::name).collect();
     c.execute(
@@ -435,9 +451,9 @@ fn record(c: &Connection, t: &mut Table) -> Result<(), ApiError> {
         };
         c.execute(
             "INSERT INTO game_players (result_id, user_id, name, seat, won, drawn, score, before, after) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![result, s.user(), s.name().unwrap_or(""), i as i64, won as i64, o.draw as i64, score, b, a],
+            params![result, s.user().filter(|u| !t.late.contains(u)), s.name().unwrap_or(""), i as i64, won as i64, o.draw as i64, score, b, a],
         )?;
-        let Some(u) = s.user().filter(|_| !t.guests) else { continue };
+        let Some(u) = s.user().filter(|u| !t.guests && !t.late.contains(u)) else { continue };
         let points = o.scores.get(i).copied().unwrap_or(if won { 1 } else { 0 });
         let rating = after[i];
         c.execute(
@@ -586,14 +602,34 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
             for t in tables.values() {
                 if t.status != Status::Done && sees(app, &c, me.id, t)? {
                     let mut s = t.summary();
-                    if t.guests {
-                        trim(app, &c, me.id, &mut s);
-                    }
+                    trim(app, &c, t, me.id, &mut s);
                     v.push(s);
                 }
             }
             v.sort_by_key(|t| std::cmp::Reverse(t["id"].as_i64()));
             Ok(json!({ "tables": v }))
+        }
+        "game.link" => guests::table_link(app, &me, p),
+        // Opened with a table's link: from now on they see it, wherever it is.
+        "game.open" => {
+            if !crate::util::ip_allow("game.open", &format!("u{}", me.id), 120, 3_600_000) {
+                return Err(ApiError::new(code::RATE_LIMITED, tx!("game.err.slow")));
+            }
+            let key = s(p, "key")?;
+            let c = app.db.lock().unwrap();
+            let person = db::user_by_id(&c, me.id)?.is_some_and(|u| u.kind == "user");
+            let mut tables = app.games.map.lock().unwrap();
+            let t = by_link(&mut tables, key).filter(|_| person).ok_or_else(|| ApiError::new(code::NOT_FOUND, tx!("game.err.link")))?;
+            if t.host != me.id {
+                check_block(&c, me.id, t.host)?;
+            }
+            if t.sent_away.contains(&me.id) {
+                return Err(ApiError::new(code::FORBIDDEN, tx!("game.err.sent_away")));
+            }
+            if t.host != me.id && !t.invited.contains(&me.id) {
+                t.invited.push(me.id);
+            }
+            Ok(json!({ "table": view(app, &c, t, me.id) }))
         }
         "game.stats" => stats(app, &me, p),
         "game.register" => register(app, &me, p),
@@ -632,7 +668,10 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                     if perms::base(&c, me.id)? & perms::GAMES == 0 {
                         return Err(ApiError::new(code::FORBIDDEN, tx!("game.err.no_permission")));
                     }
-                    if t.status != Status::Waiting {
+                    // Called to this table while its game is on: a computer's place, if any.
+                    let called = t.invited.contains(&me.id) || t.guests && crate::guests::get(&c, me.id)?.is_some_and(|g| g.table == Some(t.id));
+                    let took = called && t.take_bot_seat(me.id, &me.username, now);
+                    if t.status != Status::Waiting && !took {
                         return Err(ApiError::new(code::CONFLICT, tx!("game.err.started_watch")));
                     }
                     if t.seat_of(me.id).is_none() {
@@ -648,7 +687,7 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                     }
                     summary = true;
                     // Two-seat games start as soon as both are seated.
-                    if t.filled() == t.seats.len() && t.seats.len() == 2 {
+                    if t.status == Status::Waiting && t.filled() == t.seats.len() && t.seats.len() == 2 {
                         t.start(false, now).map_err(table_err)?;
                         start_external(app, t);
                     }
@@ -786,6 +825,8 @@ pub(super) fn handle(app: &App, conn: &Conn, m: &str, p: &Value) -> R {
                         return Err(bad(tx!("game.err.remove_self")));
                     }
                     t.resign(uid, now).map_err(table_err)?;
+                    t.invited.retain(|x| *x != uid);
+                    t.sent_away.push(uid);
                     if let Some(seat) = t.seat_of(uid) {
                         if t.status == Status::Waiting {
                             t.seats[seat] = Seat::Empty;
@@ -906,7 +947,8 @@ fn history(app: &App, me: &AuthUser, p: &Value) -> R {
     let mut out = Vec::new();
     for (id, kind, name, place, ts, started, reason) in rows.into_iter().take(limit as usize) {
         // Private tables show no place to others.
-        let place = if place.starts_with('@') && user != me.id { String::new() } else { place };
+        let hidden = if place.starts_with('@') { user != me.id } else { !can_see(&c, me.id, &place, 0)? };
+        let place = if hidden { String::new() } else { place };
         out.push(json!({"id": id, "kind": kind, "name": name, "place": place, "ts": ts, "duration": if started > 0 { ts - started } else { 0 },
                         "reason": reason, "players": result_players(&c, id)?}));
     }
@@ -1047,6 +1089,24 @@ fn bot_reject(app: &App, me: &AuthUser, p: &Value) -> R {
         }
     }
     Ok(json!({}))
+}
+
+/// A new username (5.3): the tables someone sits at show it.
+pub(crate) fn person_renamed(app: &App, user: i64, name: &str) {
+    let c = app.db.lock().unwrap();
+    let mut tables = app.games.map.lock().unwrap();
+    for t in tables.values_mut() {
+        let mut here = false;
+        for s in t.seats.iter_mut() {
+            if s.user() == Some(user) {
+                *s = Seat::Person(user, name.into());
+                here = true;
+            }
+        }
+        if here {
+            broadcast(app, &c, t, true);
+        }
+    }
 }
 
 /// Someone is gone for good (a guest's visit ended): their waiting tables close, games they

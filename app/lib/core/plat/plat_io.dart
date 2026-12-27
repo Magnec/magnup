@@ -101,6 +101,8 @@ Future<bool> secretServiceAvailable() async {
 String? get pageOrigin => null;
 String? get guestKey => null;
 void forgetGuestKey() {}
+String? get tableKey => null;
+void forgetTableKey() {}
 String? get guestWaitKept => null;
 void keepGuestWait(String? token) {}
 

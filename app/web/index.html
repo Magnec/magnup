@@ -63,11 +63,12 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script>
-    // A guest link (5.2): its key is after `#`, where no server or proxy sees it. Taken out
+    // A guest link (5.2) or a game table's (5.3): its key is after `#`, where no server or proxy sees it. Taken out
     // of the address bar before anything else runs, so that it is not copied on by accident.
     (function () {
-      if (!/\/guest\/?$/.test(location.pathname) || location.hash.length < 20) return;
-      try { sessionStorage.setItem("magnup.guest", location.hash.slice(1)); } catch (e) { return; }
+      var kind = /\/(guest|table)\/?$/.exec(location.pathname);
+      if (!kind || location.hash.length < 20) return;
+      try { sessionStorage.setItem("magnup." + kind[1], location.hash.slice(1)); } catch (e) { return; }
       history.replaceState(null, "", "/");
     })();
   </script>

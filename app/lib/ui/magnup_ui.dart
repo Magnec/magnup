@@ -18,6 +18,7 @@ import 'server_brand.dart';
 import 'theme.dart';
 import '../l10n/l10n.dart';
 import 'guest_ui.dart';
+import 'table_link.dart';
 
 /// First step of "Sunucu ekle": Magnup server or classic IRC network.
 Future<String?> chooseServerKind(BuildContext context) {
@@ -273,7 +274,24 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
     }
     // Opened with a guest link (5.2): the place behind it, not a login form.
     if (app.pendingGuest != null || s.guestWait != null) _step = _Step.guest;
+    // Opened with a game table's link (5.3): who calls, then the door or the login form.
+    if (app.pendingTable != null && app.tableCall == null && !_tableAsked && s.state == ConnState.connected) {
+      _tableAsked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        // This page goes with a link that does not work: said below it.
+        final say = ScaffoldMessenger.of(context);
+        final err = await app.loadTableCall(s.info.id);
+        if (err != null) say.showSnackBar(SnackBar(content: Text(err)));
+        if (!mounted) return;
+        setState(() {
+          _tableAsked = app.tableCall != null || err != null;
+          if (app.pendingGuest != null) _step = _Step.guest;
+        });
+      });
+    }
   }
+
+  bool _tableAsked = false;
 
   String get _device {
     final app = AppScope.of(context);
@@ -556,6 +574,7 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                   child: Text(welcome, style: TextStyle(color: MagnupColors.text, fontSize: 13.5, height: 1.4)),
                 ),
               ],
+              if (app.pendingTable != null && app.tableCall != null) ...[const SizedBox(height: 14), TableCall(info: app.tableCall!)],
               const SizedBox(height: 22),
               if (_step == _Step.guest)
                 GuestDoor(session: s, device: _device, onBack: () => setState(() => _step = _Step.login))
@@ -595,11 +614,16 @@ class _MagnupAuthPanelState extends State<MagnupAuthPanel> {
                       textAlign: TextAlign.center, style: TextStyle(color: MagnupColors.muted, fontSize: 12)),
                 ),
               ],
-              if (_step == _Step.login && app.guestButton(s)) ...[
+              if (_step == _Step.login && (app.guestButton(s) || (app.pendingTable != null && app.tableCall?['guests'] == true))) ...[
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   key: const Key('guestButton'),
-                  onPressed: _busy || !connected ? null : () => setState(() => _step = _Step.guest),
+                  onPressed: _busy || !connected
+                      ? null
+                      : () => setState(() {
+                            if (app.tableCall?['guests'] == true) app.pendingGuest = app.pendingTable;
+                            _step = _Step.guest;
+                          }),
                   icon: const Icon(Icons.meeting_room_outlined, size: 18),
                   label: Text(l10n.guestLoginButton),
                   style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),

@@ -7,12 +7,12 @@ use std::path::Path;
 
 pub type Db = std::sync::Mutex<Connection>;
 
-/// (user id, username, role, muted_until)
-pub type MemberRow = (i64, String, String, Option<i64>);
+/// (user id, username, role, muted_until, vip)
+pub type MemberRow = (i64, String, String, Option<i64>, bool);
 /// (code, created_by username, uses_left, expires, created)
 pub type InviteRow = (String, Option<String>, i64, i64, i64);
 
-const SCHEMA_VERSION: i64 = 41;
+const SCHEMA_VERSION: i64 = 42;
 
 /// Prepared statements kept by the connection (rusqlite keeps 16 by default). Requests
 /// run their queries through this cache (`prepare_cached`, [`CachedQuery`]): a `ready`
@@ -1910,6 +1910,11 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
     if !has {
         conn.execute_batch("ALTER TABLE push_devices ADD COLUMN call_key TEXT;")?;
     }
+    // 42 (5.3, karar 0065): VIPs of a channel.
+    let has: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('members') WHERE name = 'vip'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        conn.execute_batch("ALTER TABLE members ADD COLUMN vip INTEGER NOT NULL DEFAULT 0;")?;
+    }
     // The schema 32 inbox is filled after every block: the backfill reads messages with
     // today's code (`MSG_COLS`), which may need columns that later blocks add.
     if version < 32 {
@@ -2382,14 +2387,23 @@ pub fn set_member_mute(c: &Connection, channel: i64, user: i64, until: Option<i6
     Ok(())
 }
 
-/// Members as (user id, username, role, muted_until), highest role first.
+pub fn set_vip(c: &Connection, channel: i64, user: i64, on: bool) -> rusqlite::Result<()> {
+    c.execute("UPDATE members SET vip = ?3 WHERE channel_id = ?1 AND user_id = ?2", params![channel, user, on])?;
+    Ok(())
+}
+
+pub fn is_vip(c: &Connection, channel: i64, user: i64) -> rusqlite::Result<bool> {
+    Ok(c.prepare_cached("SELECT vip FROM members WHERE channel_id = ?1 AND user_id = ?2")?.query_row(params![channel, user], |r| r.get(0)).optional()?.unwrap_or(false))
+}
+
+/// Members as (user id, username, role, muted_until, vip), highest role first.
 pub fn members(c: &Connection, channel: i64) -> rusqlite::Result<Vec<MemberRow>> {
     let mut st = c.prepare_cached(
-        "SELECT u.id, u.username, m.role, m.muted_until FROM members m JOIN users u ON u.id = m.user_id
+        "SELECT u.id, u.username, m.role, m.muted_until, m.vip FROM members m JOIN users u ON u.id = m.user_id
          WHERE m.channel_id = ?1 ORDER BY u.uname",
     )?;
     let rows = st.query_map([channel], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?))
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, i64>(4)? != 0))
     })?;
     let mut v: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
     // Each name is lowercased once, not twice per comparison (2 000 members: ~40 000 copies).
@@ -3016,6 +3030,25 @@ pub fn set_profile(c: &Connection, user: i64, display_name: Option<&str>, about:
         c.execute("UPDATE users SET about = ?2 WHERE id = ?1", params![user, a])?;
     }
     Ok(())
+}
+
+/// A person's username, given by an administrator (5.3).
+pub fn rename_user(c: &Connection, user: i64, username: &str) -> rusqlite::Result<()> {
+    c.execute("UPDATE users SET username = ?2, uname = ?3 WHERE id = ?1", params![user, username, username.to_lowercase()])?;
+    Ok(())
+}
+
+/// A person's address; codes sent to the old one no longer work.
+pub fn set_email(c: &Connection, user: i64, email: &str) -> rusqlite::Result<()> {
+    c.execute("UPDATE users SET email = ?2, email_l = ?3 WHERE id = ?1", params![user, email, email.to_lowercase()])?;
+    c.execute("DELETE FROM codes WHERE user_id = ?1", [user])?;
+    Ok(())
+}
+
+/// Has this person set up end-to-end encryption? Their encrypted messages are bound to the
+/// username they were written under.
+pub fn has_e2ee(c: &Connection, user: i64) -> rusqlite::Result<bool> {
+    c.query_row("SELECT e2ee_key IS NOT NULL OR EXISTS(SELECT 1 FROM e2ee_devices WHERE user_id = ?1) FROM users WHERE id = ?1", [user], |r| r.get(0))
 }
 
 pub fn set_avatar(c: &Connection, user: i64, hash: Option<&str>) -> rusqlite::Result<()> {

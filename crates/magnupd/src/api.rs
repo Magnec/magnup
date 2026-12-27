@@ -392,6 +392,7 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "media.list" => media::list(app, conn, p),
         "channel.topic" => channel_topic(app, conn, p),
         "channel.role" => channel_role(app, conn, p),
+        "channel.vip" => channel_vip(app, conn, p),
         "channel.kick" => channel_kick(app, conn, p, false),
         "channel.ban" => channel_kick(app, conn, p, true),
         "channel.unban" => channel_unban(app, conn, p),
@@ -1106,7 +1107,7 @@ async fn auth(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
             app.hub.close_sessions(&[sid]);
             Ok(json!({}))
         }
-        _ if m == "guest" || m.starts_with("guest.") => guests::auth_method(app, conn, m, p),
+        _ if m == "guest" || m == "table" || m.starts_with("guest.") => guests::auth_method(app, conn, m, p),
         _ => Err(bad(tx!("error.unknown_method", method = m))),
     }
 }
@@ -1239,8 +1240,8 @@ fn broadcast_presence(app: &App, user: i64) {
     app.hub.send_user(user, &frame, None);
 }
 
-fn member_proto(username: &str, role: &str, muted: Option<i64>) -> proto::Member {
-    proto::Member { user: username.to_string(), role: role.to_string(), muted_until: muted.filter(|t| *t > now_ms()) }
+fn member_proto(username: &str, role: &str, muted: Option<i64>, vip: bool) -> proto::Member {
+    proto::Member { user: username.to_string(), role: role.to_string(), muted_until: muted.filter(|t| *t > now_ms()), vip }
 }
 
 fn channel_state(c: &Connection, ch: &db::ChannelRow, me: &AuthUser) -> Result<proto::ChannelState, ApiError> {
@@ -1252,7 +1253,7 @@ fn channel_state(c: &Connection, ch: &db::ChannelRow, me: &AuthUser) -> Result<p
         channel: ch.to_proto(members.len() as u32),
         role,
         perms: ch_perms(c, ch, me.id)?,
-        members: members.iter().map(|m| member_proto(&m.1, &m.2, m.3)).collect(),
+        members: members.iter().map(|m| member_proto(&m.1, &m.2, m.3, m.4)).collect(),
         unread,
         mentions,
         last_read: db::last_read(c, me.id, conv)?,
@@ -1564,7 +1565,7 @@ fn user_arg(c: &Connection, p: &Value) -> Result<db::UserRow, ApiError> {
 fn member_event(app: &App, c: &Connection, ch: &db::ChannelRow, user: i64) -> Result<(), ApiError> {
     if let Some((role, muted)) = db::membership(c, ch.id, user)? {
         let name = db::user_by_id(c, user)?.map(|u| u.username).unwrap_or_default();
-        let frame = event("member.updated", json!({"channel": ch.name, "member": member_proto(&name, &role, muted)}));
+        let frame = event("member.updated", json!({"channel": ch.name, "member": member_proto(&name, &role, muted, db::is_vip(c, ch.id, user)?)}));
         app.hub.send_users(&db::member_ids(c, ch.id)?, &frame, None);
     }
     Ok(())
@@ -1577,7 +1578,7 @@ fn notify_member_joined(app: &App, channel: &str, user: i64) {
     let Ok(Some(u)) = db::user_by_id(&c, user) else { return };
     let Ok(ids) = db::member_ids(&c, ch.id) else { return };
     let others: Vec<i64> = ids.into_iter().filter(|x| *x != user).collect();
-    let frame = event("member.joined", json!({"channel": ch.name, "member": member_proto(&u.username, &role, muted), "user": u.to_proto(&app.public_url())}));
+    let frame = event("member.joined", json!({"channel": ch.name, "member": member_proto(&u.username, &role, muted, false), "user": u.to_proto(&app.public_url())}));
     app.hub.send_users(&others, &frame, None);
     if let Ok(pres) = presence_of(app, &c, user) {
         app.hub.send_users(&others, &event("presence", json!({ "presence": pres })), None);
@@ -1755,6 +1756,29 @@ fn channel_role(app: &App, conn: &Conn, p: &Value) -> R {
     db::set_member_role(&c, ch.id, target.id, role)?;
     crate::audit::log(&c, me.id, if role == "manager" { "manager.give" } else { "manager.take" }, Some(&target.username), json!({"channel": ch.name}))?;
     member_event(app, &c, &ch, target.id)?;
+    Ok(json!({}))
+}
+
+/// `channel.vip {name, user, on}` (5.3): the mark a channel's managers give, like IRC's +v.
+/// It opens nothing, so rank does not matter and managers may wear it too.
+fn channel_vip(app: &App, conn: &Conn, p: &Value) -> R {
+    let me = conn.me()?.clone();
+    let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let c = app.db.lock().unwrap();
+    let ch = channel_arg(&c, p)?;
+    let target = user_arg(&c, p)?;
+    need(&c, &ch, me.id, perms::MANAGE_CHANNEL, &tx!("error.cannot_change_role"))?;
+    if db::membership(&c, ch.id, target.id)?.is_none() {
+        return Err(ApiError::new(code::NOT_MEMBER, tx!("error.user_not_in_channel", user = target.username, channel = ch.name)));
+    }
+    if target.kind == "guest" {
+        return Err(ApiError::new(code::FORBIDDEN, tx!("guest.err.no_roles")));
+    }
+    if db::is_vip(&c, ch.id, target.id)? != on {
+        db::set_vip(&c, ch.id, target.id, on)?;
+        crate::audit::log(&c, me.id, if on { "vip.give" } else { "vip.take" }, Some(&target.username), json!({"channel": ch.name}))?;
+        member_event(app, &c, &ch, target.id)?;
+    }
     Ok(json!({}))
 }
 
@@ -2751,16 +2775,21 @@ fn profile_set(app: &App, conn: &Conn, p: &Value) -> R {
     Ok(json!({ "user": user }))
 }
 
-/// Sent after an avatar upload (from the HTTP side).
-/// A bot or webhook has a new username: whoever shares a conversation with it is told, so that
+/// A bot, a webhook or (5.3) a person has a new username: whoever shares a conversation with it is told, so that
 /// member lists, messages on screen and private chats follow.
 pub fn account_renamed(app: &App, user: i64, old: &str) {
     let c = app.db.lock().unwrap();
     let (Ok(Some(u)), Ok(peers)) = (db::user_by_id(&c, user), db::peers(&c, user)) else { return };
     drop(c);
-    app.hub.send_users(&peers, &event("user.renamed", json!({"old": old, "name": u.username})), None);
+    let frame = event("user.renamed", json!({"old": old, "name": u.username}));
+    app.hub.send_users(&peers, &frame, None);
+    // Their own open apps too: what they wrote stays theirs on screen.
+    if u.kind == "user" {
+        app.hub.send_user(user, &frame, None);
+    }
 }
 
+/// Sent after an avatar upload (from the HTTP side).
 pub fn profile_changed(app: &App, user: i64) {
     let c = app.db.lock().unwrap();
     let Ok(Some(u)) = db::user_by_id(&c, user) else { return };

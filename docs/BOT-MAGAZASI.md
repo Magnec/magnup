@@ -215,7 +215,7 @@ hangi yetkinin eksik olduğunu söyler).
 | `dm` | Özel mesaj gönderme | `msg.send` hedefi `@kişi` |
 | `threads` | Alt başlık açma | `msg.send` ile `thread` |
 | `commands` | Eğik çizgi komutları | `command.register`, `interaction.*` |
-| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `role.create|update|delete|reorder` |
+| `roles` | Rol verme ve alma | `role.assign`, `channel.role`, `channel.vip`, `role.create|update|delete|reorder` |
 | `channels` | Kanal açma ve düzenleme | yeni kanal açan `channel.join`, `channel.update|delete|reorder|topic`, izinler, kategoriler |
 | `moderation` | Moderasyon | `channel.kick|ban|unban|mute|purge` |
 | `games` | Oyun daveti | `game.*` |

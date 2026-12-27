@@ -24,6 +24,7 @@ import 'theme_page.dart';
 import 'widgets.dart';
 import '../l10n/l10n.dart';
 import 'guest_ui.dart';
+import 'table_link.dart';
 
 const quickReactions = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👏'];
 
@@ -693,7 +694,7 @@ class _LineViewState extends State<LineView> {
     pick?.call();
   }
 
-  static const _prefixOf = {'Founder': '~', 'Sop': '&', 'Aop': '@', 'Op': '%', 'Voice': '+', 'Owner': '~', 'Admin': '&', 'Moderator': '@', 'Manager': '%'};
+  static const _prefixOf = {'Founder': '~', 'Sop': '&', 'Aop': '@', 'Op': '%', 'Voice': '+', 'Owner': '~', 'Admin': '&', 'Moderator': '@', 'Manager': '%', 'Vip': '+'};
 
   /// mIRC style: one line per message, "[12:34] <@nick> text", no avatars or boxes.
   Widget _classic(bool mono) {
@@ -1436,7 +1437,7 @@ class _RichLineTextState extends State<RichLineText> {
         final shownLen = raw.toLowerCase().startsWith('www.') ? url.length - 8 : url.length;
         final end = m.start + shownLen;
         if (m.start > last) children.addAll(_words(text.substring(last, m.start), style));
-        final r = TapGestureRecognizer()..onTap = () => openExternal(url);
+        final r = TapGestureRecognizer()..onTap = () => openMessageLink(context, url);
         _recognizers.add(r);
         children.add(TextSpan(
           text: text.substring(m.start, end),

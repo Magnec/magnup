@@ -23,6 +23,12 @@ input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(-
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:.75}
 input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 textarea{resize:vertical;line-height:1.5}
+.ml-pick{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.ml-o{text-align:left;font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.ml-o[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}.ml-o:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.ml-o .chip[hidden]{display:none}
+.ml-frame{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--panel2)}.ml-subj{padding:10px 14px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+#ml-view{display:block;width:100%;height:640px;border:0;background:#fff;margin:0 auto}#ml-view.phone{width:375px;max-width:100%}
 .row{display:flex;gap:12px}.row>*{flex:1;min-width:0}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 16px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;background:var(--panel2);color:var(--text);border:1px solid var(--border);white-space:nowrap;line-height:1.3;text-decoration:none!important}
 .btn:hover{filter:brightness(1.08);border-color:var(--border2)}.btn:disabled,.btn.primary:disabled,.btn.danger:disabled{opacity:1;cursor:default;filter:none;background:var(--panel2);color:var(--muted);border-color:var(--border)}
@@ -775,7 +781,7 @@ const dot = c => `<span class="sw-dot" style="background:${esc(c || "#8a93a6")};
 const REASON_TR = {spam: t("common.spam"), harassment: t("common.harassment"), hate: t("common.hate_speech"), nsfw: t("common.inappropriate_content"), violence: t("common.violence_threat"), impersonation: t("common.impersonation"), other: t("common.other")};
 const AUDIT_TR = {"role.create": t("common.created_role"), "role.update": t("common.changed_role"), "role.delete": t("common.deleted_role"), "role.reorder": t("common.reordered_roles"), "role.give": t("common.gave_role"), "role.take": t("common.took_role"),
   "perms.set": t("common.changed_permissions"), "category.create": t("common.created_category"), "category.update": t("common.changed_category"), "category.delete": t("common.deleted_category"), "channel.create": t("common.opened_channel"),
-  "channel.update": t("common.changed_channel_settings"), "channel.delete": t("common.deleted_channel"), "bot.token": t("settings.audit_bot_token"), "bot.delete": t("settings.audit_bot_delete"), "bot.rename": t("settings.audit_bot_rename"), "webhook.rename": t("settings.audit_webhook_rename"), "channel.reorder": t("common.reordered_channels"), "manager.give": t("common.made_channel_manager"), "manager.take": t("common.removed_channel_manager"),
+  "channel.update": t("common.changed_channel_settings"), "channel.delete": t("common.deleted_channel"), "bot.token": t("settings.audit_bot_token"), "bot.delete": t("settings.audit_bot_delete"), "bot.rename": t("settings.audit_bot_rename"), "webhook.rename": t("settings.audit_webhook_rename"), "channel.reorder": t("common.reordered_channels"), "manager.give": t("common.made_channel_manager"), "manager.take": t("common.removed_channel_manager"), "vip.give": t("common.gave_vip"), "vip.take": t("common.took_vip"), "user.edit": t("common.edited_account"), "mail.design": t("common.chose_mail_design"),
   kick: t("common.removed_from_channel"), ban: t("common.banned"), unban: t("common.lifted_ban"), mute: "susturdu", unmute: t("common.unmuted"), "message.delete": t("common.deleted_message_by"), "owner.give": t("common.made_owner"),
   "owner.take": t("common.removed_owner"), "user.delete": t("common.deleted_account"), "report.resolve": t("common.resolved_report"), "server.safety": t("common.changed_safety_settings"), "safety.start": t("common.started_g_vendeyim_poll"), "safety.end": t("common.ended_g_vendeyim_poll"),
   "user.suspend": t("common.suspended_account"), "user.unsuspend": t("common.lifted_suspension"), "user.reset": t("common.sent_password_reset_code"), "user.verify": t("common.approved_account"), "session.revoke": t("common.logged_out_sessions"),
@@ -1421,6 +1427,43 @@ function openDrawer(html) {
   document.addEventListener("keydown", key, true); ov.addEventListener("click", () => closeDrawer());
   return el;
 }
+/// Changing someone's account (5.3): only what was touched is sent; the server decides who may.
+function userEdit(x, done) {
+  const owner = me.role === "owner";
+  gModal({
+    title: t("users.edit_title", {name: esc(x.username)}), sub: t("users.edit_sub"),
+    body: `<label class="mt0" for="ue-name">${t("users.edit_f.username")}</label><input id="ue-name" value="${esc(x.username)}" maxlength="32" autocomplete="off" spellcheck="false" ${x.e2ee ? "disabled" : ""}>
+      <p class="hint">${x.e2ee ? t("users.edit_e2ee") : t("users.edit_username_hint")}</p>
+      <label for="ue-disp">${t("users.edit_f.display_name")}</label><input id="ue-disp" value="${esc(x.display_name || "")}" maxlength="64" autocomplete="off">
+      <label for="ue-mail">${t("users.edit_f.email")}</label><input id="ue-mail" type="email" value="${esc(x.email)}" autocomplete="off" ${owner ? "" : "disabled"}>
+      <p class="hint">${owner ? t("users.edit_email_hint") : t("users.edit_email_owner")}</p>
+      <label for="ue-about">${t("users.edit_f.about")} ${cnt("ue-cnt", 300)}</label><textarea id="ue-about" rows="3">${esc(x.about || "")}</textarea>
+      ${x.avatar ? `<label class="chk"><input type="checkbox" id="ue-pic"><span>${t("users.edit_picture")}<span>${t("users.edit_picture_hint")}</span></span></label>` : ""}`,
+    ok: t("users.edit_save"),
+    onOpen: ctx => {
+      const el = ctx.el, v = s => $(s, el).value.trim();
+      bindCount($("#ue-about", el), $("#ue-cnt", el), 300);
+      ctx.changes = () => {
+        const b = {};
+        if (!x.e2ee && v("#ue-name") !== x.username) b.username = v("#ue-name");
+        if (v("#ue-disp") !== (x.display_name || "")) b.display_name = v("#ue-disp");
+        if (owner && v("#ue-mail") !== x.email) b.email = v("#ue-mail");
+        if (v("#ue-about") !== (x.about || "").trim()) b.about = v("#ue-about");
+        if ($("#ue-pic", el)?.checked) b.avatar_remove = true;
+        return b;
+      };
+      ctx.canOk = () => Object.keys(ctx.changes()).length > 0 && [...$("#ue-about", el).value].length <= 300;
+      const touched = () => { ctx.err(""); ctx.check(); };
+      el.addEventListener("input", touched); el.addEventListener("change", touched); ctx.check();
+    },
+    onOk: async ctx => {
+      const b = ctx.changes(), r = await api(`/api/admin/users/${x.id}/edit`, {body: b});
+      if (x.username === me.username) me.username = r.username;
+      toast(b.username ? t("users.edit_done_name") : t("users.edit_done")); done();
+    }
+  });
+}
+
 async function userDrawer(id) {
   const el = openDrawer(`<div class="dr-h"><div class="sk" style="width:56px;height:56px;border-radius:50%"></div><div class="t"><div class="sk" style="height:20px;width:50%"></div><div class="sk" style="height:12px;width:70%;margin-top:8px"></div></div><button class="g-x" data-x aria-label="${esc(t("users.close"))}">×</button></div><div class="dr-b">${skLines(8, 30)}</div>`);
   el.addEventListener("click", e => { if (e.target.closest("[data-x]")) closeDrawer(); });
@@ -1435,6 +1478,7 @@ async function userDrawer(id) {
       <button class="g-x" data-x aria-label="${esc(t("users.close"))}">×</button></div>
     <div class="dr-b">
       <div class="dr-acts">
+        ${self || x.role !== "owner" || me.role === "owner" ? `<button class="btn sm" data-a="edit">${ic("edit", 15)} ${t("users.edit")}</button>` : ""}
         <button class="btn sm" data-a="roles">${ic("tag", 15)} ${t("users.roles")}</button>
         ${!x.verified ? `<button class="btn sm" data-a="verify">${ic("check", 15)} ${t("users.approve")}</button>` : `<button class="btn sm" data-a="reset">${ic("key", 15)} ${t("users.password_reset_code")}</button>`}
         ${d.sessions.length ? `<button class="btn sm" data-a="revoke">${ic("logout", 15)} ${t("users.close_all_sessions")}</button>` : ""}
@@ -1468,6 +1512,7 @@ async function userDrawer(id) {
     run: async () => { await api(`/api/admin/users/${id}/sessions/${b.dataset.revoke}`, {method: "DELETE"}); toast(t("users.session_closed")); reload(); }})));
   el.querySelectorAll("[data-a]").forEach(b => b.addEventListener("click", () => {
     const a = b.dataset.a;
+    if (a === "edit") userEdit(x, reload);
     if (a === "roles") rolesModal(x, reload);
     if (a === "verify") api("/api/admin/users/" + id, {body: {verified: true}}).then(() => { toast(t("users.account_approved")); reload(); }, e => toast(e.message, "bad"));
     if (a === "reset") confirmAct({title: t("users.password_reset_code"), text: `<b>${esc(x.email)}</b> ${t("users.send_password_reset_code")}`, ok: t("users.send_code"), danger: false,
@@ -1496,6 +1541,8 @@ function auditExtra(e) {
   if (e.action === "channel.disappear") out.push(d.seconds ? t("content.duration") + ({300: t("content.5_minutes"), 3600: t("content.1_hour"), 86400: t("content.1_day"), 604800: t("content.1_week")}[d.seconds] || d.seconds + t("content.s")) : t("content.turned_off"));
   if (e.action === "automod.block" && d.rule) out.push(esc((typeof AM_NAME !== "undefined" && AM_NAME[d.rule]) || d.rule) + (d.detail ? ": " + esc(d.detail) : ""));
   if (d.role && e.action.startsWith("reward.")) out.push(esc(d.role));
+  if (e.action === "user.edit") for (const [k, v] of Object.entries(d.changed || {})) out.push(Array.isArray(v) ? `${t(`users.edit_f.${k}`)}: ${v.map(x => esc(String(x).slice(0, 60)) || "–").join(" → ")}` : t("users.edit_picture_removed"));
+  if (e.action === "mail.design") out.push(t(`settings.mail_design_n.${d.design}`));
   return out.join(" · ");
 }
 // ---------------------------------------------------------------- Roller
@@ -2540,6 +2587,23 @@ PAGES.mail = async function () {
   const [o, m] = await Promise.all([api("/api/admin/overview"), api("/api/admin/mail")]);
   const mail = m.mail, smtp = mail.smtp || {host: "", port: 587, username: "", security: "starttls"};
   let mode = mail.mode;
+  // The design is seen before it is chosen: a real mail, drawn by the server, in a closed frame.
+  const look = {design: m.look.design, kind: m.look.samples[0], width: "wide"};
+  let drawn = 0;
+  const drawLook = async () => {
+    const card = $("#ml-card"), nth = ++drawn;
+    card.querySelectorAll("[data-d]").forEach(b => { b.setAttribute("aria-pressed", b.dataset.d === look.design); $(".chip", b).hidden = b.dataset.d !== m.look.design; });
+    card.querySelectorAll("[data-seg=ml-k] button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === look.kind));
+    card.querySelectorAll("[data-seg=ml-w] button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === look.width));
+    $("#ml-view").classList.toggle("phone", look.width === "phone");
+    $("#ml-save").disabled = look.design === m.look.design;
+    $("#ml-err").textContent = "";
+    try {
+      const r = await api(`/api/admin/mail/preview?design=${look.design}&kind=${look.kind}`);
+      if (nth !== drawn || !card.isConnected) return;
+      $("#ml-subj").textContent = r.subject; $("#ml-view").srcdoc = r.html;
+    } catch (e) { if (nth === drawn && card.isConnected) $("#ml-err").textContent = e.message; }
+  };
   const p25 = m.port25 === true ? `<span class="chip ok">${t("settings.port_25_open")}</span>` : m.port25 === false ? `<span class="chip bad">${t("settings.port_25_closed")}</span>` : "";
   const render = () => {
     $("#main").innerHTML = pageHead(t("settings.e_mail"), `${t("settings.verification_password_reset_codes")} <span class="mono">${esc(m.from)}</span>`) +
@@ -2555,9 +2619,25 @@ PAGES.mail = async function () {
         <label for="s-sec">${t("settings.security")}</label><select id="s-sec"><option value="starttls" ${smtp.security === "starttls" ? "selected" : ""}>STARTTLS (587)</option><option value="tls" ${smtp.security === "tls" ? "selected" : ""}>TLS (465)</option><option value="none" ${smtp.security === "none" ? "selected" : ""}>${t("settings.none")}</option></select>` : ""}
       ${mode !== "none" ? `<label for="f-from">${t("settings.sender_address")}</label><input id="f-from" value="${esc(mail.from_addr)}" placeholder="${esc(m.from)}">` : ""}
       <div class="actions"><span class="err grow" id="m-err" style="margin:0">${me.role === "owner" ? "" : t("settings.only_server_owner_can_3")}</span><button class="btn primary" id="m-save" ${me.role === "owner" ? "" : "disabled"}>${t("settings.save")}</button></div></div>
+      <div class="cd" id="ml-card">${cardH(`${ic("eye", 18)} ${t("settings.mail_design")}`, t("settings.mail_design_sub"))}
+        <div class="ml-pick" role="group" aria-label="${esc(t("settings.mail_design"))}">${m.look.designs.map(d => `<button type="button" class="ml-o" data-d="${d}" aria-pressed="${d === look.design}"><b>${t(`settings.mail_design_n.${d}`)}</b><span class="muted small">${t(`settings.mail_design_d.${d}`)}</span><span class="chip ok" ${d === m.look.design ? "" : "hidden"}>${t("settings.mail_design_used")}</span></button>`).join("")}</div>
+        <div class="flex wrap" style="gap:10px;margin:14px 0 10px">${seg("ml-k", m.look.samples.map(k => [k, t(`settings.mail_sample.${k}`)]), look.kind)}<span class="grow"></span>${seg("ml-w", [["wide", t("settings.mail_wide")], ["phone", t("settings.mail_phone")]], look.width)}</div>
+        <div class="ml-frame"><div class="ml-subj"><span class="muted small">${t("settings.mail_subject")}</span> <b id="ml-subj"></b></div><iframe id="ml-view" sandbox="" title="${esc(t("settings.mail_preview"))}"></iframe></div>
+        <div class="actions"><span class="err grow" id="ml-err" style="margin:0" role="alert"></span><button class="btn primary" id="ml-save">${t("settings.mail_design_use")}</button></div></div>
       ${["direct", "postfix"].includes(mode) ? `<div class="cd">${cardH(t("settings.dns_records"), t("settings.domain_s_control_panel"), `<button class="btn sm" id="dns-re">${ic("refresh", 15)} ${t("settings.check_again")}</button>`)}<div id="dns">${skLines(3, 60)}</div></div>` : ""}
       ${mode !== "none" ? `<div class="cd">${cardH(t("settings.test_e_mail"))}<div class="flex"><input id="t-to" placeholder="${esc(t("setup.email_example"))}" value="${esc(localStorage.getItem("magnup.testmail") || "")}"><button class="btn" id="t-go">${ic("send", 15)} ${t("settings.send")}</button></div><div id="t-res" class="small" style="margin-top:8px">${m.status ? `${m.status.ok ? '<span class="okmsg">✓</span>' : '<span class="err">✗</span>'} ${t("settings.last_sending", {to: esc(m.status.to), at: fmtDate(m.status.at)})} ${esc(m.status.message)}` : ""}</div></div>` : ""}`;
     $("#main").querySelectorAll("[data-choice]").forEach(el => el.addEventListener("click", () => { mode = el.dataset.value; render(); }));
+    drawLook();
+    $("#ml-card").addEventListener("click", async e => {
+      const o = e.target.closest("[data-d]"), s = e.target.closest("[data-seg] [data-v]");
+      if (o) look.design = o.dataset.d;
+      else if (s) look[s.parentElement.dataset.seg === "ml-k" ? "kind" : "width"] = s.dataset.v;
+      else if (e.target.closest("#ml-save")) {
+        $("#ml-save").disabled = true;
+        try { await api("/api/admin/mail/design", {body: {design: look.design}}); m.look.design = look.design; toast(t("settings.saved_2")); } catch (x) { $("#ml-err").textContent = x.message; }
+      } else return;
+      drawLook();
+    });
     $("#m-save").addEventListener("click", async () => {
       const body = {mode, from_addr: $("#f-from")?.value.trim() || "", from_name: o.name, smtp: mode === "smtp" ? {host: $("#s-host").value.trim(), port: Number($("#s-port").value) || 587, username: $("#s-user").value.trim(), password: $("#s-pass").value, security: $("#s-sec").value, from: ""} : null};
       $("#m-save").disabled = true;

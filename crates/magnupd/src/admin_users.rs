@@ -5,6 +5,7 @@
 //! * `GET    /api/admin/users/{id}` — profile, sessions, games, reports, audit entries
 //! * `POST   /api/admin/users/{id}/suspend` — `{until, reason}` (`until` null: indefinite)
 //! * `POST   /api/admin/users/{id}/unsuspend`
+//! * `POST   /api/admin/users/{id}/edit` — `{username?, display_name?, about?, email?, avatar_remove?}` (5.3)
 //! * `POST   /api/admin/users/{id}/reset` — e-mails a password reset code
 //! * `DELETE /api/admin/users/{id}/sessions[/{sid}]` — log out one or all devices
 //! * `POST   /api/admin/users/bulk` — `{ids, action, role?, until?, reason?}`
@@ -270,6 +271,8 @@ pub async fn detail(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): P
     let two_factor = crate::api::account::two_factor_on(&c, id).unwrap_or(false);
     let mut j = row_json(&app, &row, messages);
     j["about"] = json!(u.about);
+    // Their encrypted messages are bound to the name they have (see `edit`).
+    j["e2ee"] = json!(db::has_e2ee(&c, id).map_err(internal)?);
     j["invited_by"] = json!(invited_by);
     j["last_message"] = json!(last_message);
     j["channels"] = json!(channels);
@@ -389,6 +392,128 @@ pub async fn unsuspend(State(app): State<Arc<App>>, headers: HeaderMap, Path(id)
     let me = admin_user(&app, &headers)?;
     do_unsuspend(&app, &me, id).map_err(to_resp)?;
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct EditReq {
+    username: Option<String>,
+    display_name: Option<String>,
+    about: Option<String>,
+    email: Option<String>,
+    avatar_remove: bool,
+}
+
+/// Changes someone's names, text, picture or address (5.3, karar 0065): one's own, or people
+/// below one's rank ([`may_manage_account`]). The address is the owner's alone: whoever
+/// chooses it can have a password reset code sent there. Passwords are never set here.
+pub async fn edit(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>, Json(req): Json<EditReq>) -> Res {
+    let me = admin_user(&app, &headers)?;
+    let line = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string();
+    let (old, new_name, new_email, sessions, lang) = {
+        let c = app.db.lock().unwrap();
+        let u = db::user_by_id(&c, id).map_err(internal)?.filter(|u| u.kind == "user").ok_or_else(|| fail(StatusCode::NOT_FOUND, tx!("admin.err.no_user")))?;
+        may_manage_account(&c, &me, &u)?;
+        // Everything is checked before anything is written.
+        let username = req.username.as_deref().map(str::trim).filter(|n| *n != u.username);
+        if let Some(n) = username {
+            if !util::valid_username(n) || crate::api::reserved_username(n) {
+                return Err(bad(tx!("error.username_rules")));
+            }
+            if db::user_by_name(&c, n).map_err(internal)?.is_some_and(|x| x.id != id) {
+                return Err(fail(StatusCode::CONFLICT, tx!("error.username_taken")));
+            }
+            if db::has_e2ee(&c, id).map_err(internal)? {
+                return Err(fail(StatusCode::CONFLICT, tx!("admin.err.rename_e2ee")));
+            }
+        }
+        let display = req.display_name.as_deref().map(line).filter(|d| *d != u.display_name);
+        if display.as_ref().is_some_and(|d| d.chars().count() > 64) {
+            return Err(bad(tx!("error.display_name_long")));
+        }
+        let about = req.about.as_deref().map(|a| a.chars().filter(|c| !c.is_control() || *c == '\n').collect::<String>().trim().to_string()).filter(|a| *a != u.about);
+        if about.as_ref().is_some_and(|a| a.chars().count() > 300) {
+            return Err(bad(tx!("error.about_long")));
+        }
+        let email = req.email.as_deref().map(str::trim).filter(|m| *m != u.email);
+        if let Some(m) = email {
+            if me.role != "owner" {
+                return Err(fail(StatusCode::FORBIDDEN, tx!("admin.err.email_owner")));
+            }
+            if !util::valid_email(m) {
+                return Err(bad(tx!("error.email_invalid")));
+            }
+            if db::user_by_email(&c, m).map_err(internal)?.is_some_and(|x| x.id != id) {
+                return Err(fail(StatusCode::CONFLICT, tx!("error.email_taken")));
+            }
+        }
+        let picture = req.avatar_remove && u.avatar.is_some();
+        if username.is_none() && display.is_none() && about.is_none() && email.is_none() && !picture {
+            return Ok(Json(json!({"username": u.username})));
+        }
+        let mut what = serde_json::Map::new();
+        let t = c.unchecked_transaction().map_err(internal)?;
+        if let Some(n) = username {
+            db::rename_user(&t, id, n).map_err(internal)?;
+            what.insert("username".into(), json!([u.username, n]));
+        }
+        if display.is_some() || about.is_some() {
+            db::set_profile(&t, id, display.as_deref(), about.as_deref()).map_err(internal)?;
+        }
+        if let Some(d) = &display {
+            what.insert("display_name".into(), json!([u.display_name, d]));
+        }
+        if let Some(a) = &about {
+            what.insert("about".into(), json!([u.about, a]));
+        }
+        if let Some(m) = email {
+            db::set_email(&t, id, m).map_err(internal)?;
+            // The log is read by more people than addresses are.
+            what.insert("email".into(), json!([crate::letters::hide_email(&u.email), crate::letters::hide_email(m)]));
+        }
+        if picture {
+            what.insert("avatar".into(), json!("removed"));
+        }
+        crate::audit::log(&t, me.id, "user.edit", Some(username.unwrap_or(&u.username)), json!({ "changed": what })).map_err(internal)?;
+        let sessions = if username.is_some() { db::session_ids(&t, id).map_err(internal)? } else { vec![] };
+        t.commit().map_err(internal)?;
+        let lang = db::user_lang(&c, id);
+        (u, username.map(str::to_string), email.map(str::to_string), sessions, lang)
+    };
+    if req.avatar_remove && old.avatar.is_some() {
+        crate::http::set_avatar_file(&app, id, None);
+    }
+    if let Some(n) = &new_name {
+        crate::api::account_renamed(&app, id, &old.username);
+        crate::voice::renamed(&app, id, n);
+        crate::api::games_api::person_renamed(&app, id, n);
+    }
+    crate::api::profile_changed(&app, id);
+    // Open apps know themselves by the old name: they come back with the same login.
+    app.hub.close_sessions(&sessions);
+    if (new_name.is_some() || new_email.is_some()) && old.verified && old.id != me.id {
+        tell_changed(&app, &old, new_name.as_deref(), new_email.as_deref(), lang);
+    }
+    Ok(Json(json!({"username": new_name.unwrap_or(old.username)})))
+}
+
+/// Tells someone that an administrator changed how they log in: to the address they had, and
+/// to the new one.
+fn tell_changed(app: &Arc<App>, old: &db::UserRow, name: Option<&str>, email: Option<&str>, lang: crate::i18n::Lang) {
+    let mailer = app.mailer();
+    if mailer.logs_only() {
+        return;
+    }
+    let user = name.unwrap_or(&old.username);
+    let letter = crate::letters::Letter::changed(lang, &app.name(), user, name.map(|n| (old.username.as_str(), n)), email.map(|m| (old.email.as_str(), m))).draw(lang, &app.letter_sender());
+    let to: Vec<String> = std::iter::once(old.email.clone()).chain(email.map(str::to_string)).collect();
+    tokio::spawn(async move {
+        for a in to {
+            if let Err(e) = mailer.send(&a, &letter).await {
+                tracing::warn!("hesap değişikliği bildirilemedi: {e}");
+            }
+        }
+    });
 }
 
 pub async fn reset(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>) -> Res {

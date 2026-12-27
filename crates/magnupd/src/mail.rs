@@ -11,8 +11,9 @@
 use crate::config::SmtpConfig;
 use crate::settings::Settings;
 use lettre::message::dkim::{DkimConfig, DkimSigningAlgorithm, DkimSigningKey};
+use crate::letters::{Letter, Mail};
 use lettre::message::header::ContentType;
-use lettre::message::Mailbox;
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
@@ -211,15 +212,15 @@ impl Mailer {
         matches!(self.transport, Transport::Log)
     }
 
-    /// Sends one plain-text mail and records the outcome.
-    pub async fn send(&self, to: &str, subject: &str, body: &str) -> Result<(), String> {
-        self.try_send(to, subject, body).await.map_err(|f| f.msg)
+    /// Sends one mail and records the outcome.
+    pub async fn send(&self, to: &str, mail: &Mail) -> Result<(), String> {
+        self.try_send(to, mail).await.map_err(|f| f.msg)
     }
 
     /// [`Mailer::send`], telling whether trying again later can help.
-    async fn try_send(&self, to: &str, subject: &str, body: &str) -> Result<(), Failure> {
+    async fn try_send(&self, to: &str, mail: &Mail) -> Result<(), Failure> {
         // A try that hangs (a mail server that never answers) must end: the next one waits.
-        let result = match tokio::time::timeout(TRY_LIMIT, self.send_inner(to, subject, body)).await {
+        let result = match tokio::time::timeout(TRY_LIMIT, self.send_inner(to, mail)).await {
             Ok(r) => r,
             Err(_) => Err(Failure::temporary(tx!("mail.status.timeout"))),
         };
@@ -237,14 +238,13 @@ impl Mailer {
         result
     }
 
-    async fn send_inner(&self, to: &str, subject: &str, body: &str) -> Result<(), Failure> {
+    async fn send_inner(&self, to: &str, mail: &Mail) -> Result<(), Failure> {
         let to_box: Mailbox = to.parse().map_err(|_| Failure::permanent(format!("geçersiz adres: {to}")))?;
         let mut msg = Message::builder()
             .from(self.from.clone())
             .to(to_box.clone())
-            .subject(subject)
-            .header(ContentType::TEXT_PLAIN)
-            .body(body.to_string())
+            .subject(mail.subject.clone())
+            .multipart(parts(mail)?)
             .map_err(|e| Failure::permanent(e.to_string()))?;
         if let Some(d) = &self.dkim {
             msg.sign(d);
@@ -260,6 +260,17 @@ impl Mailer {
     pub fn last_code(&self, to: &str) -> Option<String> {
         self.last.lock().ok()?.iter().rev().find(|(t, _)| t.eq_ignore_ascii_case(to)).map(|x| x.1.clone())
     }
+}
+
+/// The same letter twice: plain text, and HTML with its pictures. Programs show the last
+/// one they can.
+fn parts(m: &Mail) -> Result<MultiPart, Failure> {
+    let mut html = MultiPart::related().singlepart(SinglePart::html(m.html.clone()));
+    for p in &m.pictures {
+        let kind = ContentType::parse(p.mime).map_err(|e| Failure::permanent(e.to_string()))?;
+        html = html.singlepart(Attachment::new_inline(p.cid.to_string()).body(p.bytes.to_vec(), kind));
+    }
+    Ok(MultiPart::alternative().singlepart(SinglePart::plain(m.text.clone())).multipart(html))
 }
 
 /// A verification or password reset code for one account, to be mailed.
@@ -312,13 +323,7 @@ pub fn send_code(app: &std::sync::Arc<crate::App>, mail: CodeMail) -> tokio::syn
         let _ = tx.send(FirstTry::Logged);
         return rx;
     }
-    let args = serde_json::json!({"server": app.name(), "user": username, "code": code});
-    let (subject, body) = match purpose {
-        "reset" => ("mail.reset.subject", "mail.reset.body"),
-        _ => ("mail.verify.subject", "mail.verify.body"),
-    };
-    let subject = crate::i18n::t(lang, subject, Some(&args));
-    let body = crate::i18n::t(lang, body, Some(&args));
+    let letter = Letter::code(lang, purpose == "reset", &app.name(), &username, &code).draw(lang, &app.letter_sender());
     let busy = app.mail_tasks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let slot = TaskSlot(app.clone());
     let delays = if busy >= app.mail_task_limit() {
@@ -354,7 +359,7 @@ pub fn send_code(app: &std::sync::Arc<crate::App>, mail: CodeMail) -> tokio::syn
                 return;
             }
             let n = attempt + 1;
-            match mailer.try_send(&to, &subject, &body).await {
+            match mailer.try_send(&to, &letter).await {
                 Ok(()) => {
                     tracing::info!("e-posta gönderildi ({to}): {purpose} kodu, {n}. deneme");
                     report(FirstTry::Sent);

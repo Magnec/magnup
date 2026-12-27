@@ -300,6 +300,13 @@ pub struct Table {
     pub see_spectators: Vec<i64>,
     /// Open to guests (5.2, karar 0064): played without points, whoever sits down.
     pub guests: bool,
+    /// The table's link (5.3): the key of its address once someone shared it, who came by it,
+    /// and who was sent away and cannot come back by it.
+    pub link: Option<String>,
+    pub invited: Vec<i64>,
+    pub sent_away: Vec<i64>,
+    /// People who took a computer's seat while this game was on: it does not count for them.
+    pub late: Vec<i64>,
     /// Set during a move: the mover's turn ended (even if a computer handed it back).
     moved_on: bool,
 }
@@ -414,6 +421,10 @@ impl Table {
             spec_chat: VecDeque::new(),
             see_spectators: Vec::new(),
             guests: false,
+            link: None,
+            invited: Vec::new(),
+            sent_away: Vec::new(),
+            late: Vec::new(),
             moved_on: false,
         }
     }
@@ -480,6 +491,27 @@ impl Table {
         }
         self.run_bots();
         self.check_end();
+        true
+    }
+
+    /// A game is on and a computer plays in it: someone sits in its place and goes on with
+    /// what it had (5.3).
+    pub fn take_bot_seat(&mut self, user: i64, name: &str, now: i64) -> bool {
+        if self.status != Status::Playing || self.external.is_some() || self.tourney.is_some() || self.seat_of(user).is_some() {
+            return false;
+        }
+        let Some(seat) = self.seats.iter().position(|s| matches!(s, Seat::Bot(_))) else { return false };
+        self.seats[seat] = Seat::Person(user, name.to_string());
+        self.spectators.retain(|x| *x != user);
+        self.late.push(user);
+        if let Some(t) = self.timeouts.get_mut(seat) {
+            *t = 0;
+        }
+        let bots: Vec<bool> = self.seats.iter().map(|s| matches!(s, Seat::Bot(_))).collect();
+        if let Some(g) = self.game.as_mut() {
+            g.set_bots(&bots);
+        }
+        self.last = now;
         true
     }
 
@@ -675,6 +707,7 @@ impl Table {
         self.outcome = None;
         self.rematch.clear();
         self.ratings.clear();
+        self.late.clear();
         self.last = now;
         self.started = now;
         self.frames.clear();

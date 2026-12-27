@@ -113,7 +113,7 @@ class _MemberListState extends State<MemberList> {
       groups.putIfAbsent(key, () => []).add(m);
     }
     final order = s.isMagnup
-        ? ['Owner', for (final r in s.roles.where((r) => r.hoist && !r.everyone)) 'r${r.id}', 'Manager', 'Online', 'Offline']
+        ? ['Owner', for (final r in s.roles.where((r) => r.hoist && !r.everyone)) 'r${r.id}', 'Manager', 'Vip', 'Online', 'Offline']
         : _order;
     String label(String g) => g.startsWith('r') ? (s.role(int.tryParse(g.substring(1)) ?? -1)?.name ?? '') : MagnupColors.roleLabel(g);
     Color color(String g) =>
@@ -292,7 +292,7 @@ class _MemberTile extends StatelessWidget {
     final away = member.away || (isMe && app.current?.away == true);
     if (app.classic) {
       // mIRC style: "@Kaptan", no avatar, tight rows.
-      const prefixOf = {'Founder': '~', 'Sop': '&', 'Aop': '@', 'Op': '%', 'Voice': '+', 'Owner': '~', 'Admin': '&', 'Moderator': '@', 'Manager': '%'};
+      const prefixOf = {'Founder': '~', 'Sop': '&', 'Aop': '@', 'Op': '%', 'Voice': '+', 'Owner': '~', 'Admin': '&', 'Moderator': '@', 'Manager': '%', 'Vip': '+'};
       final prefix = prefixOf[member.role] ?? '';
       return InkWell(
         mouseCursor: SystemMouseCursors.click,
@@ -337,6 +337,7 @@ class _MemberTile extends StatelessWidget {
             ),
           ),
           if (app.current?.bots.contains(member.nick.toLowerCase()) ?? false) ...[const BotTag(), const SizedBox(width: 6)],
+          if (member.prefixes.contains('+') && (app.current?.isMagnup ?? false)) ...[const Tooltip(message: 'VIP', child: RoleIcon(role: 'Vip', size: 16)), const SizedBox(width: 6)],
           if (isGuestName(member.nick)) const GuestTag(),
           if (away && !member.offline) Tooltip(message: l10n.statusAway, child: Icon(Icons.nightlight_round, size: 14, color: MagnupColors.warning)),
         ]),

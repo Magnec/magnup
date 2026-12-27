@@ -345,7 +345,7 @@ pub(crate) fn check_scope(app: &App, me: &AuthUser, m: &str, p: &Value) -> Resul
         | "interaction.defer"
         | "interaction.followup"
         | "interaction.update" => need("commands"),
-        "role.assign" | "channel.role" | "role.create" | "role.update" | "role.delete" | "role.reorder" => {
+        "role.assign" | "channel.role" | "channel.vip" | "role.create" | "role.update" | "role.delete" | "role.reorder" => {
             need("roles")
         }
         "channel.update" | "channel.delete" | "channel.reorder" | "channel.topic" | "channel.perms.set"

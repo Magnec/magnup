@@ -662,3 +662,137 @@ async fn off_means_off() {
     assert_eq!(c.err("auth.guest", json!({"name": "Deniz"})).await, "forbidden");
     assert_eq!(c.err("auth.guest.info", json!({"key": "x"})).await, "forbidden");
 }
+
+fn table_key(r: &Value) -> String {
+    let url = r["url"].as_str().unwrap();
+    assert!(url.contains("/table#"), "{url}");
+    url.split_once('#').unwrap().1.to_string()
+}
+
+/// 5.3 (karar 0065): one address for a table. Members sit down with it wherever the table is,
+/// also in the middle of a game; guests only where the panel and the host allow it.
+#[tokio::test]
+async fn a_tables_link() {
+    let s = start(|_| {}).await;
+    let mut a = s.user("Ayse").await;
+    let mut b = s.user("Burak").await;
+    let mut c = s.user("Cem").await;
+    let mut d = s.user("Derya").await;
+    a.ok("channel.join", json!({"name": "#gizli-oda"})).await;
+    a.ok("channel.update", json!({"name": "#gizli-oda", "private": true})).await;
+    let t = a.ok("game.create", json!({"kind": "batak", "place": "#gizli-oda"})).await["table"].clone();
+    let id = t["id"].clone();
+
+    // Whoever sits there shares it; always the same address.
+    assert_eq!(b.err("game.link", json!({"id": id})).await, "forbidden");
+    let r = a.ok("game.link", json!({"id": id})).await;
+    let k = table_key(&r);
+    assert_eq!((&r["guests"], &r["may_guests"]), (&json!(false), &json!(true)));
+    assert_eq!(table_key(&a.ok("game.link", json!({"id": id})).await), k);
+
+    // Someone not logged in sees what it is, and that they need an account.
+    let mut out = s.client().await;
+    let i = out.ok("auth.table", json!({"key": k})).await;
+    assert_eq!((&i["by"], &i["game"], &i["filled"], &i["guests"]), (&json!("Ayse"), &json!("batak"), &json!(1), &json!(false)));
+    assert!(!i.to_string().contains("gizli"), "{i}");
+    assert_eq!(out.err("auth.guest", json!({"key": k, "name": "Yabancı"})).await, "not_found");
+    assert_eq!(out.err("auth.table", json!({"key": "yanlis"})).await, "not_found");
+
+    // A member who is not in that channel: not without the link; with it they sit down, and
+    // are not told the channel's name anywhere.
+    assert_eq!(b.err("game.join", json!({"id": id})).await, "forbidden");
+    assert_eq!(b.err("game.open", json!({"key": "yanlis"})).await, "not_found");
+    let v = b.ok("game.open", json!({"key": k})).await;
+    assert_eq!(v["table"]["id"], id);
+    let t = b.ok("game.join", json!({"id": id})).await["table"].clone();
+    assert_eq!((&t["you"], &t["place"], &t["voice"]), (&json!(1), &json!(""), &json!(format!("game:{id}"))));
+    assert!(!b.ok("game.list", json!({})).await.to_string().contains("gizli"));
+    assert_eq!(a.ok("game.get", json!({"id": id})).await["table"]["place"], "#gizli-oda");
+    // Seated, he may share it on; he does not open it to guests.
+    assert_eq!(table_key(&b.ok("game.link", json!({"id": id})).await), k);
+    assert_eq!(b.err("game.link", json!({"id": id, "guests": true})).await, "forbidden");
+    // Sent away: not back in by the link.
+    a.ok("game.kick", json!({"id": id, "user": "Burak"})).await;
+    assert_eq!(b.err("game.open", json!({"key": k})).await, "forbidden");
+    assert_eq!(b.err("game.join", json!({"id": id})).await, "forbidden");
+
+    // The game is on, computers in three seats: the link gives one of them; without it, no.
+    a.ok("game.start", json!({"id": id})).await;
+    c.ok("game.open", json!({"key": k})).await;
+    let t = c.ok("game.join", json!({"id": id})).await["table"].clone();
+    assert_eq!((&t["status"], &t["seats"][1], &t["bots"][1]), (&json!("playing"), &json!("Cem"), &json!(false)));
+    assert!(t["you"] == 1 && t["state"].to_string().len() > 2, "{t}");
+    assert_eq!(d.err("game.join", json!({"id": id})).await, "forbidden");
+    // The host cannot open a running, rated table to guests.
+    assert_eq!(a.err("game.link", json!({"id": id, "guests": true})).await, "conflict");
+    // No bot place left: watching is what remains.
+    d.ok("game.open", json!({"key": k})).await;
+    d.ok("game.join", json!({"id": id})).await;
+    let mut e = s.user("Ece").await;
+    let mut f = s.user("Fuat").await;
+    e.ok("game.open", json!({"key": k})).await;
+    e.ok("game.join", json!({"id": id})).await;
+    f.ok("game.open", json!({"key": k})).await;
+    assert_eq!(f.err("game.join", json!({"id": id})).await, "conflict");
+    let t = f.ok("game.watch", json!({"id": id, "on": true})).await["table"].clone();
+    assert!(t["you"].is_null() && t["place"] == "", "{t}");
+    // It ends: nothing counts for those who came late, and nobody's rating moves.
+    for x in [&mut c, &mut d, &mut e] {
+        x.ok("game.leave", json!({"id": id})).await;
+    }
+    a.ok("game.leave", json!({"id": id})).await;
+    assert_eq!(s.one::<i64>("SELECT COUNT(*) FROM game_stats s JOIN users u ON u.id = s.user_id WHERE u.username != 'Ayse'"), 0);
+    assert_eq!(s.one::<i64>("SELECT COUNT(*) FROM game_results WHERE rated = 1"), 0);
+    assert_eq!(s.one::<i64>("SELECT COUNT(*) FROM game_players WHERE user_id IS NOT NULL"), 1);
+}
+
+#[tokio::test]
+async fn guests_come_by_the_tables_link() {
+    let s = start(|_| {}).await;
+    let mut a = s.user("Ayse").await;
+    let mut b = s.user("Burak").await;
+    let id = a.ok("game.create", json!({"kind": "xox"})).await["table"]["id"].clone();
+    // The host opens it to guests while sharing it: one address for both.
+    let r = a.ok("game.link", json!({"id": id, "guests": true})).await;
+    let k = table_key(&r);
+    assert_eq!((&r["guests"], &r["may_guests"]), (&json!(true), &json!(false)));
+    let mut out = s.client().await;
+    assert_eq!(out.ok("auth.table", json!({"key": k})).await["guests"], true);
+    assert_eq!(out.ok("auth.guest.info", json!({"key": k})).await["place"]["id"], id);
+    let (mut g, ready) = s.guest(&k, "Deniz").await;
+    assert_eq!(ready["guest"]["table"], id);
+    let t = g.ok("game.join", json!({"id": id})).await["table"].clone();
+    assert_eq!((&t["status"], &t["guests"]), (&json!("playing"), &json!(true)));
+    assert_eq!(g.err("game.link", json!({"id": id})).await, "forbidden", "a guest calls nobody in");
+    // A member with the same address: both seats are taken, so they watch.
+    b.ok("game.open", json!({"key": k})).await;
+    assert_eq!(b.err("game.join", json!({"id": id})).await, "conflict");
+    // The administrator closes guest links: members keep the address, guests lose it.
+    let mut st = s.app.settings();
+    st.guests.links = false;
+    s.app.save_settings(st).unwrap();
+    assert_eq!(out.ok("auth.table", json!({"key": k})).await["guests"], false);
+    assert_eq!(out.err("auth.guest", json!({"key": k, "name": "Biri"})).await, "not_found");
+    b.ok("game.open", json!({"key": k})).await;
+
+    // Someone who may not call guests in still shares with members.
+    let mine = b.ok("game.create", json!({"kind": "xox"})).await["table"]["id"].clone();
+    let r = b.ok("game.link", json!({"id": mine})).await;
+    assert_eq!(r["may_guests"], false);
+    assert_eq!(b.err("game.link", json!({"id": mine, "guests": true})).await, "forbidden");
+    // Closed: its address says so.
+    b.ok("game.close", json!({"id": mine})).await;
+    assert_eq!(a.err("game.open", json!({"key": table_key(&r)})).await, "not_found");
+
+    // A guest takes a computer's seat too, at a table opened to guests before it started.
+    let mut st = s.app.settings();
+    st.guests.links = true;
+    s.app.save_settings(st).unwrap();
+    let id = a.ok("game.create", json!({"kind": "pisti", "guests": true})).await["table"]["id"].clone();
+    a.ok("game.start", json!({"id": id})).await;
+    let r = a.ok("game.link", json!({"id": id})).await;
+    assert_eq!(r["guests"], true);
+    let (mut g, _) = s.guest(&table_key(&r), "Selin").await;
+    let t = g.ok("game.join", json!({"id": id})).await["table"].clone();
+    assert_eq!((&t["status"], &t["you"]), (&json!("playing"), &json!(1)));
+}

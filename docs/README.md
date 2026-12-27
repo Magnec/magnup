@@ -37,6 +37,7 @@ Bu klasör projenin tek doğru kaynağıdır. Bir şey burada yazmıyorsa karara
 | [DESTEK-API.md](DESTEK-API.md) · [DESTEK-API.en.md](DESTEK-API.en.md) | Destek merkezinin dışa açık API'si ve webhook'ları (TR/EN) | 5.0 |
 | [SIPARIS-ENTEGRASYONU.md](SIPARIS-ENTEGRASYONU.md) | Mağazanın siparişlerini Destek'e bağlama: denenmiş Node örneği, eşleştirme ve güvenlik kuralları | 5.1 |
 | [kararlar/0064-misafir-girisi.md](kararlar/0064-misafir-girisi.md) | Misafir girişi (5.2): davet, bağlantı, giriş düğmesi; panelden izinler, oyun masası, güvenlik kapıları | Uygulandı (5.2.0); kullanım: [MISAFIR.md](MISAFIR.md) |
+| [kararlar/0065](kararlar/0065-mail-tasarimi-kullanici-duzenleme-vip-masa-baglantisi.md) | 5.3: e-posta tasarımları, panelden kullanıcı düzenleme, VIP işareti, oyun masası bağlantısı | Uygulandı (5.3.0) |
 | [BOT-API.md](BOT-API.md) · [BOT-API.en.md](BOT-API.en.md) | Bot API'si (TR/EN): bağlanma, olaylar, kartlar, düğmeler, komutlar, etkileşimler, webhook'lar, Python ve JS kütüphaneleri, testli örnek botlar | Güncel |
 | [BOT-MAGAZASI.md](BOT-MAGAZASI.md) | Bot mağazası (2.0): sunucunun içindeki hazır botlar, topluluk kataloğu, bot anahtarı yetkileri | Güncel |
 | [LUA.md](LUA.md) · [LUA.en.md](LUA.en.md) | Lua betikleri (TR/EN): olaylar, API, kapalı kutu ve sınırlar, örnekler | Güncel |

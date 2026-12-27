@@ -353,6 +353,89 @@ fn info(app: &App, conn: &Conn, p: &Value) -> R {
     Ok(json!({"via": l.kind, "name": l.name, "by": by, "place": place, "approve": l.approve, "rules": rules, "can": g::mask_json(l.mask & s.guests.called), "expires": l.expires}))
 }
 
+/// `auth.table {key}` (5.3): the table behind a link, for someone not logged in: they may
+/// have an account, or come in as a guest where the table is open to them.
+fn table_info(app: &App, conn: &Conn, p: &Value) -> R {
+    let ip = address(conn);
+    check_tries(app, &ip)?;
+    if !util::ip_allow("guest.info", &ip, 120, HOUR) {
+        return Err(ApiError::new(code::RATE_LIMITED, tx!("guest.err.many")));
+    }
+    let key = s(p, "key")?;
+    let c = app.db.lock().unwrap();
+    let found = games_api::by_link(&mut app.games.map.lock().unwrap(), key).map(|t| (t.host, json!({"name": t.name, "game": t.kind, "status": t.summary()["status"], "filled": t.filled(), "seats": t.seats.len()})));
+    let Some((host, mut out)) = found else {
+        drop(c);
+        app.throttle.fail(&format!("guest:{ip}"));
+        return Err(ApiError::new(code::NOT_FOUND, tx!("game.err.link")));
+    };
+    out["by"] = json!(db::user_by_id(&c, host)?.map(|u| if u.display_name.is_empty() { u.username } else { u.display_name }).unwrap_or_default());
+    out["guests"] = json!(usable(app, &c, key, now_ms())?.is_some());
+    Ok(out)
+}
+
+/// `game.link {id, guests?}` → `{url, guests, may_guests}` (5.3): the table's one address,
+/// for whoever sits at it. Members sit down (or watch) with it. When the table is open to
+/// guests, or its host opens it now with `guests: true`, people without an account come in
+/// with the same address, within what the panel allows.
+pub(super) fn table_link(app: &App, me: &AuthUser, p: &Value) -> R {
+    let (id, open) = (i(p, "id")?, p.get("guests").and_then(Value::as_bool) == Some(true));
+    let set = app.settings();
+    let gs = &set.guests;
+    let now = now_ms();
+    let no_table = || ApiError::new(code::NOT_FOUND, tx!("game.err.no_such_table"));
+    let (key, live, may, opened) = {
+        let c = app.db.lock().unwrap();
+        if db::user_by_id(&c, me.id)?.is_none_or(|u| u.kind != "user") {
+            return Err(no("game.err.link_who"));
+        }
+        let calls = gs.enabled && gs.links && may_call(&c, gs, me.id)?;
+        let (key, host, was) = {
+            let mut tables = app.games.map.lock().unwrap();
+            let t = tables.get_mut(&id).filter(|t| !games_api::closed(t)).ok_or_else(no_table)?;
+            if t.tourney.is_some() || t.host != me.id && t.seat_of(me.id).is_none() {
+                return Err(no("game.err.link_who"));
+            }
+            (t.link.get_or_insert_with(util::new_token).clone(), t.host == me.id, t.guests)
+        };
+        if open && !was {
+            if !calls {
+                return Err(no("guest.err.may_not"));
+            }
+            open_table(app, &c, me.id, id, true)?;
+        }
+        let mut live = usable(app, &c, &key, now)?.is_some();
+        if (was || open) && !live && host && calls {
+            check_live(&c, me.id, now)?;
+            let name = app.games.map.lock().unwrap().get(&id).map(|t| t.name.clone()).unwrap_or_default();
+            let (hours, uses) = (gs.hours.clamp(1, MAX_HOURS), gs.uses.clamp(1, MAX_USES));
+            c.execute(
+                "INSERT INTO guest_links (hash, kind, name, table_id, mask, approve, created_by, created, expires, max_uses) VALUES (?1, 'link', '', ?2, ?3, 0, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (hash) DO UPDATE SET expires = excluded.expires, max_uses = uses + excluded.max_uses",
+                params![util::sha256_hex(&key), id, gs.called as i64, me.id, now, now + hours * HOUR, uses],
+            )?;
+            crate::audit::log(&c, me.id, "guest.link", Some(&name), json!({"kind": "link", "hours": hours, "uses": uses}))?;
+            live = usable(app, &c, &key, now)?.is_some();
+        }
+        // Can the host still open it to guests? Only before the game, and for some games.
+        let may = !was && !open && host && calls && app.games.map.lock().unwrap().get(&id).is_some_and(|t| t.status == Status::Waiting && t.external.is_none() && !gs.games_off.contains(&t.kind));
+        (key, live, may, open && !was)
+    };
+    if opened {
+        games_api::refresh_table(app, id);
+    }
+    Ok(json!({"url": format!("{}/table#{key}", app.public_url().trim_end_matches('/')), "guests": live, "may_guests": may}))
+}
+
+/// Nobody keeps more than so many links that work.
+fn check_live(c: &Connection, me: i64, now: i64) -> Result<(), ApiError> {
+    let live: i64 = c.query_row_cached("SELECT COUNT(*) FROM guest_links WHERE created_by = ?1 AND expires > ?2 AND uses < max_uses", params![me, now], |r| r.get(0))?;
+    if live >= MAX_LINKS {
+        return Err(ApiError::new(code::TOO_LARGE, tx!("guest.err.links_max", max = MAX_LINKS)));
+    }
+    Ok(())
+}
+
 /// A puzzle for the button: find `n` so that SHA-256("salt:n") starts with `bits` zero bits.
 /// No outside "I am not a robot" service sees the visitor; this only makes coming in by the
 /// thousand expensive. The limits per address and in all are what holds.
@@ -569,6 +652,7 @@ pub(super) fn auth_method(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
     match m {
         "guest" => enter(app, conn, p),
         "guest.info" => info(app, conn, p),
+        "table" => table_info(app, conn, p),
         _ => Err(bad(tx!("error.unknown_method", method = m))),
     }
 }
@@ -874,10 +958,7 @@ fn create(app: &Arc<App>, conn: &Conn, me: &AuthUser, p: &Value) -> R {
         if !may_call(&c, gs, me.id)? {
             return Err(no("guest.err.may_not"));
         }
-        let live: i64 = c.query_row_cached("SELECT COUNT(*) FROM guest_links WHERE created_by = ?1 AND expires > ?2 AND uses < max_uses", params![me.id, now], |r| r.get(0))?;
-        if live >= MAX_LINKS {
-            return Err(ApiError::new(code::TOO_LARGE, tx!("guest.err.links_max", max = MAX_LINKS)));
-        }
+        check_live(&c, me.id, now)?;
         let (channel, place) = match table {
             Some(t) => {
                 open_table(app, &c, me.id, t, true)?;
@@ -912,13 +993,13 @@ fn create(app: &Arc<App>, conn: &Conn, me: &AuthUser, p: &Value) -> R {
     let url = format!("{}/guest#{key}", app.public_url().trim_end_matches('/'));
     let mut out = json!({"url": url, "id": id, "expires": now + hours * HOUR});
     if let Some(to) = email {
-        out["mailed"] = json!(mail(app, conn, me, &to, &name, &place, &url));
+        out["mailed"] = json!(mail(app, conn, me, &to, &place, table.is_some(), &url));
     }
     Ok(out)
 }
 
 /// Sends an invitation in the background; false when it is not going to be sent.
-fn mail(app: &Arc<App>, conn: &Conn, me: &AuthUser, to: &str, name: &str, place: &str, url: &str) -> bool {
+fn mail(app: &Arc<App>, conn: &Conn, me: &AuthUser, to: &str, place: &str, table: bool, url: &str) -> bool {
     let mailer = app.mailer();
     if mailer.logs_only() || !util::ip_allow("guest.mail", &format!("u{}", me.id), MAILS_PER_DAY, 24 * HOUR) {
         return false;
@@ -928,11 +1009,10 @@ fn mail(app: &Arc<App>, conn: &Conn, me: &AuthUser, to: &str, name: &str, place:
     let by: String = by.chars().filter(|c| !c.is_control()).take(64).collect();
     let by = if g::has_link(&by) { me.username.clone() } else { by };
     let place = crate::i18n::render_text(place, conn.lang).to_string();
-    let args = json!({"server": app.name(), "by": by, "name": name, "place": place, "url": url});
-    let (subject, body) = (crate::i18n::t(conn.lang, "mail.guest.subject", Some(&args)), crate::i18n::t(conn.lang, "mail.guest.body", Some(&args)));
+    let letter = crate::letters::Letter::guest(conn.lang, &app.name(), &by, &place, table, url).draw(conn.lang, &app.letter_sender());
     let to = to.to_string();
     tokio::spawn(async move {
-        if let Err(e) = mailer.send(&to, &subject, &body).await {
+        if let Err(e) = mailer.send(&to, &letter).await {
             tracing::warn!("misafir daveti gönderilemedi: {e}");
         }
     });
