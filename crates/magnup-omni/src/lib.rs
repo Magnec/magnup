@@ -318,7 +318,8 @@ pub async fn run(s: Settings, stop: impl std::future::Future<Output = ()>) {
     // The channels first: a reply taken before its inbox runs would have nowhere to go.
     refresh.tick().await;
     sync_inboxes(&s, &api, &mut running).await;
-    let bridges = tokio::spawn(bridges::run(s.clone(), api.clone()));
+    // Ends with this, however this ends.
+    let _bridges = bridges::Guard(tokio::spawn(bridges::run(s.clone(), api.clone())));
     tokio::pin!(stop);
     loop {
         tokio::select! {
@@ -330,7 +331,6 @@ pub async fn run(s: Settings, stop: impl std::future::Future<Output = ()>) {
             }
         }
     }
-    bridges.abort();
     for (_, r) in running.drain() {
         r.task.abort();
     }

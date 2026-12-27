@@ -259,6 +259,11 @@ async fn matrix_account() {
     // magnup-omni started again: goes on by itself, brings nothing twice.
     run.abort();
     let _ = run.await;
+    // Stopped is stopped: nothing of the old one goes on beside the new one.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = h.lock().unwrap().calls.len();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(h.lock().unwrap().calls.len(), before, "still running after it was stopped");
     let run = w.run();
     h.lock().unwrap().syncs.push(line("!oda:ev", json!([{"type": "m.room.message", "event_id": "$7", "sender": "@ali:ev", "origin_server_ts": now, "content": {"msgtype": "m.text", "body": "devam"}}])));
     a.said("devam").await;
@@ -283,6 +288,7 @@ async fn matrix_account() {
     let kept: i64 = w.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM br_accounts WHERE session IS NOT NULL", [], |r| r.get(0)).unwrap();
     assert_eq!(kept, 0);
     run.abort();
+    let _ = run.await;
 
     // For real, the server's own network is out of reach.
     w.settings.bridge_insecure = false;
