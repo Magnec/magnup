@@ -231,14 +231,14 @@ izleyenin ne kadar geride kaldığı ölçülür.
 |---|---:|---:|
 | Temiz ağ, saniyede bir değişen sayfa | 0,6–8 (8: hiç görüntü yok) | 1,5–2,4 |
 | Temiz ağ, kaydırılan metin | 2,6–10,1 | 0,9–1,1 |
-| Başka pencereden dönüş | 9,2–9,5 | 1,1–1,6 |
-| Paylaşanın ağı 2 s kesildi (kesinti dahil) | 11,5–20 (20: geri gelmedi) | 1,5–3,9 (9 deneme) |
+| Başka pencereden dönüş | 9,2–9,5 | 1,1–1,9 |
+| Paylaşanın ağı 2 s kesildi (kesinti dahil) | 11,5–20 (20: geri gelmedi) | 1,5–4,5 (12 deneme) |
 | İzleyende paket kaybı | 2,0–3,5 | 2,2–4,7 |
 | İzleyenin hattı aniden 1 Mbit/s'ye düştü | 3,2–10,0 | 3,9–5,6 |
 | İzleyende 300 kbit/s | 23 (duraklatılmış, ses önce) | 25 (duraklatılmış, ses önce) |
 
 Birkaç tekrarın en küçüğü ve en büyüğü. 5.1.1 sütunu, 5. nedenin düzeltmesinden sonraki kodla ölçüldü.
-Odaya katıldıktan sonraki ilk sayfa 3,4–4,1 saniyede geliyor; sonrakiler 1–1,5 saniyede.
+Odaya katıldıktan sonraki ilk sayfa 3,4–4,5 saniyede geliyor; sonrakiler 1–1,5 saniyede.
 
 Kameralı arama, 1 Mbit/s ve 300 kbit/s görüntülü arama ve dört kişilik oda 5.1.0 ile aynı.
 
