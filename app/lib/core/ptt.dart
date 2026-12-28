@@ -359,7 +359,10 @@ class PttController {
   Future<String?> _startMic() async {
     try {
       final r = _rec ??= rec.AudioRecorder();
-      if (!await r.hasPermission()) return l10n.micNoPermission;
+      if (!await r.hasPermission()) {
+        app.micWasRefused();
+        return l10n.micNoPermission;
+      }
       _pcm.clear();
       final stream = await r.startStream(const rec.RecordConfig(encoder: rec.AudioEncoder.pcm16bits, sampleRate: voiceSampleRate, numChannels: 1));
       _sub = stream.listen((chunk) {

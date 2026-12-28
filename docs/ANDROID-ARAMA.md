@@ -435,3 +435,25 @@ geri gelince eskisi gibi bildirim kalkar, kart çalar. Test: `android_call_test.
 ## Telecom'u kapatma anahtarı (4.2.2)
 
 Ayarlar → Telefon → **Android'in arama sistemini kullan** (varsayılan açık). Telecom ile flutter_webrtc telefonun ses kipini ve ses odağını ayrı ayrı yönetiyor; bazı telefonlarda bu çakışabilir (bağımsız inceleme, TUR-25). Böyle bir telefonda anahtar kapatılınca Telecom hiç kullanılmaz ve uygulama 4.2.1'deki gibi çalışır. Tercih hem uygulamanın ayarlarında hem yerel tarafta (`magnup_telecom` SharedPreferences) tutulur.
+
+## Yeni kurulan telefonda mikrofon (5.3.1)
+
+**Belirti:** aynı sürüm bir telefonda çalışıyor, yeni kurulan telefonda karşı taraf sizi duymuyor; 45 saniye
+sonra "Mikrofonunuzun sesi karşıya gitmiyor … çıkıp yeniden girin" yazıyor.
+
+**Neden:** 4.x'ten beri bağlantı ve mikrofon aynı anda açılıyor. İzin ilk kez soruluyorsa bağlantı, izin penceresi
+açıkken kuruluyor. libwebrtc'nin ses aygıtı `AudioRecord`'u izinsiz açmaya çalışıyor
+(`AudioFlinger could not create record track, status: -1`) ve bu hatadan sonra **süreç yeniden başlayana kadar**
+bir daha kaydetmiyor. İzin verilmesi, mikrofonu yeniden açmak, yeni `PeerConnection` (`AudioDeviceWatch`)
+düzeltmiyor. Emülatör denemesi izinleri `pm grant` ile önceden verdiği için bunu görmemişti.
+
+**Düzeltme:** `AppState.micReady()`; `perm.media` izni ister ve yanıtı bekler. `startCall`, `_accept` ve
+`VoiceController.join` ondan önce hiçbir şey kurmaz (karşı telefon da çalmaz). Aynı anda başka bir izin penceresi
+varsa Android isteği boş yanıtlar; MainActivity yarım saniyede bir yeniden sorar. Kilit ekranında önce kilit
+açtırılır. İzin verilmezse gelen arama kartı kalır, sayfa ayarlara götürür. **Kural: izin verilmeden
+`PeerConnection` kurulmaz.**
+
+**Deneme:** `tools/e2e/android_call.py` durumları `ask` (izin sorulunca verilir), `slow` (15 s sonra), `deny`
+(reddedilir, sonra ayarlardan verilir), `home` (konuşurken uygulamadan çıkılır; `dumpsys` ile hizmet türü ve
+"silenced" bakılır). 5.3.0'da izin sorulan dört durumun dördünde mikrofon hattından sıfır paket çıktı; düzeltmeyle
+yedi yeni durumun hepsi geçti. Dart tarafı: `app/test/mic_permission_test.dart`.

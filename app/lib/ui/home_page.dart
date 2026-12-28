@@ -29,6 +29,7 @@ import 'top_bar.dart';
 import '../l10n/l10n.dart';
 import 'guest_ui.dart';
 import 'table_link.dart';
+import 'mic_permission.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -104,6 +105,37 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  bool _micOpen = false;
+
+  /// Android (5.3.1): once after the first login, the microphone's permission; and whenever
+  /// it was refused, how to allow it.
+  void _maybeMic(AppState app) {
+    if (!app.isPhone || _micOpen) return;
+    final s = app.current;
+    final first = !app.micAsked && s != null && s.isMagnup && !s.authRequired && s.guest == null && s.nick != null && s.state == ConnState.connected && !app.showOnboarding;
+    if (!app.micRefused && !first) return;
+    _micOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted) return;
+        if (app.micRefused) {
+          app.micRefused = false;
+          await showMicRefused(context, app);
+          return;
+        }
+        // The tour, "What's new" or a call come first; asked after them.
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        if (!mounted || app.micAsked || app.micRefused || _tourOpen || app.tourFor != null || _busyWithCall(app) || ModalRoute.of(context)?.isCurrent != true) return;
+        final granted = await app.mobile.micGranted();
+        if (!mounted) return;
+        app.micQuestionAsked();
+        if (!granted) await showMicQuestion(context, app);
+      } finally {
+        _micOpen = false;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -111,6 +143,7 @@ class _HomePageState extends State<HomePage> {
     _maybeOpenTour(app);
     _maybeWhatsNew(app);
     _maybeTable(app);
+    _maybeMic(app);
     if (app.sessions.isEmpty) return const _Welcome();
     final visiting = app.current?.guest != null;
     // Someone who came with a guest link sees the door, not an empty app around it.

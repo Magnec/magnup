@@ -50,6 +50,9 @@ class Mobile {
   Future<void> askFullScreen() async {}
   Future<void> setLocale(String? tag) async {}
   Future<bool> askBluetooth() async => false;
+  Future<String> askMic({bool camera = false}) async => 'granted';
+  Future<bool> micGranted() async => true;
+  Future<void> openAppSettings() async {}
   Future<void> toBack() async {}
   Future<void> forget() async {}
   /// Browsers have no audio focus: always granted.

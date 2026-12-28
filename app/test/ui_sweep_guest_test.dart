@@ -6,6 +6,7 @@ import 'package:magnup/l10n/l10n.dart';
 import 'package:magnup/ui/guest_ui.dart';
 import 'package:magnup/ui/home_page.dart';
 import 'package:magnup/ui/table_link.dart';
+import 'package:magnup/ui/mic_permission.dart';
 
 import 'guest_fixture.dart';
 import 'okey101_layout_test.dart' show loadFonts;
@@ -58,6 +59,8 @@ void main() {
     SweepCase('masa bağlantısı: misafir', app: () => tableDoor(guests: true), page: (_) => home, wrap: false),
     SweepCase('masa bağlantısı: paylaş', app: () => sharing(guests: false, may: true), open: (c, app) => showTableLink(c, app.sessions['m']!, 5)),
     SweepCase('masa bağlantısı: misafire açık', app: () => sharing(guests: true), open: (c, app) => showTableLink(c, app.sessions['m']!, 5)),
+    SweepCase('mikrofon izni: soru', app: hosting, open: (c, app) => showMicQuestion(c, app)),
+    SweepCase('mikrofon izni: kapalı', app: hosting, open: (c, app) => showMicRefused(c, app)),
     SweepCase('üye: misafiri çıkar', app: hosting, open: (c, app) => removeGuest(c, app.sessions['m']!, me)),
     SweepCase('üye: misafir menüsü', app: hosting, open: (c, app) => showGuestMenu(c, app.sessions['m']!, me, const Offset(100, 100), onKick: null)),
   ]);

@@ -115,6 +115,17 @@ Future<void> _run(AppState app) async {
     await Future<void>.delayed(const Duration(seconds: 1));
     _log('answering');
     await app.acceptCall();
+    if (app.micRefused) {
+      // Refused: the call still rings here, and is answered once the person allows it.
+      _log('mic refused, call ${app.call?.state}');
+      await _until(() => app.call?.state == 'ringing', 1, 'the call still rings');
+      final end = DateTime.now().add(const Duration(seconds: 40));
+      while (!await app.mobile.micGranted() && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      _log('answering again');
+      await app.acceptCall();
+    }
   }
   await _until(() => app.call?.state == 'active', 60, 'call active');
   _log('call active');

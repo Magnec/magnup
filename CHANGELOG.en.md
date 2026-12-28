@@ -5,6 +5,13 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.3.1 — 2026-12-28
+
+- **Fixed (Android): the microphone did not work on a newly installed phone.** The first call connected while Android's microphone question was still on screen; the audio engine tried to start without the permission and stayed silent until the app was closed. The permission is now asked for, and answered, before the call.
+- After the first login the microphone permission is asked for once, so the first call does not wait.
+- If it is refused, an incoming call is not lost: the app says how to allow it, with an **Open settings** button, and the call can be answered once it is allowed.
+- For a call that connected while the app was in the background, the microphone service is renewed when you return to the app.
+
 ## 5.3.0 — 2026-12-27
 
 - **A link to a game table:** anyone sitting at a table can **share its link**, before or during the game. Someone with an account sits down at once; if the game is on they take a computer's place, and if no seat is free they watch. Someone without an account sees who calls them, then logs in or signs up and sits; if the host allowed it, they just write a name and sit as a guest. A link written in a chat opens inside the app.

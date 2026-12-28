@@ -6,6 +6,13 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.3.1 — 2026-12-28
+
+- **Düzeltme (Android): yeni kurulan telefonda mikrofon çalışmıyordu.** İlk aramada görüşme, mikrofon izni penceresi açıkken bağlanıyordu; ses motoru izinsiz açılmaya çalışıp uygulama kapanana kadar susuyordu. Artık izin görüşmeden önce istenir ve yanıtı beklenir.
+- İlk girişten sonra mikrofon izni bir kez sorulur; ilk arama beklemez.
+- İzin verilmezse gelen arama kapanmaz: uygulama nasıl açılacağını söyler ve **Ayarları aç** düğmesi gösterir; izin verilince yanıtlanabilir.
+- Uygulama arkadayken bağlanan görüşmede, uygulamaya dönülünce mikrofon hizmeti yenilenir.
+
 ## 5.3.0 — 2026-12-27
 
 - **Oyun masasının bağlantısı:** masada oturan herkes, oyundan önce ya da oyun sırasında **Bağlantıyı paylaş** der. Hesabı olan tıklayınca hemen oturur; oyun başladıysa bilgisayarın yerine geçer, boş yer yoksa izler. Hesabı olmayan kimin çağırdığını görür, giriş yapıp ya da kayıt olup oturur; masayı açan izin verdiyse yalnız adını yazarak misafir olarak oturur. Sohbette yazılan bağlantı uygulamanın içinde açılır.

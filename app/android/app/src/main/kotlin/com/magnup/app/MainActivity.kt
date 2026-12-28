@@ -51,6 +51,9 @@ import io.flutter.plugin.common.MethodChannel
  *    calls back `pip.changed {on}` (4.2)
  *  - notif.state -> "ok" | "denied" | "channel" / notif.open: can an incoming call ring at
  *    all (notification permission, the "Incoming calls" category); opens their settings (4.2)
+ *  - perm.media {camera} -> "granted" | "denied" | "blocked": the microphone (and camera)
+ *    permission, answered once the person has decided (5.3.1); perm.mic -> granted, without
+ *    asking; app.settings: Magnup's page in Android's settings
  *  - perm.bluetooth -> granted: asks for BLUETOOTH_CONNECT (headsets in calls, Android 12+)
  *  - task.back: back behind other apps (declined from the notification)
  *  - calls back `net.changed` when the phone's default network changes (Wi-Fi ↔ mobile)
@@ -166,9 +169,56 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         nearby?.onPermissionResult(requestCode)
+        if (requestCode == MEDIA_REQUEST) {
+            // Nothing in it: another permission window was up (Android shows one at a time), or
+            // ours was interrupted. Asked again, for a minute.
+            if (grantResults.isEmpty() && !isFinishing && ++mediaTries < 120) {
+                window.decorView.postDelayed({ if (mediaAsked.isNotEmpty()) requestPermissions(mediaWanted, MEDIA_REQUEST) }, 500)
+            } else {
+                answerMedia()
+            }
+        }
+    }
+
+    // The microphone is asked for before a call is set up (5.3.1): WebRTC's audio device that
+    // tried to record without the permission stays dead until the app is started again.
+    private val mediaAsked = mutableListOf<MethodChannel.Result>()
+    private var mediaWanted: Array<String> = emptyArray()
+    private var mediaTries = 0
+
+    private fun allowed(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun askMedia(camera: Boolean, result: MethodChannel.Result) {
+        val want = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (camera) Manifest.permission.CAMERA else null).filter { !allowed(it) }
+        if (want.isEmpty()) {
+            result.success("granted")
+            return
+        }
+        mediaAsked.add(result)
+        if (mediaAsked.size > 1) return // the window is up already
+        mediaWanted = want.toTypedArray()
+        mediaTries = 0
+        // Answered over the lock screen: the window shows only once the phone is unlocked.
+        if (Build.VERSION.SDK_INT >= 26) {
+            val km = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+            if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
+        }
+        requestPermissions(mediaWanted, MEDIA_REQUEST)
+    }
+
+    private fun answerMedia() {
+        val st = when {
+            allowed(Manifest.permission.RECORD_AUDIO) -> "granted"
+            shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) -> "denied"
+            else -> "blocked"
+        }
+        val waiting = mediaAsked.toList()
+        mediaAsked.clear()
+        waiting.forEach { it.success(st) }
     }
 
     override fun onDestroy() {
+        answerMedia()
         nearby?.stop()
         proximity?.let { if (it.isHeld) it.release() }
         proximity = null
@@ -245,6 +295,7 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "perm.media" -> askMedia(call.argument<Boolean>("camera") == true, result)
                 "perm.bluetooth" -> {
                     if (Build.VERSION.SDK_INT < 31) {
                         result.success(true)
@@ -347,5 +398,6 @@ class MainActivity : FlutterActivity() {
         private var shown: MainActivity? = null
 
         private const val BLUETOOTH_REQUEST = 7301
+        private const val MEDIA_REQUEST = 7302
     }
 }

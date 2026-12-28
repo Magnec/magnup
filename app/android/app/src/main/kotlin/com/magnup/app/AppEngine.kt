@@ -278,6 +278,18 @@ object AppEngine {
             // Can an incoming call notification be shown at all (4.2)? The Flutter side
             // warns in Settings when it cannot.
             "notif.state" -> result.success(IncomingCall.state(ctx))
+            "perm.mic" -> result.success(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            "app.settings" -> {
+                try {
+                    ctx.startActivity(
+                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
             "notif.open" -> {
                 // The app's notification settings, where the permission and the
                 // "Incoming calls" category are switched on.

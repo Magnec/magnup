@@ -528,6 +528,19 @@ class VoiceController {
     _everConnected = false;
     _linkDown = false;
     notifyListeners();
+    // Android: no connection before the microphone is allowed (AppState.micReady).
+    if (app.isPhone && !await app.micReady(camera: camera)) {
+      if (gen != _gen) return false;
+      _note('join failed: no microphone permission');
+      error = quiet ? null : l10n.voiceErrMic;
+      status = quiet ? 'idle' : 'failed';
+      room = null;
+      accountId = null;
+      if (quiet) this.callPeer = null;
+      notifyListeners();
+      return false;
+    }
+    if (gen != _gen) return false;
     final micF = _takeWarmMic() ?? _openMic();
     unawaited(micF.then((_) {}, onError: (_) {}));
     final camF = camera ? _openCameraStream().then<MediaStream?>((s) => s, onError: (_) => null) : null;

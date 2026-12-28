@@ -931,11 +931,38 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Android: whether the first-open question about the microphone was asked (5.3.1).
+  bool micAsked = false;
+
+  /// The microphone was refused just now: the page says how to allow it.
+  bool micRefused = false;
+
+  /// Android (5.3.1): the microphone's permission is asked for and answered before anything
+  /// of a call is set up. WebRTC's audio device, once it tried to record without it, stays
+  /// silent until the app is started again (docs/ANDROID-ARAMA.md).
+  Future<bool> micReady({bool camera = false}) async {
+    if (!isPhone) return true;
+    if (await mobile.askMic(camera: camera) == 'granted') return true;
+    micWasRefused();
+    return false;
+  }
+
+  void micWasRefused() {
+    if (!isPhone) return;
+    micRefused = true;
+    notifyListeners();
+  }
+
+  void micQuestionAsked() {
+    micAsked = true;
+    _savePrefs();
+  }
+
   /// The ongoing notification: while in a voice room, or always when chosen.
   String _serviceKey = '';
   Future<void> _updateService() async {
     if (!isPhone) return;
-    // Only once connected: by then the microphone permission has been answered. Android
+    // Only once connected: the microphone permission is there by then (micReady). Android
     // 14+ stops an app that starts a "microphone" service without it.
     final inVoice = voice.status == 'connected' && voice.room != null;
     final screen = inVoice && _screenService;
@@ -1185,6 +1212,7 @@ class AppState extends ChangeNotifier {
         savedMigrated
           ..clear()
           ..addAll((j['saved_migrated'] as List<dynamic>? ?? []).cast<String>());
+        micAsked = j['mic_asked'] == true;
         whatsNewSeen = j['whats_new'] as String? ?? (j.containsKey('onboarded') ? '4.1.0' : '');
         layout = j['layout'] as String? ?? 'modern';
         monoFont = j['mono'] as bool? ?? false;
@@ -1275,6 +1303,7 @@ class AppState extends ChangeNotifier {
         'saved_sync': savedSync,
         'saved_migrated': savedMigrated.toList(),
         'whats_new': whatsNewSeen,
+        'mic_asked': micAsked,
         'custom_themes': customThemes.map((t) => t.toJson()).toList(),
         'layout': layout,
         'mono': monoFont,
@@ -1745,6 +1774,12 @@ class AppState extends ChangeNotifier {
   /// in a call are switched off while hidden (karar 0053 §B.3–4).
   void setVisible(bool visible) {
     voice.setBackground(!visible);
+    // A call that connected while the app was not in front could not start its "microphone"
+    // service (Android 14+): now it can, so the microphone stays when the app is left.
+    if (visible && isPhone && voice.active && !_screenService) {
+      _serviceKey = '';
+      unawaited(_updateService());
+    }
     // Back in front while a call rings: the ringing card takes over from the notification.
     final c = call;
     // Once Answer was pressed the call is no longer "ringing" for the person: nothing rings again.

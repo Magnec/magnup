@@ -11,6 +11,7 @@ import 'package:record/record.dart';
 
 import '../core/plat/plat.dart' as plat;
 import 'message_extras.dart' show mmss;
+import 'scope.dart';
 import 'theme.dart';
 import '../l10n/l10n.dart';
 
@@ -87,6 +88,8 @@ class _VoiceRecordBarState extends State<VoiceRecordBar> {
   Future<void> _start() async {
     try {
       if (!await _rec.hasPermission()) {
+        if (!mounted) return;
+        AppScope.read(context).micWasRefused();
         setState(() => _error = l10n.micNoPermission);
         return;
       }
