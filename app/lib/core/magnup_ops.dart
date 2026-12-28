@@ -548,6 +548,14 @@ extension MagnupOps on AppState {
       _dropCall(old);
     }
     _callStarting = true;
+    // The other phone rings only once we can speak (5.3.1).
+    if (isPhone) {
+      final ok = await micReady(camera: video);
+      if (!ok || call != null) {
+        _callStarting = false;
+        return ok ? l10n.callAlreadyOn : null;
+      }
+    }
     final MagnupReply r;
     try {
       // The end of the call just hung up goes first (calling again at once was refused
@@ -629,6 +637,14 @@ extension MagnupOps on AppState {
       changed();
       return;
     }
+    // Without the microphone there is no answering: the card stays, to try again once it is
+    // allowed, or to decline (5.3.1).
+    if (isPhone && !await micReady(camera: c.answerVideo)) {
+      c.answering = false;
+      changed();
+      return;
+    }
+    if (!identical(call, c)) return;
     // The microphone opens while the server hears the answer.
     voice.warmUp();
     final r = await mreq(c.accountId, 'call.accept', {'id': c.id}, const Duration(seconds: 15));

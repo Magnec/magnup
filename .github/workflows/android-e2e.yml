@@ -98,7 +98,7 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
-          script: python3 tools/e2e/android_call.py --apk app/build/app/outputs/flutter-apk/app-debug.apk --magnupd target/debug/magnupd --out e2e-out --secs 15
+          script: python3 tools/e2e/android_call.py --apk app/build/app/outputs/flutter-apk/app-debug.apk --magnupd target/debug/magnupd --out e2e-out --secs 15 --cases in:plain:ask,in:plain:ask:home,out:telecom:ask,inbg:plain:ask,in:telecom:ask:home,in:plain:slow,in:plain:deny,in:telecom
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -19,6 +19,12 @@ the host as 10.0.2.2), and for each case:
        microphone is a tone/speech signal),
      - Chrome's own microphone line sends.
 
+After the mode, a case may say what kind of phone it is (5.3.1): `ask` — just installed, no
+permission given yet, the person allows the microphone when Android asks; `slow` — they take
+15 seconds over it; `deny` — they refuse, then
+allow it in the settings and answer again; `home` — once talking, they leave the app, and
+Android must not silence the microphone (`dumpsys`: the service's type, the recorder).
+
 `telecom` / `plain`: Android's call system integration on or off (Settings → Phone).
 Exit status 0 when every case passes. Details: docs/SES-SORUNU-4-2-3.md (Turkish).
 """
@@ -141,6 +147,57 @@ def tap_text(words, timeout=30):
     return None
 
 
+class Asked:
+    """Answers Android's permission windows as a person would, one after another."""
+
+    ALLOW = {"while using the app", "allow", "only this time"}
+    DENY = {"don’t allow", "don't allow"}
+
+    def __init__(self, deny=False, wait=0):
+        self.words, self.wait, self.tapped, self.on = (self.DENY if deny else self.ALLOW), wait, [], True
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        import re
+
+        while self.on:
+            try:
+                adb("shell", "uiautomator", "dump", "/sdcard/perm.xml", check=False, timeout=30)
+                xml = adb("shell", "cat", "/sdcard/perm.xml", check=False)
+            except Exception:  # noqa: BLE001
+                continue
+            if "permissioncontroller" not in xml:
+                time.sleep(0.5)
+                continue
+            nodes = [dict(re.findall(r'([\w:-]+)="([^"]*)"', n)) for n in re.findall(r"<node [^>]*>", xml)]
+            what = next((n.get("text", "") for n in nodes if "permission_message" in n.get("resource-id", "")), "?")
+            if self.wait and "record audio" in what.lower():
+                time.sleep(self.wait)
+                self.wait = 0
+            for n in nodes:
+                b = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
+                if b and n.get("text", "").strip().lower() in self.words:
+                    x1, y1, x2, y2 = map(int, b.groups())
+                    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                    self.tapped.append((what, n["text"]))
+                    print(f"    [permission] {what!r} -> {n['text']!r}", flush=True)
+                    break
+            time.sleep(1)
+
+
+def mic_state():
+    """What Android says about our recording and our foreground service."""
+    import re
+
+    svc = adb("shell", "dumpsys", "activity", "services", PKG, check=False)
+    rec = adb("shell", "dumpsys", "audio", check=False)
+    lines = [x.strip() for x in rec.splitlines() if PKG in x and ("source" in x or "silenced" in x)]
+    types = re.findall(r"foregroundServiceType=0x([0-9a-f]+)|types=(?:0x)?([0-9a-fA-F]+)", svc)
+    bits = [int(a or b, 16) for a, b in types]
+    return {"service_types": [hex(b) for b in bits], "microphone_type": any(b & 0x80 for b in bits), "recording": lines[-6:],
+            "service_lines": [x.strip() for x in svc.splitlines() if "oreground" in x][:8]}
+
+
 def grow(rows, get):
     """How much a counter grew over the rows (None: never reported)."""
     vals = [get(r) for r in rows]
@@ -214,7 +271,7 @@ def main():
     ap.add_argument("--apk", required=True)
     ap.add_argument("--magnupd", default=None)
     ap.add_argument("--chrome", default="/usr/bin/google-chrome")
-    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain,inbg:telecom,inbg:plain,in:plain:kill,out:telecom:kill")
+    ap.add_argument("--cases", default="in:telecom,in:plain,out:telecom,out:plain,inbg:telecom,inbg:plain,in:plain:kill,out:telecom:kill,in:plain:ask,out:telecom:ask,inbg:plain:ask,in:telecom:ask:home,in:plain:slow,in:plain:deny")
     ap.add_argument("--secs", type=int, default=15)
     ap.add_argument("--ctrl-port", type=int, default=8799)
     ap.add_argument("--out", default=None)
@@ -254,6 +311,8 @@ def main():
         for n, case in enumerate(args.cases.split(","), 1):
             direction, mode, *extra = case.split(":")
             kill = "kill" in extra
+            fresh = bool({"ask", "slow", "deny"} & set(extra))
+            asked = None
             droid, web = f"droid{n}", f"web{n}"
             toks = server.accounts([droid, web])
             print(f"==> case {case}: {droid} (phone) <-> {web} (Chrome)", flush=True)
@@ -264,12 +323,14 @@ def main():
                 "peer": web,
                 "direction": direction,
                 "telecom": mode == "telecom",
-                "secs": args.secs + (15 if kill else 0),
+                "secs": args.secs + (15 if kill or "home" in extra else 0) + (25 if fresh else 0),
             })
             adb("shell", "am", "force-stop", PKG)
             adb("shell", "pm", "clear", PKG)
             for perm in ("RECORD_AUDIO", "CAMERA", "POST_NOTIFICATIONS", "BLUETOOTH_CONNECT", "READ_PHONE_STATE"):
-                adb("shell", "pm", "grant", PKG, f"android.permission.{perm}", check=False)
+                adb("shell", "pm", "revoke" if fresh else "grant", PKG, f"android.permission.{perm}", check=False)
+            if fresh:
+                asked = Asked(deny="deny" in extra, wait=15 if "slow" in extra else 0)
             adb("logcat", "-c", check=False)
             adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity", timeout=120)
             c = e2e.Client(browser, server, web, toks[web])
@@ -297,6 +358,13 @@ def main():
                     c.ok("call.accept", {"id": ev["id"]})
                     c.join(ev["room"])
                 c.take_stats()
+                if "deny" in extra:
+                    end = time.time() + 60
+                    while not any("mic refused" in x for x in ctrl.logs) and time.time() < end:
+                        time.sleep(0.5)
+                    time.sleep(3)
+                    asked.on = False
+                    adb("shell", "pm", "grant", PKG, "android.permission.RECORD_AUDIO")
                 if kill:
                     # The phone's audio server dies and comes back (what a route or mode
                     # change does to a low-latency stream on some phones): every AudioTrack
@@ -307,12 +375,33 @@ def main():
                     time.sleep(5)
                     print("    killing audioserver", flush=True)
                     print("    " + adb("shell", "pidof audioserver; kill $(pidof audioserver); sleep 1; pidof audioserver", check=False).strip(), flush=True)
+                states = []
+                if fresh or "home" in extra:
+                    end = time.time() + 90
+                    while not any("voice connected" in x for x in ctrl.logs) and not ctrl.done.is_set() and time.time() < end:
+                        time.sleep(0.5)
+                    time.sleep(22 if "slow" in extra else 10)
+                    states.append(mic_state())
+                    subprocess.run(f"adb exec-out screencap -p > {out / (case.replace(':', '-') + '.png')}", shell=True)
+                    if "home" in extra:
+                        adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                        time.sleep(10)
+                        states.append(mic_state())
+                    for x in states:
+                        print("    " + json.dumps(x), flush=True)
                 if not ctrl.done.wait(args.secs + 120):
                     raise RuntimeError("the app reported no result")
                 rows = c.take_stats()
                 if ctrl.result.get("error"):
                     raise RuntimeError("app: " + ctrl.result["error"])
-                ok, res = check_case(ctrl.result.get("samples") or [], rows, droid, web, last=10 if kill else None)
+                ok, res = check_case(ctrl.result.get("samples") or [], rows, droid, web, last=10 if kill or fresh or "home" in extra else None)
+                res["states"] = states
+                if states:
+                    if not states[-1]["microphone_type"]:
+                        res["problems"].append("the call's service is not a microphone service")
+                    if any("silenced:true" in x or "silenced=true" in x for x in states[-1]["recording"]):
+                        res["problems"].append("Android silences the microphone")
+                    ok = not res["problems"]
                 res["ok"] = ok
                 (out / f"{case.replace(':', '-')}-chrome.json").write_text(json.dumps(rows, indent=1))
             except Exception as e:  # noqa: BLE001
@@ -321,6 +410,9 @@ def main():
                     res["chrome_logs"] = c.logs()[-40:]
                 except Exception:
                     pass
+            if asked:
+                asked.on = False
+                res["asked"] = asked.tapped
             res["app_logs"] = ctrl.logs[-40:]
             (out / f"{case.replace(':', '-')}-app.json").write_text(json.dumps({"samples": ctrl.samples, "result": ctrl.result}, indent=1))
             (out / f"{case.replace(':', '-')}-logcat.txt").write_text(adb("logcat", "-d", "-v", "time", check=False, timeout=120))

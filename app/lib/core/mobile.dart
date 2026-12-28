@@ -356,6 +356,20 @@ class Mobile {
   /// once if needed; returns whether it is granted now.
   Future<bool> askBluetooth() async => await _invoke<bool>('perm.bluetooth') ?? false;
 
+  /// Asks for the microphone (and, for a video call, the camera) and waits for the answer
+  /// (5.3.1): "granted", "denied", "blocked" (Android does not ask again) or "none" (the app
+  /// has no window to ask in).
+  Future<String> askMic({bool camera = false}) async {
+    if (!isAndroid) return 'granted';
+    return await _invoke<String>('perm.media', {'camera': camera}) ?? (await micGranted() ? 'granted' : 'none');
+  }
+
+  /// Is the microphone allowed? Without asking.
+  Future<bool> micGranted() async => await _invoke<bool>('perm.mic') ?? true;
+
+  /// Magnup's page in Android's settings, where permissions are changed.
+  Future<void> openAppSettings() => _invoke<void>('app.settings');
+
   /// Sends the app back behind (after declining a call from the notification).
   Future<void> toBack() => _invoke<void>('task.back');
 

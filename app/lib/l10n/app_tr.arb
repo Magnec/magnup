@@ -3911,5 +3911,11 @@
   "tableLinkFull": "Masada boş yer yok, izliyorsunuz",
   "tableCallTitle": "{user} sizi {game} masasına çağırıyor",
   "tableCallGuest": "Misafir olarak adınızı yazın ya da hesabınızla girin; girince masaya oturursunuz.",
-  "tableCallLogin": "Oturmak için giriş yapın ya da hesap açın."
+  "tableCallLogin": "Oturmak için giriş yapın ya da hesap açın.",
+  "micAskTitle": "Mikrofon izni",
+  "micAskText": "Aramalar, sesli odalar ve sesli mesajlar için Magnup'ın mikrofonu kullanması gerekiyor. Mikrofon yalnız siz konuşurken ya da ses kaydederken açılır.",
+  "micAskAllow": "İzin ver",
+  "micRefusedTitle": "Mikrofon izni kapalı",
+  "micRefusedText": "Konuşabilmek için Magnup'a mikrofon izni verin: Ayarları aç → İzinler → Mikrofon → Uygulamayı kullanırken izin ver. Sonra buraya dönüp yeniden deneyin.",
+  "micOpenSettings": "Ayarları aç"
 }

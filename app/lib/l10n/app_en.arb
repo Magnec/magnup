@@ -8994,5 +8994,11 @@
   "tableCallTitle": "{user} calls you to a {game} table",
   "@tableCallTitle": {"placeholders": {"user": {"type": "Object?"}, "game": {"type": "Object?"}}},
   "tableCallGuest": "Write a name to come in as a guest, or log in; you sit down right after.",
-  "tableCallLogin": "Log in or make an account to sit down."
+  "tableCallLogin": "Log in or make an account to sit down.",
+  "micAskTitle": "Microphone permission",
+  "micAskText": "Magnup needs the microphone for calls, voice rooms and voice messages. It is on only while you talk or record.",
+  "micAskAllow": "Allow",
+  "micRefusedTitle": "The microphone is not allowed",
+  "micRefusedText": "To talk, allow the microphone for Magnup: Open settings → Permissions → Microphone → Allow only while using the app. Then come back and try again.",
+  "micOpenSettings": "Open settings"
 }
