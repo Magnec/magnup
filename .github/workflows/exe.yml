@@ -1,0 +1,110 @@
+# One-off: a setup.exe of the Windows app to try out (unsigned, not for the Store).
+name: Windows test installer (.exe)
+
+on:
+  push:
+    branches: ['ci/exe*']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  setup:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ffi-release
+      - name: Rust core (magnup_ffi.dll)
+        run: cargo build --release --locked -p magnup-ffi --target x86_64-pc-windows-msvc
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Flutter app
+        working-directory: app
+        env:
+          MAGNUP_FFI_DLL: ${{ github.workspace }}\target\x86_64-pc-windows-msvc\release\magnup_ffi.dll
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      # The Visual C++ runtime goes next to the app: a fresh Windows does not have it.
+      - name: Visual C++ runtime and a check of what every file needs
+        shell: pwsh
+        run: |
+          $rel = 'app\build\windows\x64\runner\Release'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { Write-Error 'no Visual C++ runtime found'; exit 1 }
+          Copy-Item "$($crt.FullName)\*.dll" $rel
+          foreach ($f in 'magnup.exe', 'magnup_ffi.dll', 'flutter_windows.dll', 'data\app.so', 'libmpv-2.dll', 'libwebrtc.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+            if (-not (Test-Path "$rel\$f")) { Write-Error "missing: $f"; exit 1 }
+          }
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $bad = $false
+          foreach ($b in Get-ChildItem $rel -File | Where-Object { $_.Extension -in '.exe', '.dll' }) {
+            $deps = & $dumpbin.FullName /nologo /dependents $b.FullName | Select-String '^\s+(\S+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+            foreach ($d in $deps) {
+              if (Test-Path "$rel\$d") { continue }
+              $crtName = $d -match '^(msvcp|vcruntime|concrt|vccorlib|mfc)'
+              if ($crtName -or (-not (Test-Path "$env:SystemRoot\System32\$d") -and $d -notmatch '^(api|ext)-ms-')) { Write-Host "::error::$($b.Name) needs $d"; $bad = $true }
+            }
+          }
+          if ($bad) { exit 1 }
+          Get-ChildItem $rel -Name
+
+      - name: setup.exe
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          $ver = (((Select-String -Path app\pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value) -split '\+')[0]
+          & $iscc "/DAppVersion=$ver" "/DSource=$PWD\app\build\windows\x64\runner\Release" "/DOut=$PWD\dist" packaging\windows\setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash dist\*.exe | Format-List
+
+      # Installed like a person would, then started: it has to stay up with its window.
+      - name: Install, start, look, remove
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $s = (Get-ChildItem dist\*.exe)[0].FullName
+          $p = Start-Process $s '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=tr' -Wait -PassThru
+          if ($p.ExitCode) { Write-Error "setup: $($p.ExitCode)"; exit 1 }
+          $key = Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object DisplayName -eq 'Magnup'
+          $dir = $key.InstallLocation; "installed in $dir"
+          $a = Start-Process "$dir\magnup.exe" -PassThru
+          Start-Sleep 25
+          $a.Refresh()
+          if ($a.HasExited) { Write-Error "magnup.exe ended: $($a.ExitCode)"; Get-WinEvent -LogName Application -MaxEvents 10 | Format-List; exit 1 }
+          "window: '$($a.MainWindowTitle)' handle $($a.MainWindowHandle)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+          $bmp.Save("$PWD\shots\magnup.png")
+          "loaded from the app's folder:"; $a.Modules | Where-Object { $_.FileName -like "$dir*" } | ForEach-Object ModuleName
+          if ($a.MainWindowHandle -eq 0) { Write-Error 'no window'; exit 1 }
+          Start-Process "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          Start-Sleep 5
+          if (Test-Path "$dir\magnup.exe") { Write-Error 'not removed'; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: magnup-setup
+          path: |
+            dist/*.exe
+            shots/*.png
+          retention-days: 14
