@@ -48,6 +48,8 @@ jobs:
           $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           if (-not $crt) { Write-Error 'no Visual C++ runtime found'; exit 1 }
           Copy-Item "$($crt.FullName)\*.dll" $rel
+          # Comes along with the video package as a debug build; nothing loads it.
+          Remove-Item "$rel\zlib.dll" -ErrorAction SilentlyContinue
           foreach ($f in 'magnup.exe', 'magnup_ffi.dll', 'flutter_windows.dll', 'data\app.so', 'libmpv-2.dll', 'libwebrtc.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
             if (-not (Test-Path "$rel\$f")) { Write-Error "missing: $f"; exit 1 }
           }
