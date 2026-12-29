@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 // The call screens at phone, tablet and desktop sizes, normal and large text, Turkish and
 // English, left-to-right and right-to-left (docs/ARAMA-AKISI.md §5): nothing overflows,
 // the buttons are on the screen, can be tapped and do what they say. 4.2.0 owners read
@@ -212,5 +214,39 @@ void main() {
         await _leave(tester);
       });
     }
+  }
+
+  // The call area is dark in every theme; with the light theme's own ink the buttons on it
+  // could not be seen (5.4).
+  for (final theme in builtInThemes) {
+    testWidgets('call controls can be seen: ${theme.id}', (tester) async {
+      final before = MagnupColors.palette;
+      MagnupColors.palette = theme;
+      addTearDown(() => MagnupColors.palette = before);
+      final (app, _) = _app();
+      final s = app.sessions['a']!;
+      app.call = CallInfo(accountId: 'a', id: 9, peer: 'ece', video: true, incoming: true, room: 'call:9', state: 'active');
+      app.voice
+        ..accountId = 'a'
+        ..room = 'call:9'
+        ..callPeer = 'ece'
+        ..status = 'connected';
+      await _pump(tester, app, const Size(800, 700), 1, body: Column(children: [Expanded(child: VoiceRoomPanel(session: s, buffer: s.buffer('ece'), callRoom: 'call:9'))]));
+      const stage = Color(0xFF090D18);
+      double contrast(Color a, Color b) {
+        final x = a.computeLuminance(), y = b.computeLuminance();
+        return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+      }
+
+      for (final icon in [Icons.mic_rounded, Icons.videocam_off_rounded, Icons.more_horiz_rounded]) {
+        final f = find.byIcon(icon).hitTestable();
+        expect(f, findsOneWidget);
+        final under = tester.widget<Material>(find.ancestor(of: f, matching: find.byType(Material)).first).color!;
+        final fg = tester.widget<Icon>(f).color!;
+        final bg = Color.alphaBlend(under, stage);
+        expect(contrast(Color.alphaBlend(fg, bg), bg), greaterThan(4.5), reason: '$icon in ${theme.id}');
+      }
+      await _leave(tester);
+    });
   }
 }

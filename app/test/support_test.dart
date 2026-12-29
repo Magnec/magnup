@@ -979,6 +979,8 @@ void main() {
         await tester.pumpAndSettle();
         await tapAt(find.text('Gün ekle'));
         final ok = find.widgetWithText(TextButton, 'OK');
+        // Next month: late in this one the 28th is over and cannot be chosen.
+        await tapAt(find.byIcon(Icons.chevron_right).last);
         await tapAt(find.text('28').last);
         await tapAt(ok);
         expect(find.byType(InputChip), findsOneWidget);

@@ -5,6 +5,11 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.3.2 — 2026-12-30
+
+- **Android notifications through Google:** on phones with Google services, message and call notifications arrive while Magnup is closed, with no extra app to install. A notification carries no message content: the phone wakes up and fetches the message from its own server. People who run their own server use the same gateway (`push.magnup.com`); it can be turned off in the panel.
+- **Fix:** in light themes the buttons of the call screen (microphone, camera, screen, more) could not be seen on the dark call area. They are white in every theme now.
+
 ## 5.3.1 — 2026-12-28
 
 - **Fixed (Android): the microphone did not work on a newly installed phone.** The first call connected while Android's microphone question was still on screen; the audio engine tried to start without the permission and stayed silent until the app was closed. The permission is now asked for, and answered, before the call.

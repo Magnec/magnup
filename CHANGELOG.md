@@ -6,6 +6,11 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.3.2 — 2026-12-30
+
+- **Android bildirimleri Google üzerinden:** Google servisli telefonlarda ek bir uygulama kurmadan, Magnup kapalıyken de mesaj ve arama bildirimi gelir. Bildirimde mesajın içeriği yoktur; telefon uyanır ve mesajı kendi sunucusundan alır. Kendi sunucusunu kuranlar da aynı ağ geçidini (`push.magnup.com`) kullanır; panelden kapatılabilir.
+- **Düzeltme:** açık renkli temalarda konuşma ekranının düğmeleri (mikrofon, kamera, ekran, diğer) koyu alanın üstünde görünmüyordu. Artık her temada beyaz.
+
 ## 5.3.1 — 2026-12-28
 
 - **Düzeltme (Android): yeni kurulan telefonda mikrofon çalışmıyordu.** İlk aramada görüşme, mikrofon izni penceresi açıkken bağlanıyordu; ses motoru izinsiz açılmaya çalışıp uygulama kapanana kadar susuyordu. Artık izin görüşmeden önce istenir ve yanıtı beklenir.

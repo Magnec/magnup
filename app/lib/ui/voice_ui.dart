@@ -261,7 +261,7 @@ class QualityIcon extends StatelessWidget {
                 width: size / 6,
                 height: size * (0.4 + i * 0.3),
                 margin: EdgeInsets.only(left: i == 0 ? 0 : size / 12, bottom: 2),
-                decoration: BoxDecoration(color: i < level ? color : MagnupColors.border, borderRadius: BorderRadius.circular(1)),
+                decoration: BoxDecoration(color: i < level ? color : (_OnStage.of(context) ? Colors.white.withValues(alpha: 0.3) : MagnupColors.border), borderRadius: BorderRadius.circular(1)),
               ),
           ]))),
         ),
@@ -423,7 +423,7 @@ class VoiceRoomPanel extends StatelessWidget {
         color: const Color(0xFF090D18),
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
         alignment: Alignment.center,
-        child: controls,
+        child: _OnStage(child: controls),
       );
     }
     if (stage) {
@@ -570,7 +570,7 @@ Widget _stageBoxIn(BuildContext context, List<Map<String, dynamic>> parts, Widge
         ]),
       ),
       SizedBox(height: VoiceRoomPanel.shortScreen(context) ? 6 : 10),
-      controls,
+      _OnStage(child: controls),
     ]),
   );
 }
@@ -840,7 +840,7 @@ class _RoomControls extends StatelessWidget {
     final v = app.voice;
     if (!here && call) {
       return Row(mainAxisSize: MainAxisSize.min, children: [
-        Flexible(child: Text(l10n.voiceConnecting, style: TextStyle(color: MagnupColors.muted))),
+        Flexible(child: Text(l10n.voiceConnecting, style: TextStyle(color: _OnStage.of(context) ? _OnStage.muted : MagnupColors.muted))),
         const SizedBox(width: 12),
         _RoundButton(icon: Icons.call_end_rounded, tooltip: l10n.commonClose, danger: true, filled: true, onTap: app.hangUp),
       ]);
@@ -1027,6 +1027,8 @@ class _MoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stage = _OnStage.of(context);
+    final ink = stage ? Colors.white : MagnupColors.text;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: PopupMenuButton<int>(
@@ -1047,13 +1049,25 @@ class _MoreButton extends StatelessWidget {
             ),
         ],
         child: Material(
-          color: MagnupColors.text.withValues(alpha: 0.06),
+          color: ink.withValues(alpha: stage ? 0.14 : 0.06),
           shape: const CircleBorder(),
-          child: SizedBox(width: 48, height: 48, child: Icon(Icons.more_horiz_rounded, size: 21, color: MagnupColors.text)),
+          child: SizedBox(width: 48, height: 48, child: Icon(Icons.more_horiz_rounded, size: 21, color: ink)),
         ),
       ),
     );
   }
+}
+
+/// The call area is dark in every theme, so what stands on it is light in every theme: with
+/// the light theme's own ink the buttons could not be seen (5.4).
+class _OnStage extends InheritedWidget {
+  const _OnStage({required super.child});
+
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_OnStage>() != null;
+  static const danger = Color(0xFFFF7A86), muted = Color(0xFFB4BDD3);
+
+  @override
+  bool updateShouldNotify(_OnStage oldWidget) => false;
 }
 
 class _RoundButton extends StatelessWidget {
@@ -1073,14 +1087,17 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stage = _OnStage.of(context);
+    final ink = stage ? Colors.white : MagnupColors.text;
+    final red = stage ? _OnStage.danger : MagnupColors.danger;
     final bg = filled
         ? MagnupColors.danger
         : active
-            ? MagnupColors.text.withValues(alpha: 0.14)
+            ? ink.withValues(alpha: stage ? 0.28 : 0.14)
             : danger
-                ? MagnupColors.danger.withValues(alpha: 0.16)
-                : MagnupColors.text.withValues(alpha: 0.06);
-    final fg = filled ? Colors.white : (danger ? MagnupColors.danger : MagnupColors.text);
+                ? red.withValues(alpha: stage ? 0.24 : 0.16)
+                : ink.withValues(alpha: stage ? 0.14 : 0.06);
+    final fg = filled ? Colors.white : (danger ? red : ink);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Tooltip(
@@ -1094,7 +1111,7 @@ class _RoundButton extends StatelessWidget {
             child: SizedBox(
               width: 48,
               height: 48,
-              child: Icon(icon, size: 21, color: onTap == null ? fg.withValues(alpha: 0.35) : fg),
+              child: Icon(icon, size: 21, color: onTap == null ? fg.withValues(alpha: stage ? 0.55 : 0.35) : fg),
             ),
           ),
         ),
@@ -1218,7 +1235,7 @@ class _Tile extends StatelessWidget {
           Positioned(
             top: 10,
             right: 10,
-            child: Text(l10n.voiceTileConnecting, style: TextStyle(fontSize: 12, color: MagnupColors.muted)),
+            child: Text(l10n.voiceTileConnecting, style: const TextStyle(fontSize: 12, color: _OnStage.muted)),
           ),
         Positioned(
           left: 8,
@@ -1230,7 +1247,7 @@ class _Tile extends StatelessWidget {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (kind == 'screen') ...[Icon(Icons.screen_share_rounded, size: 13, color: MagnupColors.online), const SizedBox(width: 5)],
               Flexible(child: Text(kind == 'screen' ? l10n.voiceTileScreen(user) : user, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: big ? 13.5 : 12, color: Colors.white, fontWeight: FontWeight.w600))),
-              if (muted && kind == 'camera') ...[const SizedBox(width: 5), Icon(Icons.mic_off_rounded, size: 13, color: MagnupColors.danger)],
+              if (muted && kind == 'camera') ...[const SizedBox(width: 5), const Icon(Icons.mic_off_rounded, size: 13, color: _OnStage.danger)],
               if (kind == 'camera' && p['quality'] != null && p['quality'] != 'good') ...[const SizedBox(width: 5), PeerQualityIcon(user: user, quality: p['quality'] as String?, size: 13)],
             ]),
           )),
