@@ -691,6 +691,9 @@ class AccountSession {
   /// Here without an account (5.2, karar 0064): what this visit allows. Null for members.
   GuestVisit? guest;
 
+  /// What is around a guest's place (`guest.home`): null until it came.
+  Map<String, dynamic>? guestHome;
+
   /// Waiting to be let in: the token that keeps the place. Why the last visit ended.
   String? guestEnded;
   String? _guestWait;

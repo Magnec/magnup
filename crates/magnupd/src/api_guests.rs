@@ -24,6 +24,8 @@ const MAX_HOURS: i64 = 24 * 30;
 const MAX_USES: i64 = 500;
 /// Live links one person may have.
 const MAX_LINKS: i64 = 50;
+/// Names on a guest's home page: channels, people.
+const MAX_HOME: usize = 60;
 const MAILS_PER_DAY: usize = 20;
 /// Leading zero bits of the button's puzzle: about 65 000 hashes, a second in a browser.
 const PUZZLE_BITS: u32 = 16;
@@ -66,6 +68,13 @@ pub(super) fn gate(app: &App, me: &AuthUser, m: &str, p: &Value) -> Result<(), A
             _ => Err(ApiError::new(code::NOT_FOUND, tx!("error.no_such_message"))),
         }
     };
+    // A channel they only read: with what was written before they came, and nothing to say.
+    let reads = |key: &str| -> Result<bool, ApiError> {
+        match os(p, key).map(|t| db::channel_by_name(&c, t)).transpose()?.flatten() {
+            Some(ch) => Ok(g::reads(&c, ch.id, me.id)?),
+            None => Ok(false),
+        }
+    };
     let links = || -> Result<(), ApiError> {
         if !guest.can(g::LINKS) && ["text", "title"].iter().any(|k| os(p, k).is_some_and(g::has_link)) {
             return Err(no("guest.err.no_links"));
@@ -102,9 +111,27 @@ pub(super) fn gate(app: &App, me: &AuthUser, m: &str, p: &Value) -> Result<(), A
         "msg.delete" | "msg.react" | "msg.unreact" => visible("id"),
         "msg.history" => {
             in_channel("target")?;
+            if reads("target")? {
+                return Ok(());
+            }
             visible("thread")
         }
-        "typing" | "read.mark" => in_channel("target"),
+        "typing" => {
+            in_channel("target")?;
+            if !guest.can(g::WRITE) || reads("target")? {
+                return Err(denied());
+            }
+            Ok(())
+        }
+        "read.mark" => in_channel("target"),
+        "guest.home" => {
+            // Someone called to a table sees that table.
+            if guest.can(g::HOME) && guest.table.is_none() {
+                Ok(())
+            } else {
+                Err(denied())
+            }
+        }
         "channel.part" => in_channel("name"),
         "profile.get" => {
             let who = user_arg(&c, p)?;
@@ -170,14 +197,18 @@ pub(super) fn gate(app: &App, me: &AuthUser, m: &str, p: &Value) -> Result<(), A
     }
 }
 
-/// Someone a guest has met: wrote where they are since they came, is in a voice room or at
-/// a table with them, or is a guest or themselves.
+/// Someone a guest has met: wrote where they are since they came (or in a channel they
+/// read), is in a voice room or at a table with them, or is a guest or themselves. Where
+/// the panel shows who is online (PEOPLE), those too.
 fn knows(app: &App, c: &Connection, guest: &Guest, who: &db::UserRow) -> Result<bool, ApiError> {
     if who.id == guest.id || who.kind == "guest" {
         return Ok(true);
     }
+    if guest.can(g::HOME | g::PEOPLE) && guest.table.is_none() && who.kind == "user" && app.hub.is_online(who.id) {
+        return Ok(true);
+    }
     let wrote: bool = c.query_row_cached(
-        "SELECT EXISTS(SELECT 1 FROM messages m JOIN members b ON b.channel_id = m.channel_id AND b.user_id = ?1 WHERE m.from_id = ?2 AND m.id > ?3)",
+        "SELECT EXISTS(SELECT 1 FROM messages m JOIN members b ON b.channel_id = m.channel_id AND b.user_id = ?1 WHERE m.from_id = ?2 AND (m.id > ?3 OR b.role = 'reader'))",
         params![guest.id, who.id, guest.hidden_to()],
         |r| r.get(0),
     )?;
@@ -196,8 +227,15 @@ fn knows(app: &App, c: &Connection, guest: &Guest, who: &db::UserRow) -> Result<
 
 /// What a guest sees of someone: name and picture.
 pub(super) fn card(u: &db::UserRow, public_url: &str) -> proto::User {
+    card_with(u, public_url, false)
+}
+
+/// The same, with what they wrote about themselves where the panel shows it (CARDS).
+pub(super) fn card_with(u: &db::UserRow, public_url: &str, about: bool) -> proto::User {
     let mut u = u.to_proto(public_url);
-    u.about = String::new();
+    if !about {
+        u.about = String::new();
+    }
     u.roles = Vec::new();
     u.role = "member".into();
     u
@@ -626,25 +664,113 @@ fn place(app: &App, guest: &Guest) -> Result<(), ApiError> {
         _ => app.settings().guests.open_channels,
     };
     for id in ids {
-        add_to(app, guest.id, id)?;
+        add_to(app, guest.id, id, "member")?;
+    }
+    give_reading(app, guest)
+}
+
+/// The channels a guest reads along are the panel's, now: added, or taken away again.
+fn give_reading(app: &App, guest: &Guest) -> Result<(), ApiError> {
+    let want = if guest.can(g::READ) && guest.table.is_none() { app.settings().guests.read_channels } else { Vec::new() };
+    let have: Vec<(i64, String)> = {
+        let c = app.db.lock().unwrap();
+        let mut out = Vec::new();
+        for ch in db::channels_of_user(&c, guest.id)? {
+            if g::reads(&c, ch.id, guest.id)? {
+                out.push((ch.id, ch.name));
+            }
+        }
+        out
+    };
+    for (_, name) in have.iter().filter(|(id, _)| !want.contains(id)) {
+        take_out(app, guest.id, name);
+    }
+    for id in want {
+        add_to(app, guest.id, id, g::READER)?;
     }
     Ok(())
 }
 
-fn add_to(app: &App, user: i64, channel: i64) -> Result<(), ApiError> {
+/// What is around the place a guest was let into (5.4, karar 0066): only what the panel
+/// shows them, and never more than anyone with an account could see on their first day —
+/// channels open to everyone, by name; events; how many are online, or who.
+fn home(app: &App, me: &AuthUser) -> R {
+    let pu = app.public_url();
+    let online: Vec<i64> = app.hub.online_users();
+    let c = app.db.lock().unwrap();
+    let guest = g::get(&c, me.id)?.ok_or_else(|| ApiError::new(code::UNAUTHORIZED, tx!("guest.err.over")))?;
+    let mut here = Vec::new();
+    for id in online {
+        if let Some(u) = db::user_by_id(&c, id)?.filter(|u| u.kind == "user" && u.verified) {
+            here.push(u);
+        }
+    }
+    let mut out = json!({"online": here.len(), "channels": [], "people": [], "events": []});
+    // Names a stranger may know: open to everyone, or theirs already.
+    let mut known = std::collections::HashSet::new();
+    let mut locked = Vec::new();
+    for (ch, _) in db::all_channels(&c)? {
+        if db::membership(&c, ch.id, me.id)?.is_some() {
+            known.insert(ch.name.to_lowercase());
+        } else if ch.e2ee.is_none() && !perms::is_private(&c, &ch)? {
+            known.insert(ch.name.to_lowercase());
+            locked.push(json!({"name": ch.name, "kind": ch.kind, "topic": ch.topic}));
+        }
+    }
+    if guest.can(g::SHOP) {
+        locked.truncate(MAX_HOME);
+        out["channels"] = json!(locked);
+    }
+    if guest.can(g::PEOPLE) {
+        here.sort_by_key(|u| u.username.to_lowercase());
+        out["people"] = here.iter().take(MAX_HOME).map(|u| json!(card(u, &pu))).collect();
+    }
+    if guest.can(g::EVENTS) {
+        let now = now_ms();
+        let mut st = c.prepare_cached("SELECT id, title, starts, ends, place FROM events WHERE cancelled = 0 AND COALESCE(ends, starts + 7200000) >= ?1 ORDER BY starts LIMIT 40")?;
+        let rows = st.query_map([now], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<String>>(4)?)))?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (id, title, starts, ends, place) = row?;
+            // An event in a channel they may not know of does not exist for them.
+            if place.as_deref().is_some_and(|x| x.starts_with('#') && !known.contains(&x.to_lowercase())) {
+                continue;
+            }
+            events.push(json!({"id": id, "title": title, "starts": starts, "ends": ends, "place": place}));
+            if events.len() == 5 {
+                break;
+            }
+        }
+        out["events"] = json!(events);
+    }
+    Ok(out)
+}
+
+fn add_to(app: &App, user: i64, channel: i64, role: &str) -> Result<(), ApiError> {
     let name = {
         let c = app.db.lock().unwrap();
         let Some(ch) = db::channel_by_id(&c, channel)?.filter(suits) else { return Ok(()) };
         if db::membership(&c, ch.id, user)?.is_some() {
             return Ok(());
         }
-        db::add_member(&c, ch.id, user, "member", now_ms())?;
+        if role == g::READER && !matches!(ch.kind.as_str(), "text" | "forum") {
+            return Ok(());
+        }
+        db::add_member(&c, ch.id, user, role, now_ms())?;
         if let Some(last) = db::last_message_id(&c, Conv::Channel(ch.id))? {
             db::set_read(&c, user, Conv::Channel(ch.id), last)?;
         }
         ch.name
     };
     notify_member_joined(app, &name, user);
+    // Someone who is already inside finds it in their list.
+    if app.hub.is_online(user) {
+        let c = app.db.lock().unwrap();
+        if let (Some(ch), Some(u)) = (db::channel_by_name(&c, &name)?, db::user_by_id(&c, user)?) {
+            let st = for_guest(channel_state(&c, &ch, &AuthUser { id: u.id, username: u.username.clone() })?, &u.username);
+            app.hub.send_user(user, &event("channel.joined", json!({"guest": true, "state": st, "presence": [], "users": []})), None);
+        }
+    }
     Ok(())
 }
 
@@ -685,6 +811,14 @@ pub(super) fn on_bind(app: &App, user: &db::UserRow) -> Result<Option<i64>, ApiE
     Ok(Some(guest.hidden_to()))
 }
 
+/// A channel as a guest sees it: nobody else in it, no category, no writing rule.
+fn for_guest(mut st: proto::ChannelState, name: &str) -> proto::ChannelState {
+    st.members.retain(|m| m.user == name);
+    st.channel.category = None;
+    st.write = None;
+    st
+}
+
 /// What `ready` holds for a guest: their places and themselves, nothing about the server's
 /// people, roles or other channels.
 pub(super) fn ready(app: &App, user: &db::UserRow, session: Option<i64>) -> R {
@@ -699,11 +833,8 @@ pub(super) fn ready(app: &App, user: &db::UserRow, session: Option<i64>) -> R {
         if perms::channel(&c, &ch, user.id)? & perms::VIEW == 0 {
             continue;
         }
-        let mut st = channel_state(&c, &ch, &me)?;
-        st.members.retain(|m| m.user == user.username);
-        st.channel.category = None;
-        st.write = None;
-        channels.push(st);
+        let st = channel_state(&c, &ch, &me)?;
+        channels.push(for_guest(st, &user.username));
     }
     let by = guest.by.and_then(|b| db::user_by_id(&c, b).ok().flatten()).map(|u| if u.display_name.is_empty() { u.username } else { u.display_name });
     Ok(json!({
@@ -843,6 +974,7 @@ pub(crate) fn links(app: &App, me: Option<i64>) -> R {
 pub(super) fn handle(app: &Arc<App>, conn: &Conn, m: &str, p: &Value) -> R {
     let me = conn.me()?.clone();
     match m {
+        "guest.home" if conn.guest => home(app, &me),
         "guest.options" => {
             let s = app.settings().guests;
             let c = app.db.lock().unwrap();
@@ -1117,7 +1249,10 @@ pub(crate) fn check_place(app: &App, user: i64, reason: &str) {
     let over = {
         let c = app.db.lock().unwrap();
         match g::get(&c, user) {
-            Ok(Some(x)) if x.state == "in" && x.table.is_none() && (x.via != "open" || app.settings().guests.open_games.is_empty()) => db::channels_of_user(&c, user).is_ok_and(|v| v.is_empty()),
+            Ok(Some(x)) if x.state == "in" && x.table.is_none() && (x.via != "open" || app.settings().guests.open_games.is_empty()) => {
+                // What they only read along is no place to stay in.
+                c.query_row_cached("SELECT NOT EXISTS(SELECT 1 FROM members WHERE user_id = ?1 AND role <> 'reader')", [user], |r| r.get(0)).unwrap_or(false)
+            }
             _ => false,
         }
     };
@@ -1189,15 +1324,21 @@ pub(crate) fn rules_changed(app: &App) {
     }
     for x in inside.iter().filter(|x| x.state == "in") {
         app.hub.guest_hidden_to(x.id, x.hidden_to());
-        app.hub.send_user(x.id, &event("guest.perms", json!({"can": g::mask_json(x.perms), "perms": g::bits(x.perms), "since": x.hidden_to()})), None);
+        // What is left to them channel by channel: one they only read stays that.
+        let each: serde_json::Map<String, Value> = {
+            let c = app.db.lock().unwrap();
+            db::channels_of_user(&c, x.id).unwrap_or_default().into_iter().filter_map(|ch| perms::channel(&c, &ch, x.id).ok().map(|p| (ch.name, json!(p)))).collect()
+        };
+        app.hub.send_user(x.id, &event("guest.perms", json!({"can": g::mask_json(x.perms), "perms": g::bits(x.perms), "channels": each, "since": x.hidden_to()})), None);
         if x.via == "open" {
             let have: Vec<(i64, String)> = db::channels_of_user(&app.db.lock().unwrap(), x.id).unwrap_or_default().into_iter().map(|c| (c.id, c.name)).collect();
             for (id, name) in &have {
-                if !s.open_channels.contains(id) {
+                if !s.open_channels.contains(id) && !g::reads(&app.db.lock().unwrap(), *id, x.id).unwrap_or(false) {
                     take_out(app, x.id, name);
                 }
             }
         }
+        let _ = give_reading(app, x);
     }
     let c = app.db.lock().unwrap();
     for u in app.hub.online_users() {

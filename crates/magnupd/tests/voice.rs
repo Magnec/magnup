@@ -2182,3 +2182,22 @@ async fn an_agent_and_a_site_visitor() {
     let used: i64 = s.app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM voice_sessions", [], |r| r.get(0)).unwrap();
     assert_eq!(used, 0);
 }
+
+/// 5.4: going into a room with a second device takes the first one out, and it is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_device_left_behind_is_told() {
+    let s = start_voice(|_| {}).await;
+    let (mut a, token) = login_token(&s, "ayse").await;
+    a.ok("channel.join", json!({"name": "#oda", "kind": "voice"})).await;
+    a.ok("voice.join", json!({"room": "#oda"})).await;
+    // The same connection again (its audio starts afresh): nothing to tell.
+    a.ok("voice.join", json!({"room": "#oda"})).await;
+    let mut b = resume(&s, &token).await;
+    let r = b.ok("voice.join", json!({"room": "#oda"})).await;
+    assert_eq!(r["participants"].as_array().unwrap().len(), 1);
+    assert_eq!(wait_event(&mut a, "voice.moved").await["room"], "#oda");
+    a.ok("ping", json!({})).await;
+    b.ok("ping", json!({})).await;
+    assert!(a.take_events("voice.moved").await.is_empty(), "told once");
+    assert!(b.take_events("voice.moved").await.is_empty(), "the new one is not");
+}

@@ -6,6 +6,15 @@ Sitede: [magnup.com/changelog](https://magnup.com/changelog) · English: [CHANGE
 Biçim: her sürümde önce öne çıkanlar, sonra ayrıntılar. Kararlar `docs/kararlar/`, tur belgeleri
 `docs/TUR-*.md` içinde.
 
+## 5.4.0 — 2026-12-30
+
+- **Yeni yönetim paneli:** uzun menü yerine dokuz bölüm, her bölümün sayfaları sekme olarak üstte. Aranan ayar, sayfa ya da kişi `Ctrl+K` ile bulunur. Genel bakış önceki dönemle karşılaştırır, sunucuda şu an ne olduğunu ve ilgilenmeniz gerekenleri gösterir. Açık ve koyu tema, telefon görünümü ve okunurluk baştan ele alındı.
+- **Misafirler neyin içinde olduklarını görür:** misafirin artık bir ana sayfası var; ona açık kanallar, odalar ve masalar, yaklaşan etkinlikler ve hesap açınca açılacak kanallar bir arada. Panelde üç hazır düzey (Kısıtlı, Dengeli, Geniş) ya da tek tek izinler seçilir; yandaki önizleme misafirin göreceğini gösterir. Seçtiğiniz kanalları bütün misafirler okuyabilir. Özel kanalların adı hiç görünmez; çevrimiçi üyelerin adı yalnız siz açarsanız görünür.
+- **Mikrofon izni (Android):** izin geri alınmışsa ya da yalnız bir kez verilmişse mikrofon düğmesi izni yeniden ister.
+- **İki cihaz:** odaya başka bir cihazınızdan girince önceki cihaz bunu söyler ve odadan çıkar; eskiden odada görünüp susuyordu.
+- **Düzeltme:** paneldeki uyarıların "Git" düğmeleri ilgili sayfayı açmıyordu.
+- Güncelleme notu: misafir girişini kullanıyorsanız yeni izinler kapalı başlar.
+
 ## 5.3.2 — 2026-12-30
 
 - **Android bildirimleri Google üzerinden:** Google servisli telefonlarda ek bir uygulama kurmadan, Magnup kapalıyken de mesaj ve arama bildirimi gelir. Bildirimde mesajın içeriği yoktur; telefon uyanır ve mesajı kendi sunucusundan alır. Kendi sunucusunu kuranlar da aynı ağ geçidini (`push.magnup.com`) kullanır; panelden kapatılabilir.

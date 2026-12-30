@@ -171,13 +171,13 @@ const OPEN: &[&str] = &[
     "ping", "emoji.list", "msg.send", "msg.edit", "msg.delete", "msg.react", "msg.unreact", "msg.history", "typing", "read.mark", "channel.part", "profile.get",
     "account.update", "voice.join", "voice.resume", "voice.offer", "voice.answer", "voice.candidate", "voice.layers", "voice.mute", "voice.media", "voice.hand",
     "voice.leave", "voice.diag", "game.kinds", "game.list", "game.create", "game.get", "game.join", "game.start", "game.leave", "game.watch", "game.move",
-    "game.rematch", "game.chat", "game.react", "game.spectator_chat", "game.kick", "game.close",
+    "game.rematch", "game.chat", "game.react", "game.spectator_chat", "game.kick", "game.close", "guest.home",
 ];
 
 const OPEN_EVENTS: &[&str] = &[
     "ready", "message.new", "message.edited", "message.deleted", "reaction.updated", "thread.updated", "channel.updated", "channel.renamed", "channel.write",
     "channel.purged", "channel.left", "kicked", "banned", "typing", "read.updated", "account.updated", "voice.state", "voice.speaking", "voice.quality", "voice.offer",
-    "voice.answer", "voice.kicked", "game.table", "game.summary", "game.chat", "game.react", "game.alert", "game.kicked", "guest.ended", "guest.perms",
+    "voice.answer", "voice.kicked", "game.table", "game.summary", "game.chat", "game.react", "game.alert", "game.kicked", "guest.ended", "guest.perms", "channel.joined", "voice.moved",
 ];
 
 /// Every `"word.word"` in the server's source: all methods and events are among them.
@@ -795,4 +795,118 @@ async fn guests_come_by_the_tables_link() {
     let (mut g, _) = s.guest(&table_key(&r), "Selin").await;
     let t = g.ok("game.join", json!({"id": id})).await["table"].clone();
     assert_eq!((&t["status"], &t["you"]), (&json!("playing"), &json!(1)));
+}
+
+/// 5.4 (karar 0066): the community around their place, only as far as the panel shows it.
+#[tokio::test]
+async fn a_guest_sees_the_home_the_panel_gives_them() {
+    use magnupd::guests as g;
+    let s = start(|x| x.called = g::level(0, false)).await;
+    let mut a = s.user("Ayse").await;
+    let mut b = s.user("Burak").await;
+    for ch in ["#tanisma", "#duyurular", "#muzik"] {
+        a.ok("channel.join", json!({"name": ch})).await;
+    }
+    a.ok("channel.join", json!({"name": "#yonetim", "private": true})).await;
+    a.ok("profile.set", json!({"about": "Kaptan"})).await;
+    a.ok("msg.send", json!({"target": "#duyurular", "text": "Cuma toplanıyoruz"})).await;
+    let quoted = a.ok("msg.send", json!({"target": "#tanisma", "text": "önceki konuşma"})).await["message"]["id"].clone();
+    let at = magnupd::util::now_ms() + 86_400_000;
+    for (title, place) in [("Bilgi yarışması", "#tanisma"), ("Gizli toplantı", "#yonetim"), ("Buluşma", "Kadıköy")] {
+        a.ok("event.create", json!({"title": title, "starts": at, "place": place})).await;
+    }
+    let link = a.ok("guest.link.create", json!({"kind": "link", "channel": "#tanisma"})).await;
+
+    // The narrow level: their place, no home.
+    let (mut c, ready) = s.guest(&key(&link), "Deniz").await;
+    assert_eq!(ready["guest"]["can"]["home"], false);
+    assert_eq!(c.err("guest.home", json!({})).await, "forbidden");
+    // Members have no such page.
+    assert_ne!(b.call("guest.home", json!({})).await["ok"], json!(true));
+
+    // The panel opens more. A link never gives more than when it was made.
+    let duyuru: i64 = s.one("SELECT id FROM channels WHERE name = '#duyurular'");
+    // As the panel saves it.
+    let (http, url, token) = (reqwest::Client::new(), format!("{}/api/admin/guests", s.base), a.token.clone());
+    let save = |p: Value| {
+        let r = http.post(&url).bearer_auth(&token).json(&json!({"m": "save", "p": p}));
+        async move { r.send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap() }
+    };
+    let page = save(json!({"called": g::mask_json(g::level(1, false)), "read_channels": [duyuru]})).await;
+    assert_eq!(page["settings"]["read_channels"], json!([duyuru]));
+    assert_eq!(page["settings"]["called"], page["levels"]["called"]["mid"]);
+    c.settle().await;
+    assert_eq!(c.err("guest.home", json!({})).await, "forbidden", "an old link");
+    let link = a.ok("guest.link.create", json!({"kind": "link", "channel": "#tanisma"})).await;
+    let (mut d, ready) = s.guest(&key(&link), "Ege").await;
+    let mut names: Vec<&str> = ready["channels"].as_array().unwrap().iter().map(|x| x["channel"]["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["#duyurular", "#tanisma"]);
+    let h = d.ok("guest.home", json!({})).await;
+    assert_eq!(h["online"], 2);
+    assert_eq!(h["people"], json!([]), "a number, no names");
+    let locked: Vec<&str> = h["channels"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert!(locked.contains(&"#muzik") && !locked.contains(&"#yonetim") && !locked.contains(&"#duyurular"), "{locked:?}");
+    let events: Vec<&str> = h["events"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect();
+    assert_eq!(events, ["Bilgi yarışması", "Buluşma"], "one in a private channel does not exist");
+    for no in ["Ayse", "Burak", "Kaptan", "yonetim", "Gizli"] {
+        assert!(!h.to_string().contains(no), "{no} in {h}");
+    }
+
+    // The channel they read: with what was there, nothing of theirs in it.
+    let old = d.ok("msg.history", json!({"target": "#duyurular"})).await["messages"].clone();
+    assert_eq!(old[0]["text"], "Cuma toplanıyoruz");
+    assert_eq!(d.ok("msg.history", json!({"target": "#tanisma"})).await["messages"], json!([]), "elsewhere from now on");
+    assert_ne!(d.call("msg.send", json!({"target": "#duyurular", "text": "x"})).await["ok"], json!(true));
+    assert_ne!(d.call("msg.react", json!({"id": old[0]["id"], "emoji": "👍"})).await["ok"], json!(true));
+    assert_ne!(d.call("typing", json!({"target": "#duyurular"})).await["ok"], json!(true));
+    assert_ne!(d.call("voice.join", json!({"room": "#duyurular"})).await["ok"], json!(true));
+    assert_ne!(d.call("game.create", json!({"kind": "xox", "place": "#duyurular"})).await["ok"], json!(true));
+    assert_ne!(d.call("msg.history", json!({"target": "#muzik"})).await["ok"], json!(true));
+    assert_eq!(d.err("msg.history", json!({"target": "#tanisma", "thread": quoted})).await, "not_found");
+    a.ok("msg.send", json!({"target": "#duyurular", "text": "Saat yedide"})).await;
+    assert_eq!(d.event("message.new").await["message"]["text"], "Saat yedide");
+    // Who wrote there is known by name; what they say of themselves is not.
+    assert_eq!(d.ok("profile.get", json!({"user": "Ayse"})).await["user"]["about"], "");
+    assert_eq!(d.err("profile.get", json!({"user": "Burak"})).await, "not_found");
+
+    // Names and cards where the panel shows them.
+    save(json!({"called": g::mask_json(g::level(2, false))})).await;
+    let link = a.ok("guest.link.create", json!({"kind": "link", "channel": "#tanisma"})).await;
+    let (mut e, _) = s.guest(&key(&link), "Mira").await;
+    let h = e.ok("guest.home", json!({})).await;
+    assert_eq!(h["people"].as_array().unwrap().iter().map(|x| x["username"].as_str().unwrap()).collect::<Vec<_>>(), ["Ayse", "Burak"]);
+    assert!(!h.to_string().contains("Kaptan"), "{h}");
+    assert_eq!(e.ok("profile.get", json!({"user": "Ayse"})).await["user"]["about"], "Kaptan");
+    assert_eq!(e.ok("profile.get", json!({"user": "Burak"})).await["user"]["username"], "Burak");
+    assert_eq!(e.err("msg.send", json!({"target": "@Burak", "text": "x"})).await, "forbidden", "seen, not written to");
+
+    // Taken away again: at once, for those inside.
+    let muzik: i64 = s.one("SELECT id FROM channels WHERE name = '#muzik'");
+    save(json!({"read_channels": [muzik]})).await;
+    assert_eq!(d.event("channel.left").await["name"], "#duyurular");
+    let j = d.event("channel.joined").await;
+    assert_eq!((&j["state"]["channel"]["name"], j["state"]["members"].as_array().unwrap().len(), &j["users"]), (&json!("#muzik"), 1, &json!([])));
+    assert_ne!(d.call("msg.history", json!({"target": "#duyurular"})).await["ok"], json!(true));
+    // Out of the place they came for: a channel to read does not keep them.
+    a.ok("channel.kick", json!({"name": "#tanisma", "user": d.name})).await;
+    assert_eq!(d.event("guest.ended").await["reason"], "removed");
+}
+
+#[test]
+fn a_door_that_was_never_opened_starts_from_todays_level() {
+    use magnupd::guests as g;
+    let dir = tempfile::tempdir().unwrap();
+    let c = rusqlite::Connection::open(dir.path().join("x.db")).unwrap();
+    let old = |enabled: bool, write: bool| {
+        let mut st = magnupd::settings::Settings::from_config(&Config::default(), false);
+        st.guests.enabled = enabled;
+        st.guests.called = g::WRITE | g::VOICE | g::SPEAK | g::VIDEO | g::LINKS | g::PLAY | g::WATCH;
+        st.guests.open_can = if write { g::WRITE } else { 0 } | g::VOICE | g::PLAY | g::WATCH;
+        magnupd::settings::save(&c, &st).unwrap();
+        magnupd::settings::load(&c).unwrap().unwrap().guests.called & g::HOME != 0
+    };
+    assert!(old(false, true));
+    assert!(!old(true, true), "in use: nothing opens by itself");
+    assert!(!old(false, false), "someone chose it");
 }

@@ -1015,6 +1015,14 @@ class VoiceController {
   }
 
   Future<void> toggleMute() async {
+    // Android: opening the microphone without its permission (taken back in the settings, or
+    // given for that one time only) asks for it again; what cannot be heard does not show as
+    // open. The audio device starts afresh then: without the permission it went silent.
+    if (muted && app.isPhone && !_restartingAudio && !await app.mobile.micGranted()) {
+      if (!await app.micReady() || !active) return;
+      muted = false;
+      return _restartAudio('microphone allowed again');
+    }
     muted = !muted;
     _setMic();
     if (accountId != null && room != null) app.mreq(accountId!, 'voice.mute', {'room': room, 'muted': muted});
@@ -1869,14 +1877,15 @@ class VoiceController {
   /// connection, which starts recording and playout from scratch (about a second of
   /// silence instead of a silent call). The server keeps our place: the new join replaces
   /// the old one.
-  Future<void> _restartAudio() async {
+  Future<void> _restartAudio([String? why]) async {
     final acc = accountId, rm = room;
     if (acc == null || rm == null || _restartingAudio) return;
     _restartingAudio = true;
     final cam = cameraOn, peer = callPeer, wasMuted = muted, route = audioRoute;
     try {
-      debugPrint('voice: audio device stalled (${_audioWatch.reason}), joining $rm again (${_audioWatch.restarts})');
-      _note('audio device stalled (${_audioWatch.reason}), joining again (${_audioWatch.restarts})');
+      final cause = why ?? 'audio device stalled (${_audioWatch.reason})';
+      debugPrint('voice: $cause, joining $rm again (${_audioWatch.restarts})');
+      _note('$cause, joining again (${_audioWatch.restarts})');
       final restarts = _audioWatch.restarts;
       await _teardown(sendLeave: false);
       room = null;

@@ -565,7 +565,7 @@ class ChannelTile extends StatelessWidget {
                       size: 18,
                       color: app.ptt.info(accountId, b.name).speaker != null ? MagnupColors.danger : (selected ? MagnupColors.accent : MagnupColors.muted)),
                 )
-              else if (b.isChannel && (b.private || b.kind == 'forum'))
+              else if (b.isChannel && (b.private && app.sessions[accountId]?.guest == null || b.kind == 'forum'))
                 Icon(b.kind == 'forum' ? Icons.forum_outlined : Icons.lock_outline, size: 18, color: selected ? MagnupColors.accent : MagnupColors.muted)
               else if (b.isChannel)
                 Text('#',

@@ -153,6 +153,59 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
   });
 
+  testWidgets('opening the microphone in a room asks again where the permission is gone (5.4)', (tester) async {
+    final sent = <Map<String, dynamic>>[];
+    final a = app(sent);
+    final v = a.voice
+      ..accountId = 'm'
+      ..room = '#genel'
+      ..status = 'connected'
+      ..muted = true;
+    answer.complete('denied');
+    await done(tester, v.toggleMute());
+    expect(native, containsAllInOrder(['perm.mic', 'perm.media']));
+    expect((v.muted, a.micRefused, asked(sent).length), (true, true, 0), reason: 'what nobody hears does not show as open');
+    // Allowed now: the room is entered again, so that the audio device starts afresh.
+    a.micRefused = false;
+    answer = Completer();
+    unawaited(v.toggleMute());
+    await beat(tester);
+    granted = true;
+    answer.complete('granted');
+    await beat(tester);
+    expect(asked(sent).first, 'voice.join');
+    await done(tester, v.leave());
+    // With the permission there is nothing to ask, and closing never asks.
+    native.clear();
+    sent.clear();
+    v
+      ..accountId = 'm'
+      ..room = '#genel'
+      ..muted = true;
+    await done(tester, v.toggleMute());
+    expect((v.muted, native.contains('perm.media'), asked(sent).toList().join(',')), (false, false, 'voice.mute'));
+    granted = false;
+    await done(tester, v.toggleMute());
+    expect((v.muted, native.contains('perm.media')), (true, false));
+    await done(tester, v.leave());
+    await tester.pump(const Duration(minutes: 2));
+  });
+
+  testWidgets('in the room with another device: this one says so and lets go (5.4)', (tester) async {
+    final a = app([]);
+    final v = a.voice
+      ..accountId = 'm'
+      ..room = '#genel'
+      ..status = 'connected';
+    a.debugMagnupEvent(a.sessions['m']!, 'voice.moved', {'room': '#baska'});
+    await beat(tester);
+    expect(v.active, true, reason: 'another room');
+    a.debugMagnupEvent(a.sessions['m']!, 'voice.moved', {'room': '#genel'});
+    await beat(tester);
+    expect((v.active, a.toasts.first.title), (false, l10n.voiceMoved));
+    await tester.pump(const Duration(minutes: 1));
+  });
+
   Future<void> home(WidgetTester tester, AppState a) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

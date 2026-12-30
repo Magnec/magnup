@@ -1454,6 +1454,11 @@ extension MagnupOps on AppState {
       case 'voice.kicked':
         if (voice.inRoom(s.info.id, d['room'] as String? ?? '')) voice.drop();
         _event(s, d['room'] as String? ?? '', l10n.voiceKickedYou(d['by'] as Object? ?? ''));
+      case 'voice.moved':
+        // The same person went in with another device (5.4): the sound is there now.
+        if (!voice.inRoom(s.info.id, d['room'] as String? ?? '')) break;
+        unawaited(voice.drop());
+        _notify(s, d['room'] as String, l10n.voiceMoved, l10n.voiceMovedText);
       case 'voice.state':
         _voiceState(s, d);
       case 'voice.speaking':
@@ -2125,6 +2130,8 @@ extension MagnupOps on AppState {
     s.guest = d['guest'] is Map ? GuestVisit((d['guest'] as Map).cast<String, dynamic>()) : null;
     s.guestWait = s.guestEnded = null;
     s.guestAsked.clear();
+    s.guestHome = null;
+    if (s.guest?.home == true) unawaited(loadGuestHome(s.info.id));
     _guestLinkAfterReady(s, wasGuest);
     _magnupRoles(s, d['roles']);
     _magnupCategories(s, d['categories']);
@@ -2220,7 +2227,8 @@ extension MagnupOps on AppState {
         _magnupCatchUp(s, b);
       }
     }
-    if (selectedAccount == s.info.id && selectedBuffer.isEmpty) {
+    // A guest's first page is chosen in [_guestPlace].
+    if (s.guest == null && selectedAccount == s.info.id && selectedBuffer.isEmpty) {
       final first = s.buffers.values.where((b) => b.isChannel && b.joined).firstOrNull;
       if (first != null) select(s.info.id, first.name);
     }

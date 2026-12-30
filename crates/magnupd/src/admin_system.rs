@@ -265,6 +265,8 @@ pub async fn stats(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Qu
         let kpi = json!({
             "users": q1("SELECT COUNT(*) FROM users WHERE kind = 'user' AND verified = 1 AND ?1 = ?1", 0),
             "new_7d": q1("SELECT COUNT(*) FROM users WHERE kind = 'user' AND verified = 1 AND created >= ?1", now - 7 * 86_400_000),
+            "guests_in": q1("SELECT COUNT(*) FROM guests WHERE state = 'in' AND ?1 = ?1", 0),
+            "guests_waiting": q1("SELECT COUNT(*) FROM guests WHERE state = 'waiting' AND ?1 = ?1", 0),
             "messages_today": q1("SELECT COUNT(*) FROM messages WHERE ts >= ?1", today_start),
             "messages": q1("SELECT COUNT(*) FROM messages WHERE deleted = 0 AND ?1 = ?1", 0),
             "channels": q1("SELECT COUNT(*) FROM channels WHERE ?1 = ?1", 0),
@@ -292,6 +294,10 @@ pub async fn stats(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Qu
     let mut kpi = kpi;
     kpi["online"] = json!(app.hub.online_users().len());
     kpi["connections"] = json!(connections);
+    // Counts only: who talks where, and in which private channel, is not for this page.
+    let rooms: Vec<usize> = crate::voice::rooms_snapshot(&app).as_array().map(|v| v.iter().map(|r| r["participants"].as_array().map_or(0, Vec::len)).filter(|n| *n > 0).collect()).unwrap_or_default();
+    kpi["voice_rooms"] = json!(rooms.len());
+    kpi["voice_people"] = json!(rooms.iter().sum::<usize>());
     kpi["open_tables"] = json!(open_tables);
     kpi["playing_tables"] = json!(playing);
     kpi["storage_bytes"] = json!(storage);
@@ -311,29 +317,29 @@ pub async fn stats(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Qu
         // By share and by size: 10 % of a big disk is still plenty.
         const GB: u64 = 1 << 30;
         if free < GB || (free < total / 20 && free < 5 * GB) {
-            alert("bad", tx!("admin.alert.disk_low", free = human(free)), "dosyalar");
+            alert("bad", tx!("admin.alert.disk_low", free = human(free)), "files");
         } else if free < total / 10 && free < 10 * GB {
-            alert("warn", tx!("admin.alert.disk_full", free = human(free)), "dosyalar");
+            alert("warn", tx!("admin.alert.disk_full", free = human(free)), "files");
         }
     }
     if let Some(s) = app.mailer().status.lock().unwrap().clone().filter(|s| !s.ok) {
-        alert("bad", tx!("admin.alert.mail_failed", detail = s.message), "eposta");
+        alert("bad", tx!("admin.alert.mail_failed", detail = s.message), "mail");
     }
     if alerts_db.0 > 0 {
-        alert("warn", tx!("admin.alert.reports", n = alerts_db.0), "sikayetler");
+        alert("warn", tx!("admin.alert.reports", n = alerts_db.0), "reports");
     }
     if st.mail.mode == "none" {
         let extra = if st.email_verify && alerts_db.1 > 0 { tx!("admin.alert.codes_waiting", n = alerts_db.1) } else { String::new() };
-        alert("warn", tx!("admin.alert.mail_off", extra = extra), "eposta");
+        alert("warn", tx!("admin.alert.mail_off", extra = extra), "mail");
     }
     if st.domain.is_none() {
-        alert("warn", tx!("admin.alert.no_domain"), "ayarlar");
+        alert("warn", tx!("admin.alert.no_domain"), "settings");
     }
     if !app.voice.running() {
-        alert("warn", tx!("admin.alert.voice_down"), "sistem");
+        alert("warn", tx!("admin.alert.voice_down"), "system");
     }
     if last_backup.is_none_or(|t| now - t > 7 * 86_400_000) {
-        alert("info", if last_backup.is_none() { tx!("admin.alert.no_backup") } else { tx!("admin.alert.old_backup").to_string() }, "yedekler");
+        alert("info", if last_backup.is_none() { tx!("admin.alert.no_backup") } else { tx!("admin.alert.old_backup").to_string() }, "backups");
     }
     Ok(Json(json!({ "days": days, "daily": series, "kpi": kpi, "alerts": alerts })))
 }
@@ -346,7 +352,10 @@ pub(crate) fn human(b: u64) -> String {
         1_048_576..1_073_741_824 => (b as f64 / 1_048_576.0, "MB"),
         _ => (b as f64 / 1_073_741_824.0, "GB"),
     };
-    format!("{v:.1} {u}").replace('.', ",")
+    // The decimal mark belongs to the reader's language.
+    let v = format!("{v:.1}");
+    let (whole, tenth) = v.split_once('.').unwrap_or((&v, "0"));
+    tx!("admin.size", whole = whole, tenth = tenth, unit = u)
 }
 
 // ------------------------------------------------------------------ system

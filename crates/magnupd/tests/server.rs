@@ -2108,7 +2108,7 @@ async fn panel_stats_overview() {
     assert_eq!(st["kpi"]["messages_today"], 2);
     assert_eq!(st["kpi"]["online"], 2);
     assert_eq!(st["kpi"]["version"], magnupd::VERSION);
-    assert!(st["alerts"].as_array().unwrap().iter().any(|a| a["page"] == "yedekler"), "no backup yet");
+    assert!(st["alerts"].as_array().unwrap().iter().any(|a| a["page"] == "backups"), "no backup yet");
     let sys: Value = http.get(format!("{}/api/admin/system", s.base)).bearer_auth(&ayse.token).send().await.unwrap().json().await.unwrap();
     assert_eq!(sys["counts"]["messages"], 2);
     assert_eq!(sys["online"], 2);

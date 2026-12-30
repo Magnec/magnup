@@ -84,6 +84,8 @@ pub struct GuestSettings {
     /// The channels and games of the button. None of either: the button is not shown.
     pub open_channels: Vec<i64>,
     pub open_games: Vec<String>,
+    /// Channels every guest with READ reads along (5.4): announcements, say.
+    pub read_channels: Vec<i64>,
     /// Someone inside lets them in (channels; never at a game table).
     pub approve: bool,
     /// The longest a link lives and the most people it lets in.
@@ -105,11 +107,12 @@ impl Default for GuestSettings {
             invites: true,
             links: true,
             open: false,
-            called: g::WRITE | g::VOICE | g::SPEAK | g::VIDEO | g::LINKS | g::PLAY | g::WATCH,
-            open_can: g::WRITE | g::VOICE | g::PLAY | g::WATCH,
+            called: g::level(1, false),
+            open_can: g::level(1, true),
             games_off: Vec::new(),
             open_channels: Vec::new(),
             open_games: Vec::new(),
+            read_channels: Vec::new(),
             approve: true,
             hours: 24,
             uses: 20,
@@ -122,6 +125,17 @@ impl Default for GuestSettings {
 }
 
 impl GuestSettings {
+    /// Settings written before 5.4 by a server that never opened its door to guests start
+    /// from today's level. Where guests are in use nothing opens by itself.
+    fn renew(&mut self) {
+        use crate::guests as g;
+        let before = g::WRITE | g::VOICE | g::PLAY | g::WATCH;
+        if !self.enabled && self.called == before | g::SPEAK | g::VIDEO | g::LINKS && self.open_can == before {
+            self.called = g::level(1, false);
+            self.open_can = g::level(1, true);
+        }
+    }
+
     /// Is the "come in as a guest" button there?
     pub fn button(&self) -> bool {
         use crate::guests as g;
@@ -439,7 +453,11 @@ pub fn load(c: &Connection) -> rusqlite::Result<Option<Settings>> {
     ensure_table(c)?;
     let raw: Option<String> =
         c.query_row("SELECT value FROM settings WHERE key = 'server'", [], |r| r.get(0)).optional()?;
-    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+    let mut st: Option<Settings> = raw.and_then(|r| serde_json::from_str(&r).ok());
+    if let Some(s) = &mut st {
+        s.guests.renew();
+    }
+    Ok(st)
 }
 
 pub fn save(c: &Connection, s: &Settings) -> rusqlite::Result<()> {

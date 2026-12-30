@@ -37,6 +37,9 @@ void main() {
     SweepCase('misafir: bağlantı geçersiz', app: () => atTheDoor(answer: (m, p) => {'err': {'code': 'not_found', 'key': 'x', 'msg': 'Bu bağlantı artık geçerli değil.'}}), page: (_) => home, wrap: false),
     SweepCase('misafir: ziyaret bitti', app: () => atTheDoor(key: null, ended: 'banned'), page: (_) => home, wrap: false),
     SweepCase('misafir: kanal', app: inside, page: (_) => home, wrap: false, sideShot: true, readable: [() => find.text('Bahçe Topluluğu')]),
+    SweepCase('misafir: ana sayfa', app: () => inside(via: 'open', can: community, open: '~home', channels: [channel('#duyurular', perms: 1), channel('#toplanti'), channel('#ses-odası', kind: 'voice')], tables: [table(3, ['kerem', null])], answer: (m, p) => m == 'guest.home' ? json(around()) : null), page: (_) => home, wrap: false, sideShot: true, readable: [() => find.byKey(const Key('guestFirst'))]),
+    SweepCase('misafir: ana sayfa, kişilerle', app: () => inside(via: 'open', can: {...community, 'people': true}, open: '~home', channels: [channel('#toplanti-ve-planlama-odası')], answer: (m, p) => m == 'guest.home' ? json(around(people: true)) : null), page: (_) => home, wrap: false),
+    SweepCase('misafir: ana sayfa, tek kanal', app: () => inside(can: {...everything, 'home': true, 'play': false, 'watch': false}, open: '~home', channels: [channel('#duyurular', perms: 1)], answer: (m, p) => m == 'guest.home' ? json({'online': 1, 'channels': [], 'people': [], 'events': []}) : null), page: (_) => home, wrap: false),
     SweepCase('misafir: yazamaz', app: () => inside(channels: [channel('#toplanti', perms: 1)], can: {...everything, 'write': false}), page: (_) => home, wrap: false),
     SweepCase('misafir: yerler', app: () => inside(tables: [table(3, ['kerem', null])]), page: (_) => home, wrap: false, after: (t) async {
       final menu = find.byIcon(Icons.menu_rounded);

@@ -1,16 +1,25 @@
-# Misafir girişi (5.2)
+# Misafir girişi (5.2, 5.4)
 
 Hesabı olmayan biri adını yazar, tarayıcıdan girer ve yalnız ona açılan yeri görür. Karar ve gerekçeler:
-[kararlar/0064-misafir-girisi.md](kararlar/0064-misafir-girisi.md) · Protokol: `protokol/PROTOCOL.md` §43.
+[kararlar/0064](kararlar/0064-misafir-girisi.md), [kararlar/0066](kararlar/0066-panel-ve-misafir-ana-sayfasi.md) · Protokol: `protokol/PROTOCOL.md` §43.
 
 ## Açmak
 
-1. Panelde **Misafirler** sayfasını açın, **Misafir girişi** anahtarını açın.
-2. Hangi yolların açık olacağını seçin: davet, bağlantı, giriş ekranındaki düğme. Düğme için en az bir
-   kanal ya da oyun seçin.
-3. İzin tablosuna bakın: soldaki sütun çağrılanlar, sağdaki düğmeyle girenler içindir.
-4. **Kimler çağırabilir:** yöneticiler her zaman çağırır; başka rolleri burada seçin.
-5. **Kaydet.**
+1. Panelde **Kişiler → Misafirler** sayfasını açın, **Misafir girişi** anahtarını açın.
+2. **Ne görür, ne yapar:** hazır düzeylerden birini seçin ya da anahtarları tek tek ayarlayın. Çağrılanlar ve
+   düğmeyle girenler için ayrı ayrı. Yandaki telefon, misafirin göreceğini gösterir.
+3. **Giriş yolları:** davet, bağlantı, giriş ekranındaki düğme. Düğme için en az bir kanal ya da oyun seçin.
+   Kimlerin misafir çağırabileceği de burada; yöneticiler her zaman çağırır.
+4. **Kaydet.**
+
+| Düzey | Misafir ne görür |
+| --- | --- |
+| **Kısıtlı** | Yalnız çağrıldığı yer |
+| **Dengeli** (başlangıç) | Ana sayfa, diğer kanalların adı, etkinlikler ve okumaya açtığınız kanallar. Kimlerin çevrimiçi olduğu görünmez, yalnız sayı görünür |
+| **Geniş** | Bunlara ek olarak çevrimiçi üyelerin adı, resmi ve hakkında yazısı |
+
+5.2 ya da 5.3'te misafir girişini açtıysanız yeni izinler kapalı başlar; eski bağlantılarla gelenler de eski
+izinleriyle kalır.
 
 ## Birini çağırmak
 
@@ -39,8 +48,9 @@ kapat ve herkesi çıkar** düğmesini kullanın.
 
 | Görür | Hiçbir ayarla göremez |
 | --- | --- |
-| Çağrıldığı kanal, sesli oda ya da masa | Diğer kanallar ve masalar |
-| Girdikten sonra yazılanlar (panelde açılırsa öncekiler de) | Üye listesi, profiller, arama, sabitlenenler |
+| Çağrıldığı kanal, sesli oda ya da masa | Özel kanalların adı ve oradaki etkinlikler |
+| Okumaya açtığınız kanallar, eski mesajlarıyla | Diğer kanallarda yazılanlar |
+| Girdikten sonra yazılanlar (panelde açılırsa öncekiler de) | Üye listesinin tamamı, roller, e-posta adresleri, arama, sabitlenenler |
 | Yazanların adı ve resmi | Özel mesaj, birebir arama |
 | Misafirlere açık oyunlar | Uçtan uca şifreli kanallar, turnuva, lig |
 

@@ -140,6 +140,18 @@ pub async fn panel_locale(Path(file): Path<String>) -> Response {
     }
 }
 
+/// `GET /panel/fonts/{file}`: the panel's typeface (Manrope, SIL OFL 1.1; `web/fonts`). Its
+/// own server gives it: nobody else learns who opens the panel.
+pub async fn panel_font(Path(file): Path<String>) -> Response {
+    let data: &'static [u8] = match file.as_str() {
+        "manrope-400.woff2" => include_bytes!("../web/fonts/manrope-400.woff2"),
+        "manrope-600.woff2" => include_bytes!("../web/fonts/manrope-600.woff2"),
+        "manrope-700.woff2" => include_bytes!("../web/fonts/manrope-700.woff2"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=2592000")], data).into_response()
+}
+
 pub async fn mascot() -> Response {
     ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "public, max-age=86400")], MASCOT_SVG).into_response()
 }
@@ -1282,6 +1294,7 @@ pub fn routes() -> axum::Router<Arc<App>> {
         .route("/invite/{code}", get(crate::webapp::serve))
         .route("/mascot.svg", get(mascot))
         .route("/panel/locales/{file}", get(panel_locale))
+        .route("/panel/fonts/{file}", get(panel_font))
         .route("/api/setup/status", get(setup_status))
         .route("/api/setup/check-domain", post(setup_check_domain))
         .route("/api/setup/finish", post(setup_finish))

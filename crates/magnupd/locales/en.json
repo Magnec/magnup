@@ -175,6 +175,7 @@
   "admin.radio.err.name": "Station {n}: the name must be 1–60 characters",
   "admin.radio.err.stream": "{station}: the stream address must start with http:// or https://",
   "admin.session_device": "Admin panel",
+  "admin.size": "{whole}.{tenth} {unit}",
   "admin.storage.avatars": "Profile pictures",
   "admin.storage.backups": "Backups",
   "admin.storage.brand": "Brand (logo, banner)",

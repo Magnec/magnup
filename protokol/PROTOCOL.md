@@ -412,6 +412,7 @@ participant's Opus and VP8 streams to the others.
 | `voice.hand` | `room, up?: bool` | `{}` — stage rooms: raise or lower your hand. |
 | `voice.diag` | `room` | Connection diagnostics (since 4.2.3, §10.6): what the server received from you and forwarded to you. |
 | `voice.moderate` | `room, user, action` | `{}` — `VOICE_MODERATE`. `action`: `speaker` / `audience` (stage rooms), `mute`, `unmute`, `kick`. Mute and kick only on people ranked below you. The person removed gets `voice.kicked {room, by}`. |
+| *event* `voice.moved` | `room` | Since 5.4, to the connection left behind when the same person goes into a room with another device or tab: its sound and microphone are over, and it must not join again by itself. |
 
 **Flow.** `voice.join` → the client creates a peer connection with its microphone and two
 send-only video transceivers (camera, screen; no track until switched on) and sends
@@ -3146,7 +3147,7 @@ made it: somebody else's id answers `not_found`.
 {account}` (ask again), `bridge.room {room}`, `bridge.msg {message, room, notify?}` (new or changed),
 `bridge.msg.gone {room, id}`.
 
-## 43. Guests: people without an account (since 5.2, karar 0064, docs/MISAFIR.md)
+## 43. Guests: people without an account (since 5.2, kararlar 0064 and 0066, docs/MISAFIR.md)
 
 Someone types a name and is let into one place: a channel, a voice room or a game table. Servers that
 allow it list `guests` in `features`; `guest_button` too when the login screen may offer "Come in as a
@@ -3182,7 +3183,8 @@ down; the limits (how many inside at once, new ones by address and hour) stop th
 ### 43.3 Inside
 
 - `ready.guest: {via, by?, table?, can, expires, since}`. `can`: `write, voice, speak, video, screen, files,
-  links, play, watch, tables, history`, each true or false; `table`: called to this table only; `since`:
+  links, play, watch, tables, history` and, since 5.4, `home, shop, read, people, cards, events` (§43.7), each
+  true or false; `table`: called to this table only; `since`:
   the last message id they do **not** see.
 - `ready` has only what is theirs: their channels with themselves as the only member, no people, private
   conversations, roles or categories.
@@ -3193,10 +3195,13 @@ down; the limits (how many inside at once, new ones by address and hour) stop th
   tables open to guests, `auth.logout` (ends the visit). **Everything else answers `forbidden`.**
 - Events they may get are a list too; anything added to the protocol later stays away from guests until
   it is put on both lists.
-- `guest.perms {can, perms, since}`: the panel changed what guests may do; it holds at once.
+- `guest.perms {can, perms, since, channels?}`: the panel changed what guests may do; it holds at once.
+  `channels` (since 5.4): what is left to them in each of their channels, by name.
+- `channel.joined {guest: true, state, presence: [], users: []}` (since 5.4): a channel to read was added while
+  they are inside.
 - `guest.ended {reason}`, then the connection closes: `removed`, `banned`, `revoked`, `expired`, `closed`,
   `table`, `encrypted`, `place`, `left`, `member`.
-- Private messages, calls, end-to-end encrypted channels, the member list, search, pins, tournaments and
+- Private messages, calls, end-to-end encrypted channels, the full member list, search, pins, tournaments and
   rankings are not open to guests by any setting.
 
 ### 43.4 An account of one's own
@@ -3228,6 +3233,25 @@ reactions follow, and people who can see them get `user.renamed {old, name}`.
 `game.create {…, guests: true}` or `guest.table {id, on}` (the host, while it waits) opens a table to
 guests. Such a table has `guests: true`, no ratings, and does not count for statistics, leagues or
 achievements. `game.kick` works on guests as on anyone.
+
+### 43.7 The community around them (since 5.4, karar 0066)
+
+What a guest sees besides the place they were let into. Each is a permission of the panel, false on older
+servers; none of them is a permission in a channel. A guest called to one table has none of this.
+
+- `home`: `guest.home` → `{online, channels, people, events}`. `online`: how many members are online, always a
+  number. The other three are empty lists without the permission below; without `home` the method answers
+  `forbidden`.
+- `shop`: `channels: [{name, kind, topic}]` (at most 60), channels open to everyone that the guest is not in.
+  They open with an account: apps show them locked. Private and encrypted channels are never named.
+- `events`: `events: [{id, title, starts, ends?, place?}]`, the next five. One in a channel the guest may not
+  know of is left out.
+- `people`: `people: [User]` (at most 60) of the members online: name and picture. `profile.get` answers for
+  them too.
+- `cards`: `profile.get` has `about`, for the people a guest may ask about.
+- `read`: channels chosen in the panel that every guest reads along. They are in `ready.channels` with the role
+  `reader` and only `VIEW`; `msg.history` gives what was written before they came. Leaving their own place ends
+  the visit even if such channels are left.
 
 ## 44. A game table's link (since 5.3, karar 0065)
 

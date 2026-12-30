@@ -50,4 +50,7 @@ class GuestVisit {
   Map<String, bool> can;
 
   bool allows(String what) => can[what] ?? false;
+
+  /// There is a home page around their place (5.4, karar 0066).
+  bool get home => table == null && allows('home');
 }

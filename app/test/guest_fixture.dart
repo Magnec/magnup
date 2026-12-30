@@ -10,6 +10,15 @@ import 'ui_sweep/harness.dart' show fakeMagnup;
 const me = 'Ayşe_Yılmaz~4821';
 const everything = {'write': true, 'voice': true, 'speak': true, 'video': false, 'screen': false, 'files': true, 'links': false, 'play': true, 'watch': true, 'tables': true, 'history': false};
 
+/// What the panel's "balanced" level shows of the community (5.4), and what the server says.
+const community = {...everything, 'home': true, 'shop': true, 'read': true, 'events': true, 'people': false, 'cards': false};
+Map<String, dynamic> around({bool people = false}) => {
+      'online': 42,
+      'channels': [{'name': '#teknoloji', 'kind': 'text', 'topic': ''}, {'name': '#müzik-ve-film-önerileri', 'kind': 'forum', 'topic': ''}, {'name': '#gece-sohbeti', 'kind': 'voice', 'topic': ''}],
+      'people': [if (people) for (final (i, n) in const ['kerem', 'zeynep_uzun_bir_kullanici_adi', 'derya'].indexed) {'id': 20 + i, 'username': n, 'display_name': i == 0 ? 'Kerem Uzunsoyadlıoğlu' : '', 'role': 'member', 'avatar': null, 'about': ''}],
+      'events': [{'id': 1, 'title': 'Bilgi yarışması', 'starts': DateTime.now().add(const Duration(days: 1)).millisecondsSinceEpoch, 'ends': null, 'place': '#toplanti'}, {'id': 2, 'title': 'Tavla turnuvasının büyük finali ve ödül töreni', 'starts': DateTime.now().add(const Duration(days: 40)).millisecondsSinceEpoch, 'ends': null, 'place': null}],
+    };
+
 typedef Answer = Map<String, dynamic>? Function(String m, Map<String, dynamic> p);
 
 /// Answers requests; `{'err': {...}}` is a refusal. `sent` collects what the app asks for.

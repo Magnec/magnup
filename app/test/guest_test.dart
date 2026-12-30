@@ -150,6 +150,54 @@ void main() {
     await done(tester);
   });
 
+  testWidgets('home: what is open, what is coming, what an account opens (5.4)', (tester) async {
+    final sent = <Map<String, dynamic>>[];
+    final app = inside(via: 'open', can: community, open: '~home', channels: [channel('#duyurular', perms: 1), channel('#toplanti'), channel('#ses-odası', kind: 'voice')], tables: [table(3, ['kerem', null])], sent: sent, answer: (m, p) => m == 'guest.home' ? json(around()) : null);
+    await show(tester, app);
+    expect(sent.where((x) => x['m'] == 'guest.home'), hasLength(1));
+    expect(find.text(l10n.guestHello('Ayşe Yılmaz')), findsOneWidget);
+    expect(find.textContaining(l10n.guestOnline(42)), findsOneWidget);
+    for (final t in ['Bilgi yarışması', 'teknoloji', l10n.guestRoomGo, l10n.gSit, l10n.guestAccountWhy]) {
+      expect(find.text(t), findsOneWidget, reason: t);
+    }
+    expect(find.text(l10n.guestWhoOnline), findsNothing, reason: 'a number, no names');
+    // A locked channel offers an account and opens nothing.
+    await tester.tap(find.text('teknoloji'));
+    await settle(tester);
+    expect(find.text(l10n.guestLockedTitle('#teknoloji')), findsOneWidget);
+    await tester.tap(find.text(l10n.commonClose));
+    await settle(tester);
+    expect(app.selectedBuffer, '~home');
+    // The first button goes where they may write, not to what they only read.
+    await tester.tap(find.byKey(const Key('guestFirst')));
+    await settle(tester);
+    expect(app.selectedBuffer, '#toplanti');
+    // Rules change while they are here: what they only read stays that, and a home that is
+    // taken away is gone at once.
+    final s = app.sessions['g']!;
+    app.select('g', '~home');
+    app.debugMagnupEvent(s, 'guest.perms', json({'can': everything, 'perms': 0x7fffffff, 'channels': {'#duyurular': 1, '#toplanti': 0x7fffffff, '#ses-odası': 0x7fffffff}}));
+    app.changed();
+    await settle(tester);
+    expect((guestReads(s.find('#duyurular')!), guestReads(s.find('#toplanti')!)), (true, false));
+    expect(find.text(l10n.guestHome), findsNothing);
+    expect(app.selectedBuffer, '#toplanti');
+    await done(tester);
+  });
+
+  testWidgets('someone called in starts where they were called to, home is one tap away (5.4)', (tester) async {
+    final app = inside(can: {...community, 'people': true}, open: '', channels: [channel('#duyurular', perms: 1), channel('#toplanti')], answer: (m, p) => m == 'guest.home' ? json(around(people: true)) : null);
+    expect(app.selectedBuffer, '');
+    app.debugMagnupEvent(app.sessions['g']!, 'ready', ready(can: {...community, 'people': true}, channels: [channel('#duyurular', perms: 1), channel('#toplanti')]));
+    await show(tester, app);
+    expect(app.selectedBuffer, '#toplanti');
+    await tester.tap(find.text(l10n.guestHome));
+    await settle(tester);
+    expect(find.text('Kerem Uzunsoyadlıoğlu'), findsOneWidget);
+    expect(find.text(l10n.guestMorePeople(39)), findsOneWidget);
+    await done(tester);
+  });
+
   testWidgets('called to a table: only the table', (tester) async {
     final app = inside(tableId: 5, channels: [], open: '', tables: [table(5, ['kerem', null, null, null])]);
     await show(tester, app, size: const Size(390, 844));

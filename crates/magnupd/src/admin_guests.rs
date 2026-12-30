@@ -26,7 +26,7 @@ fn api_err(e: crate::api::ApiError) -> Response {
 
 fn settings_json(s: &GuestSettings) -> Value {
     json!({
-        "enabled": s.enabled, "invites": s.invites, "links": s.links, "open": s.open, "called": g::mask_json(s.called), "open_can": g::mask_json(s.open_can),
+        "read_channels": s.read_channels, "enabled": s.enabled, "invites": s.invites, "links": s.links, "open": s.open, "called": g::mask_json(s.called), "open_can": g::mask_json(s.open_can),
         "games_off": s.games_off, "open_channels": s.open_channels, "open_games": s.open_games, "approve": s.approve, "hours": s.hours, "uses": s.uses,
         "open_max": s.open_max, "per_address": s.per_address, "open_slow": s.open_slow, "roles": s.roles, "button": s.button(),
     })
@@ -51,6 +51,10 @@ fn page(app: &App) -> Result<Value, Response> {
     let here = live::list(app, None).map_err(api_err)?;
     out["waiting"] = here["waiting"].clone();
     out["inside"] = here["inside"].clone();
+    out["levels"] = json!({
+        "called": g::LEVELS.iter().enumerate().map(|(i, k)| (k.to_string(), g::mask_json(g::level(i as u8, false)))).collect::<serde_json::Map<_, _>>(),
+        "open_can": g::LEVELS.iter().enumerate().map(|(i, k)| (k.to_string(), g::mask_json(g::level(i as u8, true)))).collect::<serde_json::Map<_, _>>(),
+    });
     out["links_list"] = live::links(app, None).map_err(api_err)?["links"].clone();
     Ok(out)
 }
@@ -86,6 +90,15 @@ fn read(app: &App, p: &Value) -> Result<GuestSettings, Response> {
         for id in v {
             match db::channel_by_id(&c, id).map_err(internal)? {
                 Some(ch) if ch.e2ee.is_none() && ch.kind != "ptt" && !s.open_channels.contains(&id) => s.open_channels.push(id),
+                _ => {}
+            }
+        }
+    }
+    if let Some(v) = ids("read_channels") {
+        s.read_channels.clear();
+        for id in v {
+            match db::channel_by_id(&c, id).map_err(internal)? {
+                Some(ch) if ch.e2ee.is_none() && matches!(ch.kind.as_str(), "text" | "forum") && !s.read_channels.contains(&id) => s.read_channels.push(id),
                 _ => {}
             }
         }

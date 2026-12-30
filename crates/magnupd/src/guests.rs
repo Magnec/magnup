@@ -29,7 +29,35 @@ pub const PLAY: u32 = 1 << 7;
 pub const WATCH: u32 = 1 << 8;
 pub const TABLES: u32 = 1 << 9;
 pub const HISTORY: u32 = 1 << 10;
-pub const ALL: u32 = (1 << 11) - 1;
+// What they see of the community around the place they were let into (5.4, karar 0066).
+pub const HOME: u32 = 1 << 11;
+pub const SHOP: u32 = 1 << 12;
+pub const READ: u32 = 1 << 13;
+pub const PEOPLE: u32 = 1 << 14;
+pub const CARDS: u32 = 1 << 15;
+pub const EVENTS: u32 = 1 << 16;
+pub const ALL: u32 = (1 << 17) - 1;
+
+/// The role in `members` of a guest who only reads a channel (READ): they see it, with what
+/// was written before they came, and nothing else is theirs there.
+pub const READER: &str = "reader";
+
+/// The panel's ready-made levels. People called in are known to someone; those who came by
+/// the button are not, and get less of the same level.
+pub const LEVELS: &[&str] = &["low", "mid", "high"];
+
+pub const fn level(name: u8, open: bool) -> u32 {
+    let low = WRITE | PLAY | WATCH;
+    let mid = low | HOME | SHOP | READ | EVENTS | VOICE;
+    match (name, open) {
+        (0, false) => low | VOICE | SPEAK,
+        (0, true) => low,
+        (1, false) => mid | SPEAK | VIDEO | LINKS,
+        (1, true) => mid,
+        (_, false) => ALL & !HISTORY,
+        (_, true) => ALL & !(HISTORY | SCREEN | FILES),
+    }
+}
 
 /// Names in the protocol and the panel.
 pub const NAMES: &[(&str, u32)] = &[
@@ -44,6 +72,12 @@ pub const NAMES: &[(&str, u32)] = &[
     ("watch", WATCH),
     ("tables", TABLES),
     ("history", HISTORY),
+    ("home", HOME),
+    ("shop", SHOP),
+    ("read", READ),
+    ("people", PEOPLE),
+    ("cards", CARDS),
+    ("events", EVENTS),
 ];
 
 /// `{"write": true, …}` → a mask; what is not there keeps its value from `base`.
@@ -141,6 +175,11 @@ impl Guest {
             self.since
         }
     }
+}
+
+/// Does this guest only read the channel?
+pub fn reads(c: &Connection, channel: i64, user: i64) -> rusqlite::Result<bool> {
+    c.query_row_cached("SELECT EXISTS(SELECT 1 FROM members WHERE channel_id = ?1 AND user_id = ?2 AND role = ?3)", params![channel, user, READER], |r| r.get(0))
 }
 
 pub fn get(c: &Connection, user: i64) -> rusqlite::Result<Option<Guest>> {
@@ -291,7 +330,7 @@ pub fn has_link(text: &str) -> bool {
 
 /// Events a guest's connection may get. Everything else — also whatever is added to the
 /// server later — stays away from them until it is listed here.
-const EVENTS: &[&str] = &[
+const FRAMES: &[&str] = &[
     "ready",
     "message.new",
     "message.edited",
@@ -303,6 +342,7 @@ const EVENTS: &[&str] = &[
     "channel.write",
     "channel.purged",
     "channel.left",
+    "channel.joined",
     "kicked",
     "banned",
     "typing",
@@ -314,6 +354,7 @@ const EVENTS: &[&str] = &[
     "voice.offer",
     "voice.answer",
     "voice.kicked",
+    "voice.moved",
     "game.table",
     "game.summary",
     "game.chat",
@@ -327,7 +368,7 @@ const EVENTS: &[&str] = &[
 /// May a guest who sees nothing up to message `hidden_to` get this frame?
 pub fn event_ok(frame: &Value, hidden_to: i64) -> bool {
     let Some(ev) = frame.get("ev").and_then(Value::as_str) else { return false };
-    if !EVENTS.contains(&ev) {
+    if !FRAMES.contains(&ev) {
         return false;
     }
     let d = &frame["d"];
@@ -335,6 +376,8 @@ pub fn event_ok(frame: &Value, hidden_to: i64) -> bool {
         // Changes to messages from before they came: an edit carries the text.
         "message.edited" | "message.deleted" | "reaction.updated" | "thread.updated" => d["id"].as_i64().is_some_and(|id| id > hidden_to),
         "message.new" => d["message"]["id"].as_i64().is_some_and(|id| id > hidden_to) && d["message"]["target"].as_str().is_some_and(|t| t.starts_with('#')),
+        // Only the one made for a guest: a member's names everyone in the channel.
+        "channel.joined" => d["guest"] == true,
         "typing" => d["target"].as_str().is_some_and(|t| t.starts_with('#')),
         _ => true,
     }
@@ -376,6 +419,11 @@ mod tests {
             assert_eq!(all & no, 0, "{no}");
         }
         assert_eq!(bits(0), 0);
+        assert_eq!(bits(HOME | SHOP | READ | PEOPLE | CARDS | EVENTS), 0, "seeing is no permission in a channel");
+        for (i, _) in LEVELS.iter().enumerate() {
+            assert_eq!(level(i as u8, true) & !level(i as u8, false), 0, "the button never gives more");
+            assert_eq!(level(i as u8, false) & HISTORY, 0, "old messages are always chosen by hand");
+        }
         assert_eq!(bits(SPEAK | VIDEO), 0, "no room, no voice");
         assert_eq!(mask_from(&json!({"write": false, "files": true, "nope": true}), WRITE | PLAY), PLAY | FILES);
         assert_eq!(mask_from(&mask_json(ALL), 0), ALL);
@@ -393,5 +441,6 @@ mod tests {
         assert!(!ev("message.edited", json!({"text": "kimliksiz"})));
         assert!(ev("message.edited", json!({"id": 101, "text": "yeni"})));
         assert!(!event_ok(&json!({"d": {}}), 0));
+        assert!(!ev("channel.joined", json!({"state": {}, "users": []})) && ev("channel.joined", json!({"guest": true, "state": {}})));
     }
 }

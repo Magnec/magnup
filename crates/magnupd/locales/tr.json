@@ -175,6 +175,7 @@
   "admin.radio.err.name": "{n}. istasyon: ad 1–60 karakter olmalı",
   "admin.radio.err.stream": "{station}: yayın adresi http:// ya da https:// ile başlamalı",
   "admin.session_device": "Yönetim paneli",
+  "admin.size": "{whole},{tenth} {unit}",
   "admin.storage.avatars": "Profil resimleri",
   "admin.storage.backups": "Yedekler",
   "admin.storage.brand": "Marka (logo, afiş)",

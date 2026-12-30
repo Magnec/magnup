@@ -98,9 +98,13 @@ extension MagnupGuests on AppState {
   void _guestPlace(AccountSession s) {
     if (s.guest == null || selectedAccount != s.info.id) return;
     final b = s.find(selectedBuffer);
-    if (selectedBuffer == '~games' || (selectedBuffer.isNotEmpty && b != null && b.isChannel && b.joined)) return;
+    if (selectedBuffer == '~games' || (selectedBuffer == '~home' && s.guest!.home) || (selectedBuffer.isNotEmpty && b != null && b.isChannel && b.joined)) return;
     final mine = s.buffers.values.where((x) => x.isChannel && x.joined).toList()..sort((x, y) => x.voiceRoom == y.voiceRoom ? x.name.compareTo(y.name) : (x.voiceRoom ? 1 : -1));
-    select(s.info.id, mine.isEmpty ? '~games' : mine.first.name);
+    // Someone called in starts where they were called to, not in a channel they only read
+    // along; those who came by the button start at home.
+    final first = mine.where((x) => !guestReads(x)).firstOrNull;
+    if (s.guest!.home && (first == null || s.guest!.via == 'open')) return select(s.info.id, '~home');
+    select(s.info.id, (first ?? mine.firstOrNull)?.name ?? '~games');
   }
 
   String get _guestDevice => plat.isWeb ? 'Magnup Web $version' : 'Magnup $version';
@@ -158,8 +162,16 @@ extension MagnupGuests on AppState {
       case 'guest.perms':
         s.guest?.can = {for (final e in ((d['can'] as Map?) ?? const {}).entries) '${e.key}': e.value == true};
         s.perms = (d['perms'] as num?)?.toInt() ?? s.perms;
+        // Channel by channel since 5.4: one they only read stays that.
+        final each = {for (final e in ((d['channels'] as Map?) ?? const {}).entries) '${e.key}'.toLowerCase(): (e.value as num).toInt()};
         for (final b in s.buffers.values) {
-          if (b.isChannel && b.joined) b.perms = s.perms | P.view;
+          if (b.isChannel && b.joined) b.perms = each[b.name.toLowerCase()] ?? s.perms | P.view;
+        }
+        if (s.guest?.home == true) {
+          unawaited(loadGuestHome(s.info.id));
+        } else {
+          s.guestHome = null;
+          if (selectedAccount == s.info.id && selectedBuffer == '~home') _guestPlace(s);
         }
       case 'guest.waiting':
         final g = (d['guest'] as Map?)?.cast<String, dynamic>();
@@ -174,6 +186,19 @@ extension MagnupGuests on AppState {
         return false;
     }
     return true;
+  }
+
+  /// A guest's home: who is around, what opens with an account, what is coming up.
+  Future<void> loadGuestHome(String accountId) async {
+    final s = sessions[accountId];
+    if (s?.guest?.home != true) return;
+    final r = await mreq(accountId, 'guest.home');
+    if (!r.ok || s?.guest?.home != true) return;
+    s!.guestHome = r.r;
+    for (final u in (r.r['people'] as List<dynamic>? ?? const [])) {
+      _magnupUser(s, (u as Map).cast<String, dynamic>());
+    }
+    changed();
   }
 
   /// Guests waiting and inside that I may decide about.
@@ -208,6 +233,9 @@ extension MagnupGuests on AppState {
     }));
   }
 }
+
+/// A channel a guest only reads along: nothing of theirs goes in.
+bool guestReads(Buffer b) => b.isChannel && !b.voiceRoom && b.perms & P.send == 0;
 
 /// Finds the number that opens the button (PROTOCOL §43.2): SHA-256 of "salt:n" starting
 /// with `bits` zero bits. In slices, so the page keeps moving.

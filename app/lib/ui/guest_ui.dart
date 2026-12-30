@@ -3,6 +3,8 @@
 // guests in ([showCallGuest]), who waits at the door ([GuestDoorBanner]), who is here
 // ([GuestsHereChip]).
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -15,6 +17,7 @@ import 'buffer_list.dart' show ChannelTile;
 import 'chat_view.dart';
 import 'game_screen.dart' show gameIconWidget, gameName, openGame;
 import 'games_ui.dart' show TableTile, joinTable, openTables, showCreateTable;
+import 'guest_home.dart';
 import 'magnup_pages.dart' show EmptyPage;
 import 'scope.dart';
 import 'server_brand.dart';
@@ -255,8 +258,26 @@ class GuestPage extends StatefulWidget {
 
 class _GuestPageState extends State<GuestPage> {
   bool _asking = false;
+  Timer? _again;
 
   AccountSession get s => widget.session;
+
+  /// Who is around changes: the home page asks again while it is open.
+  @override
+  void initState() {
+    super.initState();
+    _again = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (!mounted) return;
+      final app = AppScope.read(context);
+      if (app.selectedAccount == s.info.id && app.selectedBuffer == '~home') unawaited(app.loadGuestHome(s.info.id));
+    });
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
+  }
 
   /// Came by a table's link (5.3): straight to a seat there.
   void _sit(AppState app, GuestVisit g) {
@@ -307,7 +328,7 @@ class _GuestPageState extends State<GuestPage> {
       final phone = c.maxWidth < 600;
       final wide = c.maxWidth >= 860;
       final thread = app.openThread != null && app.openThread!.accountId == app.selectedAccount;
-      final main = thread && !wide ? const ThreadPanel() : _main(context, app, g);
+      final main = thread && !wide ? const ThreadPanel() : _main(context, app, g, wide);
       final list = _GuestList(session: s, onOpen: wide ? null : () => Navigator.of(context).maybePop());
       return PopScope(
         canPop: !(thread && !wide),
@@ -343,10 +364,11 @@ class _GuestPageState extends State<GuestPage> {
     });
   }
 
-  Widget _main(BuildContext context, AppState app, GuestVisit g) {
+  Widget _main(BuildContext context, AppState app, GuestVisit g, bool wide) {
     if (g.table != null) return PanelCard(child: _GuestTable(session: s, id: g.table!));
     final b = app.currentBuffer;
-    if (app.selectedBuffer != '~games' && b != null && b.isChannel && b.joined) return const ChatView();
+    if (!app.selectedBuffer.startsWith('~') && b != null && b.isChannel && b.joined) return const ChatView();
+    if (g.home && app.selectedBuffer != '~games') return PanelCard(child: GuestHome(session: s, beside: wide));
     if (guestPlays(s)) return PanelCard(child: _GuestTables(session: s));
     return PanelCard(child: EmptyPage(icon: Icons.meeting_room_outlined, title: l10n.guestNothing, text: l10n.guestNothingText));
   }
@@ -393,6 +415,7 @@ class _GuestBar extends StatelessWidget {
     final registration = session.serverInfo?['registration'] as String? ?? 'closed';
     final me = shownName(session.nick ?? '');
     final account = registration == 'open';
+    final left = guestTimeLeft(session.guest!);
     return Container(
       constraints: BoxConstraints(minHeight: compact ? 52 : 64),
       padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 16, vertical: 4),
@@ -412,6 +435,7 @@ class _GuestBar extends StatelessWidget {
               Flexible(child: Text(me, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5))),
               const SizedBox(width: 6),
               const GuestTag(),
+              if (left != null && !compact) ...[const SizedBox(width: 8), Flexible(child: Text(left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: MagnupColors.muted, fontSize: 12.5)))],
             ]),
           ]),
         ),
@@ -456,23 +480,23 @@ class _GuestList extends StatelessWidget {
         ),
         Expanded(
           child: ListView(padding: const EdgeInsets.symmetric(vertical: 4), children: [
+            if (s.guest!.home) _Place(icon: Icons.home_outlined, title: l10n.guestHome, selected: sel == '~home', onTap: () => open('~home')),
             for (final b in channels)
               b.voiceRoom
                   ? VoiceRoomTile(session: s, buffer: b, selected: sel == b.name.toLowerCase(), onOpen: () => open(b.name))
                   : ChannelTile(buffer: b, selected: sel == b.name.toLowerCase(), onTap: () => open(b.name)),
             if (guestPlays(s))
-              // Its own surface: the card's color would hide the highlight and the ripple.
-              Material(
-                type: MaterialType.transparency,
-                child: ListTile(
-                dense: true,
-                selected: sel == '~games' || channels.isEmpty,
-                leading: const Icon(Icons.sports_esports_outlined, size: 20),
-                title: Text(l10n.guestTables),
-                trailing: openTables(s).isEmpty ? null : Text('${openTables(s).length}', style: TextStyle(color: MagnupColors.muted)),
+              _Place(
+                icon: Icons.sports_esports_outlined,
+                title: l10n.guestTables,
+                selected: sel == '~games' || (channels.isEmpty && !s.guest!.home),
+                end: openTables(s).isEmpty ? null : '${openTables(s).length}',
                 onTap: () => open('~games'),
-                ),
               ),
+            if (guestLocked(s).isNotEmpty) ...[
+              Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 6), child: Text(l10n.guestLocked, style: TextStyle(fontSize: 12.5, color: MagnupColors.muted))),
+              for (final x in guestLocked(s)) GuestLockedTile(session: s, channel: x),
+            ],
           ]),
         ),
         if (by != null) Padding(padding: const EdgeInsets.all(14), child: Text(l10n.guestCalledBy(by), style: TextStyle(color: MagnupColors.muted, fontSize: 12.5))),
@@ -480,6 +504,42 @@ class _GuestList extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// A page in the list: home, the tables. Drawn as the channels around it are.
+class _Place extends StatelessWidget {
+  const _Place({required this.icon, required this.title, required this.selected, required this.onTap, this.end});
+  final IconData icon;
+  final String title;
+  final bool selected;
+  final String? end;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+        child: Material(
+          color: selected ? MagnupColors.accent.withValues(alpha: 0.16) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Semantics(
+              button: true,
+              selected: selected,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(children: [
+                  Icon(icon, size: 18, color: selected ? MagnupColors.accent : MagnupColors.muted),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w700 : FontWeight.w400))),
+                  if (end != null) Text(end!, style: TextStyle(color: MagnupColors.muted, fontSize: 13)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _GuestTables extends StatelessWidget {
@@ -846,7 +906,7 @@ class _CallGuestState extends State<_CallGuest> {
   AccountSession get s => widget.session;
   bool get _table => widget.table != null;
 
-  static const _things = ['write', 'voice', 'speak', 'video', 'screen', 'files', 'links', 'play', 'watch', 'tables', 'history'];
+  static const _things = ['write', 'voice', 'speak', 'video', 'screen', 'files', 'links', 'play', 'watch', 'tables', 'home', 'shop', 'events', 'people', 'read', 'cards', 'history'];
 
   @override
   void initState() {
@@ -1110,5 +1170,11 @@ String guestCanText(String k) => switch (k) {
       'play' => l10n.guestCanPlay,
       'watch' => l10n.guestCanWatch,
       'tables' => l10n.guestCanTables,
+      'home' => l10n.guestCanHome,
+      'shop' => l10n.guestCanShop,
+      'read' => l10n.guestCanRead,
+      'people' => l10n.guestCanPeople,
+      'cards' => l10n.guestCanCards,
+      'events' => l10n.guestCanEvents,
       _ => l10n.guestCanHistory,
     };

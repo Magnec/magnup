@@ -5,6 +5,15 @@ On the web: [magnup.com/en/changelog](https://magnup.com/en/changelog) · Türk�
 
 Each release lists the highlights first, then the details.
 
+## 5.4.0 — 2026-12-30
+
+- **A new admin panel:** nine sections instead of a long menu, with each section's pages as tabs. Any setting, page or person is found with `Ctrl+K`. The overview compares with the period before and shows what is happening on the server now and what needs your attention. Light and dark themes, the phone layout and readability were redone.
+- **Guests see what they have walked into:** a guest now has a home page with the channels, rooms and tables open to them, upcoming events, and the channels that open with an account. The panel has three ready-made levels (Narrow, Balanced, Wide) or single switches, with a live preview of what a guest sees. Channels you choose can be read by every guest. Private channels are never named; the names of members online show only if you turn that on.
+- **Microphone permission (Android):** when the permission was taken back, or given for one time only, the microphone button asks for it again.
+- **Two devices:** when you enter a room from another device, the earlier one says so and leaves; it used to stay in the room, silent.
+- **Fixed:** the "Go" buttons of the panel's alerts did not open their page.
+- Note for updates: where guests are already in use, the new permissions start turned off.
+
 ## 5.3.2 — 2026-12-30
 
 - **Android notifications through Google:** on phones with Google services, message and call notifications arrive while Magnup is closed, with no extra app to install. A notification carries no message content: the phone wakes up and fetches the message from its own server. People who run their own server use the same gateway (`push.magnup.com`); it can be turned off in the panel.

@@ -311,6 +311,10 @@ pub fn channel(c: &Connection, ch: &crate::db::ChannelRow, user: i64) -> rusqlit
         if ch.e2ee.is_some() || crate::db::membership(c, ch.id, user)?.is_none() {
             return Ok(0);
         }
+        // A channel they only read: they see it.
+        if crate::guests::reads(c, ch.id, user)? {
+            return Ok(if p & crate::guests::READ != 0 { VIEW } else { 0 });
+        }
         let mine = crate::guests::bits(p);
         let mut left = mine;
         if let Some(cat) = ch.category {

@@ -443,7 +443,8 @@ async fn dispatch(app: &Arc<App>, conn: &mut Conn, m: &str, p: &Value) -> R {
         "presence.set" => presence_set(app, conn, p),
         "profile.get" if conn.guest => {
             let u = user_arg(&app.db.lock().unwrap(), p)?;
-            Ok(json!({"user": guests::card(&u, &app.public_url()), "presence": {"user": u.username, "status": "offline", "message": null}}))
+            let about = crate::guests::get(&app.db.lock().unwrap(), conn.me()?.id)?.is_some_and(|x| x.can(crate::guests::CARDS));
+            Ok(json!({"user": guests::card_with(&u, &app.public_url(), about), "presence": {"user": u.username, "status": "offline", "message": null}}))
         }
         "profile.get" => profile_get(app, p),
         "profile.set" => profile_set(app, conn, p),
@@ -2521,7 +2522,12 @@ fn msg_history(app: &App, conn: &Conn, p: &Value) -> R {
         Conv::Channel(ch) if e2ee_ch::of(&c, conv)?.is_some() => e2ee_ch::joined(&c, ch, me.id)?,
         _ => 0,
     };
-    let from = if conn.guest { crate::guests::get(&c, me.id)?.map_or(i64::MAX, |x| x.hidden_to()) } else { 0 };
+    let from = match conv {
+        // What a guest is given to read is there from the start (5.4).
+        Conv::Channel(ch) if conn.guest && crate::guests::reads(&c, ch, me.id)? => 0,
+        _ if conn.guest => crate::guests::get(&c, me.id)?.map_or(i64::MAX, |x| x.hidden_to()),
+        _ => 0,
+    };
     if let Some(root) = p.get("thread").and_then(Value::as_i64) {
         let root_row = db::message_by_id(&c, root)?
             .filter(|m| m.conv == conv && m.thread.is_none())

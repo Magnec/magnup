@@ -1038,7 +1038,12 @@ pub async fn handle(app: &App, conn: &mut Conn, m: &str, p: &Value) -> R {
             }
             let (speaking_events, early) = client_caps(p);
             // One room at a time: leave the current one first.
-            if let Some((old, _)) = v.room_of(user) {
+            if let Some((old, part)) = v.room_of(user) {
+                // Another device (or tab) of theirs was in: it is told, or it would show a room that
+                // nobody hears it in (5.4).
+                if part.conn != conn.id && part.detached.is_none() {
+                    app.hub.send_conn(part.conn, &event("voice.moved", json!({"room": old})));
+                }
                 v.remove(user, None, None);
                 v.send(Cmd::Leave { user, gen: None });
                 broadcast_state(app, &old);

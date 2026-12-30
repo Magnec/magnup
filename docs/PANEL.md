@@ -6,9 +6,10 @@ Magnup sunucusunun web yönetim paneli `https://SUNUCU/dashboard` adresindedir. 
 
 ## Görünüm
 
-- **Sol menü** gruplu ve simgelidir: Genel · Topluluk · Sunucu · Eğlence ve araçlar · Bakım · Ayarlar. Üstte sunucunun logosu ve adı, altta giren kişi ve çıkış düğmesi. Bekleyen şikâyet sayısı menüde rozet olarak görünür.
+- **Sol menü** (5.4) dokuz bölümdür: Genel bakış, Kişiler, Kanallar, Topluluk, Oyunlar, Destek, Eklentiler, Sistem, Ayarlar. Bölümün sayfaları üstte sekme olarak durur. Üstte sunucunun logosu ve adı, altta giren kişi; adına basınca dil ve çıkış. Bekleyen şikâyet sayısı menüde rozet olarak görünür.
+- **Arama** (5.4): üstteki kutu ya da `Ctrl+K`. Sayfaları başka adlarıyla da bulur (“smtp” → E-posta) ve kişileri arar; tamamen klavyeyle kullanılır.
 - **Telefon düzeni** (900 px altı): menü soldan açılan bir çekmeceye dönüşür (☰ düğmesi, Esc ya da boşluğa dokunma kapatır); tablolarda az önemli sütunlar gizlenir; pencereler alttan açılır. 390 px genişlikte denendi.
-- **Açık/koyu tema** cihazın ayarını izler (`prefers-color-scheme`). Marka rengi turuncu `#FF643D`, koyu temada lacivert zemin.
+- **Açık/koyu tema** cihazın ayarını izler (`prefers-color-scheme`). Marka rengi turuncu `#FF643D`, koyu temada lacivert zemin. Yazı tipi Manrope sunucunun içindedir (`/panel/fonts/`). Bütün sayfalardaki yazıların karşıtlığı `tools/e2e/panel_nav.py` ile ölçülür.
 - Her sayfada başlık ve açıklama, kartlar, **yükleniyor iskeletleri**, **boş durum** kutuları, hata durumunda “Yeniden dene”, sağ altta biriken **bildirimler** (başarı/hata/bilgi).
 - Geri alınamayan her işlem (silme, askıya alma, oturum kapatma, yeniden başlatma…) **onay penceresi** ister; hesap ya da kanal silmek için adının yazılması gerekir. Tarayıcının `confirm()`/`prompt()` pencereleri kullanılmaz.
 - Klavye: pencerelerde odak tuzağı, Esc kapatır, Ctrl+Enter onaylar; grafiklerde ok tuşlarıyla günler arasında gezilir; tablolarda başlıklar kayarken üstte kalır.
@@ -17,8 +18,8 @@ Magnup sunucusunun web yönetim paneli `https://SUNUCU/dashboard` adresindedir. 
 
 ### Genel bakış (`#genel`)
 - **Uyarılar** (en ciddisi üstte): disk dolmak üzere, son e-posta gönderilemedi, bekleyen şikâyet, e-posta ayarsız, alan adı yok, sesli oda sunucusu kapalı, yedek yok ya da bir haftadan eski. Her biri ilgili sayfaya götürür.
-- **Göstergeler:** kullanıcılar (son 7 günde giren), şu an çevrimiçi (açık bağlantı), yeni üyeler (7 gün; geçen haftaya göre değişim), bugünkü mesajlar, açık oyun masası, depolama (veri klasörünün tamamı, veritabanı, disk boşluğu), çalışma süresi, sürüm (son yedek).
-- **Grafikler** (7 / 30 / 90 gün): günlük mesajlar, aktif kişiler (o gün mesaj yazan), yeni üyeler, oynanan oyunlar. Üzerine gelince ya da ok tuşlarıyla gün gün değer; altta “Verileri tablo olarak göster”.
+- **Özet** (7 / 30 / 90 gün): mesaj, aktif kişi, yeni üye, oyun; her biri önceki dönemle karşılaştırılır. **Şu an sunucuda:** çevrimiçi kişiler, sesli odadakiler, açık masalar, içerideki ve kapıdaki misafirler. Son yönetim işlemleri, depolama, çalışma süresi, sürüm ve son yedek.
+- **Grafik:** seçilen ölçü gün gün (mesaj, aktif kişi, yeni üye, oyun, konuşma dakikası). Üzerine gelince ya da ok tuşlarıyla gün gün değer; altta “Verileri tablo olarak göster”.
 - Durum kartı (adres, kayıt, e-posta, sesli odalar, kanallar, etkinlikler) ve “Arkadaşlarını çağır”.
 - Günler tarayıcının saat dilimine göre sayılır (`tz`).
 
@@ -94,12 +95,13 @@ Sekmeler (adreste `?t=`): genel bakış (`overview`), canlı masalar (`live`), *
   yerine **Varsayılan saat** (satrançtaki seçenekler, varsayılan 5+3); satranç saatlerine 5+3
   eklendi.
 
-### Misafirler (`#guests`, 5.2)
+### Misafirler (`#guests`, 5.2, 5.4)
 
-Hesabı olmayanların girişi (karar 0064, [MISAFIR.md](MISAFIR.md)). Sahip ve yöneticiler görür. Ana anahtar, üç
-giriş yolu (davet, bağlantı, düğme), iki sütunlu izin tablosu, düğmenin açtığı kanallar ve oyunlar, süre ve
-kişi sınırları, kimlerin misafir çağırabileceği; altında kapıda bekleyenler, içeridekiler (çıkar, yasakla,
-mesajlarıyla sil), açık bağlantılar (iptal) ve **girişi kapat ve herkesi çıkar**. Kaydedince içeridekilere de
+Hesabı olmayanların girişi (karar 0064 ve 0066, [MISAFIR.md](MISAFIR.md)). Sahip ve yöneticiler görür. Ana anahtar ve
+dört sekme: **Ne görür, ne yapar** (hazır düzeyler, tek tek izinler, canlı önizleme), **Şu an içeride** (kapıda
+bekleyenler, içeridekiler, eskiler; çıkar, yasakla, mesajlarıyla sil), **Giriş yolları** (davet, bağlantı,
+düğme, süre ve kişi sınırları, kimlerin çağırabileceği), **Bağlantılar** (iptal). Üstte **girişi kapat ve herkesi
+çıkar**. Kaydedince içeridekilere de
 hemen uygulanır.
 
 ### Botlar ve webhook'lar (`#botlar`)
